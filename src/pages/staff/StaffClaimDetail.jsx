@@ -2,14 +2,13 @@ import { portalPath } from '../../routes/portalPaths';
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, useOutletContext } from 'react-router-dom';
 import {
-  ArrowLeft, User, Package, Clock, CheckCircle, XCircle,
-  Truck, FileText, AlertTriangle, Info, MapPin, Calendar,
+  ArrowLeft, User, Package, CheckCircle, XCircle,
+  Truck, FileText, AlertTriangle, MapPin, Calendar,
   ShieldCheck, Image as ImageIcon, Phone, Mail, Award, Maximize2,
   Lock, Eye, ClipboardCheck, X
 } from 'lucide-react';
 import claimService from '../../services/claimService';
 import itemService from '../../services/itemService';
-import userService from '../../services/userService';
 import { useAuth } from '../../context/AuthContext';
 import { CLAIM_STATUS, CLAIM_STATUS_CONFIG } from '../../constants';
 import Button from '../../components/common/Button';
@@ -77,13 +76,13 @@ export default function StaffClaimDetail() {
         setHandoverImages(records.find(record => String(record.claimId) === String(id))?.evidenceImages || []);
       } else setHandoverImages([]);
       
-      const allItems = await itemService.getItems();
-      const foundItem = allItems.find(i => i.id === c.itemId);
-      setItem(foundItem);
-
-      const allUsers = await userService.getUsers();
-      const foundClaimant = allUsers.find(u => u.id === c.claimantId);
-      setClaimant(foundClaimant);
+      // Claims already include the relevant item and claimant, not a user directory.
+      setItem(c.item?.images?.length ? c.item : await itemService.getItemById(c.itemId));
+      setClaimant(c.claimant ? {
+        ...c.claimant,
+        studentId: c.claimant.studentId || c.claimant.student_id || '',
+        avatar: c.claimant.avatar_url || c.claimant.avatar,
+      } : null);
     } catch (err) {
       toast.error(err.message || 'Không tìm thấy yêu cầu');
       navigate(portalPath(user.role, '/staff/claims'));

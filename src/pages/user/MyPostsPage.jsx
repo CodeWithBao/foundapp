@@ -102,7 +102,7 @@ export default function MyPostsPage() {
     setClosing(true);
     setCloseError('');
     try {
-      const nextStatus = closeItem.type === 'LOST' ? 'RETURNED' : 'CLOSED';
+      const nextStatus = 'CLOSED';
       await itemService.updateItem(closeItem.id, { status: nextStatus });
       setItems(prev => prev.map(i => i.id === closeItem.id ? { ...i, status: nextStatus } : i));
       toast.success('Đã đóng bài đăng thành công');

@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { resolve, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+const origins = ['http://127.0.0.1:8080', 'http://127.0.0.1:8081']
+const checks = []
+const suffix = Date.now()
+const password = 'Rbac-local-test!2026'
+async function request(origin, method, path, token, body, expected = 200) {
+  const result = await fetch(`${origin}/api/v1${path}`, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) })
+  const data = await result.json()
+  assert.equal(result.status, expected, `${method} ${path}: expected ${expected}, got ${result.status}; ${JSON.stringify(data)}`)
+  checks.push({ method, path, origin: origin.endsWith('8080') ? 'A' : 'B', expected, passed: true })
+  return data.data ?? data
+}
+async function login(origin, email) {
+  return request(origin, 'POST', '/auth/login', null, { email, password })
+}
+async function register(label) {
+  return request(origins[0], 'POST', '/auth/register', null, { name: `RBAC ${label}`, email: `rbac-${label}-${suffix}@test.invalid`, password }, 201)
+}
+for (const origin of origins) {
+  const ready = await fetch(`${origin}/ready`).then(r => r.json())
+  assert.equal(ready.account_policy, 'rbac-v1', 'Only new isolated account-policy backends may be tested')
+}
+const admin = await login(origins[0], 'rbac-admin@test.invalid')
+const staff = await login(origins[1], 'rbac-staff@test.invalid')
+const user = await login(origins[0], 'rbac-user@test.invalid')
+const viewer = await request(origins[1], 'GET', '/auth/me', admin.token)
+assert.equal(viewer.id, admin.user.id)
+const accounts = await request(origins[0], 'GET', '/admin/users?limit=100', admin.token)
+assert(accounts.users.some(u => u.id === admin.user.id))
+const inactive = await request(origins[0], 'GET', '/admin/users?inactivity_days=90&limit=100', admin.token)
+assert(inactive.users.some(u => u.email === 'rbac-old@test.invalid'))
+assert(!inactive.users.some(u => ['rbac-legacy@test.invalid', 'rbac-never@test.invalid'].includes(u.email)))
+const unknown = await request(origins[0], 'GET', '/admin/users?login_state=unknown', admin.token)
+assert(unknown.users.some(u => u.email === 'rbac-legacy@test.invalid'))
+const never = await request(origins[0], 'GET', '/admin/users?login_state=never', admin.token)
+assert(never.users.some(u => u.email === 'rbac-never@test.invalid'))
+await request(origins[0], 'GET', '/admin/users', undefined, undefined, 401)
+await request(origins[0], 'GET', '/admin/users', user.token, undefined, 403)
+await request(origins[1], 'DELETE', `/admin/users/${user.user.id}`, staff.token, { reason: 'Must deny staff' }, 403)
+await request(origins[1], 'PATCH', `/admin/users/${staff.user.id}/role`, staff.token, { role: 'ADMIN', reason: 'Must deny self elevation' }, 403)
+await request(origins[0], 'DELETE', `/admin/users/${admin.user.id}`, admin.token, { reason: 'Must protect own admin' }, 403)
+
+// Create real dependent claim/handover records through application APIs.
+const owner = await register('owner')
+const category = await request(origins[0], 'POST', '/categories', admin.token, { name: `RBAC category ${suffix}`, slug: `rbac-category-${suffix}` }, 201)
+const location = await request(origins[0], 'POST', '/locations', admin.token, { name: `RBAC location ${suffix}`, code: `RBAC-${suffix}` }, 201)
+const found = await request(origins[0], 'POST', '/items', owner.token, { title: `RBAC found wallet ${suffix}`, type: 'FOUND', category_id: category.id, location_id: location.id, date: '2026-11-14', description: 'Isolated real integration fixture', images: [] }, 201)
+const claim = await request(origins[0], 'POST', '/claims', user.token, { item_id: found.id, reason: 'Isolated claimant verification', secret_details: 'Retention proof', evidences: [] }, 201)
+await request(origins[0], 'PUT', `/claims/${claim.id}/approve`, admin.token, { note: 'Must deny admin review' }, 403)
+await request(origins[0], 'POST', `/claims/${claim.id}/handover`, admin.token, {}, 403)
+await request(origins[1], 'PUT', `/claims/${claim.id}/approve`, staff.token, { note: 'Fixture verified' })
+await request(origins[1], 'POST', `/claims/${claim.id}/handover`, staff.token, { recipient_name: user.user.name, location: 'Local test warehouse', notes: 'Isolated handover retention test' })
+const before = await request(origins[0], 'GET', `/admin/users/${user.user.id}`, admin.token)
+assert(before.dependencies.claims > 0 && before.dependencies.handover_records > 0)
+await request(origins[0], 'PATCH', `/admin/users/${user.user.id}/status`, admin.token, { status: 'BANNED', reason: 'Cross-origin ban' })
+await request(origins[1], 'GET', '/auth/me', user.token, undefined, 401)
+await request(origins[1], 'POST', '/auth/login', null, { email: user.user.email, password }, 401)
+await request(origins[1], 'PATCH', `/admin/users/${user.user.id}/status`, admin.token, { status: 'ACTIVE', reason: 'Cross-origin unlock' })
+const renewed = await login(origins[0], user.user.email)
+await request(origins[0], 'DELETE', `/admin/users/${user.user.id}`, admin.token, { reason: 'Retain all dependent records' })
+await request(origins[1], 'GET', '/auth/me', renewed.token, undefined, 401)
+const archived = await request(origins[1], 'GET', `/admin/users/${user.user.id}`, admin.token)
+assert.equal(archived.user.status, 'DELETED')
+assert.equal(archived.dependencies.claims, before.dependencies.claims)
+assert.equal(archived.dependencies.handover_records, before.dependencies.handover_records)
+assert.equal(archived.can_permanently_delete, false)
+await request(origins[1], 'DELETE', `/admin/users/${user.user.id}/permanent`, admin.token, { confirmation: `DELETE ${user.user.id}`, reason: 'Must reject retained obligations' }, 409)
+await request(origins[1], 'POST', `/admin/users/${user.user.id}/restore`, admin.token, { reason: 'Reviewed restoration' })
+await request(origins[0], 'GET', '/auth/me', renewed.token, undefined, 401)
+await request(origins[0], 'POST', '/auth/login', null, { email: user.user.email, password }, 401)
+await request(origins[0], 'PATCH', `/admin/users/${user.user.id}/status`, admin.token, { status: 'ACTIVE', reason: 'Explicit activation after review' })
+await request(origins[1], 'GET', '/auth/me', renewed.token, undefined, 401)
+const restored = await login(origins[1], user.user.email)
+await request(origins[0], 'GET', '/auth/me', restored.token)
+await request(origins[0], 'PATCH', `/admin/users/${staff.user.id}/role`, admin.token, { role: 'USER', reason: 'Revoke warehouse authority' })
+await request(origins[1], 'GET', '/claims/handovers', staff.token, undefined, 401)
+const demoted = await login(origins[1], staff.user.email)
+await request(origins[1], 'POST', `/claims/${claim.id}/handover`, demoted.token, {}, 403)
+await request(origins[1], 'PATCH', `/admin/users/${staff.user.id}/role`, admin.token, { role: 'STAFF', reason: 'Restore fixture role after review' })
+const disposable = await register('disposable')
+await request(origins[0], 'DELETE', `/admin/users/${disposable.user.id}`, admin.token, { reason: 'No retained dependencies' })
+const eligibility = await request(origins[0], 'GET', `/admin/users/${disposable.user.id}`, admin.token)
+assert.equal(eligibility.can_permanently_delete, true)
+await request(origins[0], 'DELETE', `/admin/users/${disposable.user.id}/permanent`, admin.token, { confirmation: 'WRONG', reason: 'Must require separate exact confirmation' }, 400)
+await request(origins[0], 'DELETE', `/admin/users/${disposable.user.id}/permanent`, admin.token, { confirmation: `DELETE ${disposable.user.id}`, reason: 'Confirmed safe deletion' })
+await request(origins[1], 'GET', '/auth/me', disposable.token, undefined, 401)
+await request(origins[0], 'GET', `/admin/users/${disposable.user.id}`, admin.token, undefined, 404)
+const audit = await request(origins[0], 'GET', `/admin/users/${disposable.user.id}/audit-logs`, admin.token)
+assert(audit.logs.some(x => x.action === 'PERMANENT_DELETE_USER' || x.action.includes('PERMANENT')))
+const bulk1 = await register('bulk-one')
+const bulk2 = await register('bulk-two')
+await request(origins[0], 'POST', '/admin/users/bulk-archive', admin.token, { ids: [bulk1.user.id, bulk2.user.id], reason: 'Bulk reviewed archive' })
+for (const entry of [bulk1, bulk2]) await request(origins[1], 'GET', '/auth/me', entry.token, undefined, 401)
+const output = resolve(root, 'test-results', 'admin-rbac', `api-${suffix}.json`)
+await mkdir(dirname(output), { recursive: true })
+await writeFile(output, JSON.stringify({ passed: true, assertions: checks.length, database: 'new isolated PostgreSQL rbac_test; no existing data', checks }, null, 2))
+console.log(`PASS: ${checks.length} real HTTP assertions across backends A/B, retained claim/handover records, account lifecycle and independent roles.`)
+console.log(output)

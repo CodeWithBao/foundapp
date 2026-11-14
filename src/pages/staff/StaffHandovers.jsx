@@ -8,8 +8,7 @@ import {
   ArrowLeft
 } from 'lucide-react';
 import claimService from '../../services/claimService';
-import itemService from '../../services/itemService';
-import userService from '../../services/userService';
+import { normalizeItem } from '../../services/itemService';
 import { useAuth } from '../../context/AuthContext';
 import { CLAIM_STATUS } from '../../constants';
 import EmptyState from '../../components/common/EmptyState';
@@ -42,27 +41,22 @@ export default function StaffHandovers() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [handoversData, claimsData, itemsData, usersData] = await Promise.all([
+      const [handoversData, claimsData] = await Promise.all([
         claimService.getHandovers(),
         claimService.getClaims(),
-        itemService.getItems(),
-        userService.getUsers(),
       ]);
-
-      const itemsMap = new Map(itemsData.map(i => [i.id, i]));
-      const usersMap = new Map(usersData.map(u => [u.id, u]));
 
       // Enrich handover history
       const enrichedHandovers = handoversData.map(h => {
-        const item = itemsMap.get(h.itemId);
-        const receiver = usersMap.get(h.receiverId);
-        const staff = usersMap.get(h.staffId || h.handoverBy);
+        const item = normalizeItem(h.item);
+        const receiver = h.recipient;
+        const staff = h.staff;
         return {
           ...h,
           itemTitle: item?.title || h.itemId,
           itemImage: item?.images?.[0] || 'https://placehold.co/100x100?text=No+Image',
-          receiverName: receiver?.fullName || receiver?.name || h.recipient_name || 'Chưa cập nhật',
-          receiverIdCode: receiver?.studentId || receiver?.employeeId || h.recipient_student_id || '',
+          receiverName: h.recipient_name || receiver?.fullName || receiver?.name || 'Chưa cập nhật',
+          receiverIdCode: h.recipient_student_id || receiver?.studentId || receiver?.student_id || receiver?.employeeId || '',
           receiverPhone: receiver?.phone || '',
           staffName: staff?.fullName || staff?.name || 'Nhân viên',
           handoverDate: h.date || h.createdAt,
@@ -76,14 +70,14 @@ export default function StaffHandovers() {
       const ready = claimsData
         .filter(c => [CLAIM_STATUS.APPROVED, CLAIM_STATUS.READY_FOR_HANDOVER].includes(c.status))
         .map(c => {
-          const item = itemsMap.get(c.itemId);
-          const claimant = usersMap.get(c.claimantId);
+          const item = c.item;
+          const claimant = c.claimant;
           return {
             ...c,
             itemTitle: item?.title || c.itemId,
             itemImage: item?.images?.[0] || 'https://placehold.co/100x100?text=No+Image',
             claimantName: claimant?.fullName || claimant?.name || 'Người nhận',
-            claimantStudentId: claimant?.studentId || claimant?.employeeId || '',
+            claimantStudentId: claimant?.studentId || claimant?.student_id || claimant?.employeeId || '',
             claimantPhone: claimant?.phone || '',
           };
         });

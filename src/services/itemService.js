@@ -235,6 +235,10 @@ const itemService = {
     }
 
     const imageFingerprint = data.imageFingerprint || await createImageFingerprint(data.images?.[0]);
+    // Finder declarations are descriptive, not verified staff warehouse custody.
+    const finderDeclaration = data.type === 'FOUND' && data.holdingStatus
+      ? `Theo khai báo người nhặt (chưa xác minh): ${data.holdingStatus === 'self' ? 'Người nhặt đang giữ' : `Đã giao nộp tại ${data.storageLocation || 'điểm tiếp nhận'}`}.`
+      : '';
     const apiPayload = {
       client_request_id: data.clientRequestId || data.client_request_id || '',
       title: data.title,
@@ -243,13 +247,11 @@ const itemService = {
       location_id: locationId || 1,
       date: data.date || '',
       time: data.time || '',
-      description: data.description || '',
+      description: [data.description || '', finderDeclaration].filter(Boolean).join('\n\n'),
       color: data.color || '',
       brand: data.brand || '',
       distinct_features: data.distinct_features || data.feature || '',
       image_fingerprint: imageFingerprint,
-      current_storage_location: data.current_storage_location || data.storageLocation || '',
-      custody_status: data.custody_status || data.holdingStatus || '',
       images: data.images || []
     };
 

@@ -8,6 +8,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useRealtime } from '../../context/RealtimeContext';
 import notificationService from '../../services/notificationService';
 import ticketService from '../../services/ticketService';
+import { hasPermission, PERMISSIONS } from '../../routes/permissions';
 import { formatRelative } from '../../utils';
 import { toast as baseToast } from 'sonner';
 
@@ -29,21 +30,25 @@ const menuItems = [
     to: '/staff/claims',
     label: 'Duyệt yêu cầu',
     icon: ClipboardCheck,
+    permission: PERMISSIONS.CLAIMS_REVIEW,
   },
   {
     to: '/staff/items',
     label: 'Vật phẩm lưu giữ',
     icon: Package,
+    permission: PERMISSIONS.INVENTORY_MANAGE,
   },
   {
     to: '/staff/handovers',
     label: 'Lịch sử bàn giao',
     icon: History,
+    permission: PERMISSIONS.HANDOVERS_COMPLETE,
   },
   {
     to: '/staff/tickets',
     label: 'Ticket Hỗ trợ',
     icon: Headphones,
+    permission: PERMISSIONS.TICKETS_RESPOND,
   },
 ];
 
@@ -89,7 +94,7 @@ function SidebarContent({ onClose, user, handleLogout }) {
         <p className="px-[12px] mb-[12px] text-[11px] font-bold text-white/50 uppercase tracking-widest">
           CHỨC NĂNG CHÍNH
         </p>
-        {menuItems.map((item) => {
+        {menuItems.filter(item => !item.permission || hasPermission(user?.role, item.permission)).map((item) => {
           const Icon = item.icon;
           const isActive = item.end
             ? location.pathname === item.to || location.pathname === '/staff/dashboard'

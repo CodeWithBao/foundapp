@@ -8,23 +8,20 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useRealtime } from '../../context/RealtimeContext';
 import notificationService from '../../services/notificationService';
+import { hasPermission, PERMISSIONS } from '../../routes/permissions';
 import { formatRelative } from '../../utils';
 import { toast } from 'sonner';
 
 const menuItems = [
-  { to: '/admin/items', label: 'Vật phẩm lưu giữ', icon: FileText },
-  { to: '/admin/handovers', label: 'Lịch sử bàn giao', icon: ShieldCheck },
-  { to: '/admin/tickets', label: 'Ticket Hỗ trợ', icon: FileText },
-  { to: '/admin', label: 'Tổng quan', icon: LayoutDashboard, end: true },
-  { to: '/admin/posts', label: 'Bài đăng', icon: FileText },
-  { to: '/admin/users', label: 'Người dùng', icon: Users },
-  { to: '/admin/claims', label: 'Xác minh', icon: ShieldCheck },
-  { to: '/admin/reports', label: 'Báo cáo', icon: Flag },
-  { to: '/admin/categories', label: 'Danh mục', icon: FolderTree },
-  { to: '/admin/locations', label: 'Địa điểm', icon: MapPin },
-  { to: '/admin/statistics', label: 'Thống kê', icon: BarChart2 },
-  { to: '/admin/audit-logs', label: 'Audit Log', icon: ScrollText },
-  { to: '/admin/settings', label: 'Cài đặt', icon: Settings },
+  { to: '/admin', label: 'Tổng quan', icon: LayoutDashboard, end: true, permission: PERMISSIONS.STATS_READ },
+  { to: '/admin/posts', label: 'Bài đăng', icon: FileText, permission: PERMISSIONS.CONTENT_MODERATE },
+  { to: '/admin/users', label: 'Người dùng', icon: Users, permission: PERMISSIONS.USERS_READ },
+  { to: '/admin/reports', label: 'Báo cáo', icon: Flag, permission: PERMISSIONS.CONTENT_MODERATE },
+  { to: '/admin/categories', label: 'Danh mục', icon: FolderTree, permission: PERMISSIONS.SYSTEM_CONFIGURE },
+  { to: '/admin/locations', label: 'Địa điểm', icon: MapPin, permission: PERMISSIONS.SYSTEM_CONFIGURE },
+  { to: '/admin/statistics', label: 'Thống kê', icon: BarChart2, permission: PERMISSIONS.STATS_READ },
+  { to: '/admin/audit-logs', label: 'Audit Log', icon: ScrollText, permission: PERMISSIONS.AUDIT_READ },
+  { to: '/admin/settings', label: 'Cài đặt', icon: Settings, permission: PERMISSIONS.SYSTEM_CONFIGURE },
 ];
 
 function SidebarContent({ onClose, user, handleLogout }) {
@@ -41,8 +38,10 @@ function SidebarContent({ onClose, user, handleLogout }) {
         />
         {onClose && (
           <button
+            type="button"
+            aria-label="Đóng thanh điều hướng Admin"
             onClick={onClose}
-            className="lg:hidden p-1.5 text-white/70 hover:text-white rounded-lg hover:bg-white/10"
+            className="lg:hidden min-h-11 min-w-11 inline-flex items-center justify-center text-white/70 hover:text-white rounded-lg hover:bg-white/10"
           >
             <X className="w-5 h-5" />
           </button>
@@ -60,7 +59,7 @@ function SidebarContent({ onClose, user, handleLogout }) {
         <p className="px-[12px] mb-[10px] text-[11px] font-bold text-white/50 uppercase tracking-widest">
           CHỨC NĂNG QUẢN TRỊ
         </p>
-        {menuItems.map((item) => {
+        {menuItems.filter(item => hasPermission(user?.role, item.permission)).map((item) => {
           const Icon = item.icon;
           const isActive = item.end
             ? location.pathname === item.to || location.pathname === '/admin/dashboard'
@@ -211,8 +210,9 @@ export default function AdminLayout() {
           prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
         );
       }
-      if (notif.type?.includes('claim')) {
-        navigate('/admin/claims');
+      if (notif.type?.includes('claim') || notif.type?.includes('handover') || notif.type?.includes('ticket')) {
+        // Operational notifications cannot open a staff operation as ADMIN.
+        navigate('/notifications');
       } else if (notif.type?.includes('user')) {
         navigate('/admin/users');
       } else {

@@ -259,9 +259,9 @@ export default function LoginPage() {
                 />
                 <span>Ghi nhớ đăng nhập</span>
               </label>
-              <a href="#" onClick={(e) => { e.preventDefault(); toast.info('Vui lòng liên hệ Phòng Công tác Sinh viên hoặc Cán bộ quản trị để lấy lại mật khẩu.'); }} className="text-[#AD222B] hover:text-[#8A1A22] font-medium">
+              <Link to="/reset-password" className="text-[#AD222B] hover:text-[#8A1A22] font-medium">
                 Quên mật khẩu?
-              </a>
+              </Link>
             </div>
 
             <Button type="submit" loading={loading} className="btn-primary w-full py-3">
@@ -286,8 +286,8 @@ export default function LoginPage() {
             )}
           </form>
 
-          {/* Quick Login Chips (Demo accounts) */}
-          <div className="surface p-4 space-y-2.5">
+          {/* Demo login is opt-in and never included in a production build. */}
+          {import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_LOGIN === 'true' && <div className="surface p-4 space-y-2.5">
             <p className="label-micro text-[#8C95A3]">
               Tài khoản trải nghiệm nhanh (Demo)
             </p>
@@ -319,7 +319,7 @@ export default function LoginPage() {
                 <span className="font-semibold">Quản trị</span>
               </button>
             </div>
-          </div>
+          </div>}
 
           <p className="text-center text-sm text-[#5B6574]">
             Chưa có tài khoản?{' '}
