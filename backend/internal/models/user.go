@@ -30,4 +30,11 @@ type User struct {
 	CreatedAt    time.Time      `json:"created_at"`
 	UpdatedAt    time.Time      `json:"updated_at"`
 	DeletedAt    gorm.DeletedAt `gorm:"index" json:"-"`
+	DeletedBy    *uint          `json:"-"`
+	DeleteReason string         `gorm:"type:text" json:"-"`
+	LastLoginAt  *time.Time     `gorm:"index" json:"-"`
+	LastActiveAt *time.Time     `gorm:"index" json:"-"`
+	// Null for legacy accounts: missing history is not evidence of inactivity.
+	TrackingStartedAt *time.Time `json:"-"`
+	SessionVersion    uint       `gorm:"not null;default:0" json:"-"`
 }

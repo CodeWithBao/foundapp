@@ -39,7 +39,9 @@ func (h *Handler) actor(c *gin.Context) (*models.User, bool) {
 	}
 	return &u, true
 }
-func privileged(u *models.User) bool { return u.Role == models.RoleStaff || u.Role == models.RoleAdmin }
+func privileged(u *models.User) bool {
+	return models.HasPermission(u.Role, models.PermissionTicketsRespond)
+}
 func (h *Handler) load(c *gin.Context, u *models.User) (*models.SupportTicket, bool) {
 	var t models.SupportTicket
 	err := h.db.Preload("Messages", func(db *gorm.DB) *gorm.DB { return db.Order("id ASC") }).First(&t, "id = ?", c.Param("id")).Error
@@ -102,7 +104,7 @@ func (h *Handler) create(c *gin.Context) {
 	now := time.Now()
 	t := models.SupportTicket{ID: "TK-" + uuid.NewString(), UserID: u.ID, UserName: u.Name, UserEmail: u.Email, UserRole: strings.ToLower(string(u.Role)), Topic: strings.TrimSpace(dto.Topic), Status: "OPEN", UnreadByStaff: true, UnreadByAdmin: true, CreatedAt: now, UpdatedAt: now, Messages: []models.SupportTicketMessage{}}
 	if text := strings.TrimSpace(dto.InitialMessage); text != "" {
-		t.Messages = append(t.Messages, models.SupportTicketMessage{Sender: strings.ToLower(string(u.Role)), SenderName: u.Name, Text: text, Time: now})
+		t.Messages = append(t.Messages, models.SupportTicketMessage{Sender: "user", SenderName: u.Name, Text: text, Time: now})
 	}
 	if h.db.Create(&t).Error != nil {
 		response.Error(c, 500, "Cannot create ticket")
@@ -130,7 +132,11 @@ func (h *Handler) message(c *gin.Context) {
 		response.Error(c, 409, "Ticket is closed")
 		return
 	}
-	m := models.SupportTicketMessage{TicketID: t.ID, Sender: strings.ToLower(string(u.Role)), SenderName: u.Name, Text: strings.TrimSpace(dto.Text), Time: time.Now()}
+	sender := "user"
+	if privileged(u) && u.ID != t.UserID {
+		sender = "staff"
+	}
+	m := models.SupportTicketMessage{TicketID: t.ID, Sender: sender, SenderName: u.Name, Text: strings.TrimSpace(dto.Text), Time: time.Now()}
 	changes := map[string]interface{}{"updated_at": m.Time}
 	if privileged(u) && u.ID != t.UserID {
 		changes["unread_by_user"] = true
@@ -199,12 +205,8 @@ func (h *Handler) read(c *gin.Context) {
 		return
 	}
 	column := "unread_by_user"
-	if u.ID != t.UserID {
-		if u.Role == models.RoleAdmin {
-			column = "unread_by_admin"
-		} else {
-			column = "unread_by_staff"
-		}
+	if privileged(u) && u.ID != t.UserID {
+		column = "unread_by_staff"
 	}
 	if h.db.Model(t).UpdateColumn(column, false).Error != nil {
 		response.Error(c, 500, "Cannot mark ticket read")

@@ -56,6 +56,7 @@ func TestPrivateUploadHandoverReloadIntegration(t *testing.T) {
 		{Name: "Fixture outsider", Email: "outsider@example.test", Role: models.RoleUser},
 	}
 	for i := range users {
+		users[i].Status = "ACTIVE"
 		must(db.Create(&users[i]).Error)
 	}
 	tokens := make([]string, len(users))
@@ -71,8 +72,8 @@ func TestPrivateUploadHandoverReloadIntegration(t *testing.T) {
 	router := func(db *gorm.DB) *gin.Engine {
 		r := gin.New()
 		api := r.Group("/api/v1")
-		upload.NewHandler(db).RegisterRoutes(api, middleware.AuthRequired(), nil)
-		NewClaimHandler(facade.NewClaimFacade(db, nil), NewClaimRepository(db)).RegisterRoutes(api, middleware.AuthRequired(), middleware.RequireRole(models.RoleStaff, models.RoleAdmin))
+		upload.NewHandler(db).RegisterRoutes(api, middleware.AuthRequired(db), nil)
+		NewClaimHandler(facade.NewClaimFacade(db, nil), NewClaimRepository(db)).RegisterRoutes(api, middleware.AuthRequired(db), middleware.RequirePermission(models.PermissionClaimsReview))
 		return r
 	}
 	r := router(db)
@@ -136,7 +137,7 @@ func TestPrivateUploadHandoverReloadIntegration(t *testing.T) {
 	for _, tc := range []struct {
 		token  string
 		status int
-	}{{"", 403}, {"invalid", 403}, {tokens[1], 403}, {tokens[3], 403}, {tokens[0], 200}, {tokens[2], 200}} {
+	}{{"", 403}, {"invalid", 401}, {tokens[1], 403}, {tokens[3], 403}, {tokens[0], 200}, {tokens[2], 200}} {
 		w = request(http.MethodGet, url, tc.token, "", nil, tc.status)
 		if tc.status == 200 && (!bytes.Equal(w.Body.Bytes(), image) || w.Header().Get("Cache-Control") != "private, no-store") {
 			t.Fatal("private image content/cache mismatch")

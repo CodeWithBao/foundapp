@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"unifind-dntu/internal/middleware"
 	"unifind-dntu/internal/models"
 	"unifind-dntu/internal/patterns/facade"
 	"unifind-dntu/pkg/response"
@@ -55,8 +56,8 @@ func (h *ClaimHandler) GetAll(c *gin.Context) {
 		}
 	}
 
-	if viewerRole != models.RoleStaff && viewerRole != models.RoleAdmin {
-		// Non-staff/admin users can only view their own claims
+	if !models.HasPermission(viewerRole, models.PermissionClaimsReview) {
+		// Administrative capabilities do not grant access to other users' claims.
 		claimantID = uint64(viewerID)
 	}
 
@@ -99,7 +100,7 @@ func (h *ClaimHandler) GetByID(c *gin.Context) {
 		}
 	}
 
-	if viewerRole != models.RoleStaff && viewerRole != models.RoleAdmin && claim.ClaimantID != viewerID {
+	if !models.HasPermission(viewerRole, models.PermissionClaimsReview) && claim.ClaimantID != viewerID {
 		response.Error(c, http.StatusForbidden, "Access denied")
 		return
 	}
@@ -183,15 +184,18 @@ func (h *ClaimHandler) RegisterRoutes(r *gin.RouterGroup, authMiddleware gin.Han
 		claimsGroup.GET("", h.GetAll)
 		claimsGroup.GET("/:id", h.GetByID)
 
-		staffGroup := claimsGroup.Group("")
-		staffGroup.Use(requireStaff)
+		staffGroup := claimsGroup.Group("", middleware.RequirePermission(models.PermissionClaimsReview))
+		if requireStaff != nil {
+			staffGroup.Use(requireStaff)
+		}
 		{
-			staffGroup.GET("/handovers", h.GetHandovers)
 			staffGroup.PUT("/:id/review", h.Review)
 			staffGroup.PUT("/:id/approve", h.Approve)
 			staffGroup.PUT("/:id/reject", h.Reject)
 			staffGroup.PUT("/:id/ready", h.Ready)
-			staffGroup.POST("/:id/handover", h.Handover)
 		}
+		// Completing a handover requires its own capability, not claims.review.
+		claimsGroup.GET("/handovers", middleware.RequirePermission(models.PermissionHandoversComplete), h.GetHandovers)
+		claimsGroup.POST("/:id/handover", middleware.RequirePermission(models.PermissionHandoversComplete), h.Handover)
 	}
 }

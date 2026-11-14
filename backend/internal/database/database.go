@@ -1,10 +1,12 @@
 package database
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
 	"strings"
+	"time"
 
 	"unifind-dntu/internal/models"
 
@@ -20,7 +22,13 @@ func InitDB() *gorm.DB {
 	driver := strings.ToLower(os.Getenv("DB_DRIVER"))
 	dbURL := os.Getenv("DATABASE_URL")
 
-	if driver == "postgres" || strings.HasPrefix(dbURL, "postgres://") || strings.HasPrefix(dbURL, "host=") {
+	if err := ValidateAccountDatabaseConfig(driver, dbURL, os.Getenv("HA_MODE") == "true", os.Getenv("ALLOW_SQLITE_FALLBACK") == "true"); err != nil {
+		log.Fatal(err)
+	}
+	// Each initialization selects exactly one connection; a successful PostgreSQL
+	// connection must never be replaced by an implicit local account database.
+	DB = nil
+	if driver == "postgres" || strings.HasPrefix(dbURL, "postgres://") || strings.HasPrefix(dbURL, "postgresql://") || strings.HasPrefix(dbURL, "host=") {
 		if dbURL == "" {
 			host := os.Getenv("DB_HOST")
 			if host == "" {
@@ -57,9 +65,9 @@ func InitDB() *gorm.DB {
 		}
 	}
 
-	if DB == nil || driver == "sqlite" {
+	if DB == nil {
 		sqliteFile := dbURL
-		if strings.HasPrefix(sqliteFile, "postgres://") || sqliteFile == "" {
+		if isPostgresURL(sqliteFile) || sqliteFile == "" {
 			sqliteFile = "unifind.db"
 		}
 		DB, err = gorm.Open(sqlite.Open(sqliteFile), &gorm.Config{})
@@ -77,10 +85,42 @@ func InitDB() *gorm.DB {
 	return DB
 }
 
+func isPostgresURL(value string) bool {
+	return strings.HasPrefix(value, "postgres://") || strings.HasPrefix(value, "postgresql://") || strings.HasPrefix(value, "host=")
+}
+
+// ValidateAccountDatabaseConfig prevents failover from changing account authority.
+func ValidateAccountDatabaseConfig(driver, dbURL string, ha, fallback bool) error {
+	if driver != "" && driver != "postgres" && driver != "sqlite" {
+		return fmt.Errorf("[DB] Unsupported database driver")
+	}
+	if driver == "sqlite" && isPostgresURL(dbURL) {
+		return fmt.Errorf("[DB] Conflicting SQLite driver and PostgreSQL URL")
+	}
+	if ha && (fallback || driver == "sqlite" || !isPostgresURL(dbURL)) {
+		return fmt.Errorf("[HA] Explicit PostgreSQL DATABASE_URL required; SQLite fallback forbidden")
+	}
+	if os.Getenv("GIN_MODE") == "release" && fallback {
+		return fmt.Errorf("[DB] Release mode forbids an independent SQLite account fallback")
+	}
+	return nil
+}
+
+// AccountSchemaReady fails closed before serving traffic on an unmigrated origin.
+func AccountSchemaReady(ctx context.Context, db *gorm.DB) bool {
+	ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	var rows []struct{ ID uint }
+	return db.WithContext(ctx).Model(&models.User{}).
+		Select("id, session_version, last_login_at, last_active_at, tracking_started_at, deleted_at, deleted_by, delete_reason").
+		Limit(0).Find(&rows).Error == nil && accountReferencesReady(db.WithContext(ctx))
+}
+
 func AutoMigrate(db *gorm.DB) error {
 	fmt.Println("[DB] Running AutoMigrate for models...")
-	return db.AutoMigrate(
+	if err := db.AutoMigrate(
 		&models.User{},
+		&models.PasswordResetToken{},
 		&models.Category{},
 		&models.Location{},
 		&models.Item{},
@@ -99,5 +139,8 @@ func AutoMigrate(db *gorm.DB) error {
 		&models.ChatConversation{},
 		&models.ChatMessage{},
 		&models.ChatReport{},
-	)
+	); err != nil {
+		return err
+	}
+	return EnsureAccountReferenceConstraints(db)
 }

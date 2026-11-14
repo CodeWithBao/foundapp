@@ -1,6 +1,7 @@
 package facade
 
 import (
+	"errors"
 	"testing"
 
 	"unifind-dntu/internal/models"
@@ -126,6 +127,60 @@ func TestClaimFacade_ProcessClaimReview_Approve(t *testing.T) {
 	db.First(&updatedClaim, claim.ID)
 	if updatedClaim.Status != models.ClaimStatusApproved {
 		t.Errorf("Expected status APPROVED, got %s", updatedClaim.Status)
+	}
+}
+
+func TestClaimSensitiveWritesRequireTransactionalAudit(t *testing.T) {
+	db := setupTestDB()
+	sqlDB, _ := db.DB()
+	t.Cleanup(func() { sqlDB.Close() })
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	item := models.Item{Title: "Audit fixture", UserID: 1, Type: models.ItemTypeFound, Status: models.ItemStatusFound}
+	must(db.Create(&item).Error)
+	claim := models.Claim{ItemID: item.ID, ClaimantID: 2, Status: models.ClaimStatusPending}
+	must(db.Create(&claim).Error)
+	cf := NewClaimFacade(db, nil)
+	failAudit := func() {
+		must(db.Callback().Create().Before("gorm:create").Register("test:claim-audit-failure", func(tx *gorm.DB) {
+			if tx.Statement.Table == "audit_logs" {
+				tx.AddError(errors.New("injected audit failure"))
+			}
+		}))
+	}
+	failAudit()
+	if err := cf.ApproveClaim(claim.ID, 3, ""); err == nil {
+		t.Fatal("approval ignored audit failure")
+	}
+	must(db.First(&claim, claim.ID).Error)
+	must(db.First(&item, item.ID).Error)
+	if claim.Status != models.ClaimStatusPending || item.IsLocked {
+		t.Fatal("failed audit did not roll back approval/item lock")
+	}
+	must(db.Callback().Create().Remove("test:claim-audit-failure"))
+	must(cf.ApproveClaim(claim.ID, 3, ""))
+	failAudit()
+	if _, err := cf.Handover(claim.ID, 3, "Recipient", "Student", "Desk", ""); err == nil {
+		t.Fatal("handover ignored audit failure")
+	}
+	must(db.First(&claim, claim.ID).Error)
+	must(db.First(&item, item.ID).Error)
+	var count int64
+	must(db.Model(&models.HandoverRecord{}).Count(&count).Error)
+	if claim.Status != models.ClaimStatusApproved || item.Status != models.ItemStatusFound || count != 0 {
+		t.Fatal("failed audit did not roll back handover")
+	}
+	must(db.Callback().Create().Remove("test:claim-audit-failure"))
+	_, err := cf.Handover(claim.ID, 3, "Recipient", "Student", "Desk", "")
+	must(err)
+	var logs []models.AuditLog
+	must(db.Order("id").Find(&logs).Error)
+	if len(logs) != 2 || logs[0].Action != "CLAIM_APPROVED" || logs[1].Action != "HANDOVER_COMPLETED" || logs[0].UserID != 3 || logs[1].UserID != 3 {
+		t.Fatalf("unexpected transactional audits: %+v", logs)
 	}
 }
 

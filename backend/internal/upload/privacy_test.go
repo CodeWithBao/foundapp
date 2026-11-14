@@ -30,7 +30,7 @@ func TestProofIsNotPublic(t *testing.T) {
 		id     uint
 		role   models.Role
 		status int
-	}{{"guest", 0, "", 403}, {"outsider", 2, models.RoleUser, 403}, {"owner", 1, models.RoleUser, 200}, {"staff", 3, models.RoleStaff, 200}, {"admin", 4, models.RoleAdmin, 200}} {
+	}{{"guest", 0, "", 403}, {"outsider", 2, models.RoleUser, 403}, {"owner", 1, models.RoleUser, 200}, {"staff", 3, models.RoleStaff, 200}, {"admin", 4, models.RoleAdmin, 403}} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := gin.New()
 			r.GET("/uploads/:id", func(c *gin.Context) { c.Set("user_id", tc.id); c.Set("role", tc.role); h.Get(c) })

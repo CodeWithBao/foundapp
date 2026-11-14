@@ -73,7 +73,7 @@ func setup(t *testing.T) *fixture {
 }
 func (f *fixture) route() {
 	f.router = gin.New()
-	NewHandler(f.db).RegisterRoutes(f.router.Group("/api/v1"), middleware.AuthRequired())
+	NewHandler(f.db).RegisterRoutes(f.router.Group("/api/v1"), middleware.AuthRequired(f.db))
 }
 func must(t *testing.T, e error) {
 	t.Helper()

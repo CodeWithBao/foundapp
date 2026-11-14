@@ -139,29 +139,18 @@ func (h *Handler) Get(c *gin.Context) {
 		return
 	}
 	id, _ := c.Get("user_id")
-	role, _ := c.Get("role")
-	// Handover proof remains private even if later attached to a public post.
-	isHandover, isRecipient := false, false
-	if h.db.Migrator().HasTable(&models.HandoverRecord{}) {
-		var records []models.HandoverRecord
-		if err := h.db.Select("recipient_id", "evidence_image", "evidence_images").
-			Where("evidence_image = ? OR evidence_images LIKE ?", url, "%\""+url+"\"%").Find(&records).Error; err != nil {
-			c.Status(http.StatusInternalServerError)
-			return
-		}
-		for _, record := range records {
-			linked := record.EvidenceImage == url
-			for _, evidence := range record.EvidenceImages {
-				linked = linked || evidence == url
-			}
-			if linked {
-				isHandover = true
-				isRecipient = isRecipient || id == record.RecipientID
-			}
-		}
+	viewerID, _ := id.(uint)
+	roleValue, _ := c.Get("role")
+	role, _ := roleValue.(models.Role)
+	// Claim and handover proof stay private even when attached to a public post.
+	retained, isRecipient, err := evidenceReferences(h.db, url, viewerID)
+	if err != nil {
+		c.Status(http.StatusInternalServerError)
+		return
 	}
-	if publicCount == 0 || isHandover {
-		if id != image.UserID && role != models.RoleStaff && role != models.RoleAdmin && !isRecipient {
+	if publicCount == 0 || retained {
+		canReview := models.HasPermission(role, models.PermissionClaimsReview) || models.HasPermission(role, models.PermissionHandoversComplete)
+		if viewerID == 0 || (viewerID != image.UserID && !canReview && !isRecipient) {
 			c.Status(http.StatusForbidden)
 			return
 		}
@@ -171,19 +160,70 @@ func (h *Handler) Get(c *gin.Context) {
 	c.Data(http.StatusOK, image.ContentType, image.Data)
 }
 
+// evidenceReferences also backs deletion retention, including finalized/rejected claims.
+func evidenceReferences(db *gorm.DB, url string, viewerID uint) (retained, recipient bool, err error) {
+	if db.Migrator().HasTable(&models.ClaimEvidence{}) {
+		var count int64
+		if err = db.Model(&models.ClaimEvidence{}).Where("image_url = ?", url).Count(&count).Error; err != nil {
+			return
+		}
+		retained = count > 0
+		if retained && viewerID > 0 {
+			err = db.Model(&models.ClaimEvidence{}).Joins("JOIN claims ON claims.id = claim_evidences.claim_id").
+				Where("claim_evidences.image_url = ? AND claims.claimant_id = ?", url, viewerID).Count(&count).Error
+			if err != nil {
+				return
+			}
+			recipient = count > 0
+		}
+	}
+	if db.Migrator().HasTable(&models.HandoverRecord{}) {
+		var records []models.HandoverRecord
+		err = db.Select("recipient_id", "evidence_image", "evidence_images").
+			Where("evidence_image = ? OR evidence_images LIKE ?", url, "%\""+url+"\"%").Find(&records).Error
+		if err != nil {
+			return
+		}
+		for _, record := range records {
+			linked := record.EvidenceImage == url
+			for _, evidence := range record.EvidenceImages {
+				linked = linked || evidence == url
+			}
+			if linked {
+				retained = true
+				recipient = recipient || (viewerID > 0 && viewerID == record.RecipientID)
+			}
+		}
+	}
+	return
+}
+
 func (h *Handler) Delete(c *gin.Context) {
 	userIDValue, exists := c.Get("user_id")
 	if !exists {
 		response.Error(c, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	result := h.db.Where("id = ? AND user_id = ?", c.Param("id"), userIDValue.(uint)).Delete(&models.UploadedImage{})
-	if result.Error != nil {
-		response.Error(c, http.StatusInternalServerError, "Không thể xóa ảnh")
+	var image models.UploadedImage
+	if err := h.db.Select("id", "user_id").Where("id = ? AND user_id = ?", c.Param("id"), userIDValue.(uint)).First(&image).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			response.Error(c, http.StatusNotFound, "Không tìm thấy ảnh")
+		} else {
+			response.Error(c, http.StatusInternalServerError, "Không thể xóa ảnh")
+		}
 		return
 	}
-	if result.RowsAffected == 0 {
-		response.Error(c, http.StatusNotFound, "Không tìm thấy ảnh")
+	retained, _, err := evidenceReferences(h.db, "/api/v1/uploads/"+image.ID, 0)
+	if err != nil {
+		response.Error(c, http.StatusInternalServerError, "Không thể kiểm tra ảnh minh chứng")
+		return
+	}
+	if retained {
+		response.Error(c, http.StatusConflict, "Ảnh minh chứng nhận đồ hoặc bàn giao phải được lưu giữ")
+		return
+	}
+	if err := h.db.Delete(&image).Error; err != nil {
+		response.Error(c, http.StatusInternalServerError, "Không thể xóa ảnh")
 		return
 	}
 	response.Success(c, http.StatusOK, "Image deleted successfully", nil)
@@ -191,7 +231,7 @@ func (h *Handler) Delete(c *gin.Context) {
 
 func (h *Handler) RegisterRoutes(r *gin.RouterGroup, authMiddleware gin.HandlerFunc, uploadRateLimit gin.HandlerFunc) {
 	uploads := r.Group("/uploads")
-	uploads.GET("/:id", middleware.OptionalAuth(), h.Get)
+	uploads.GET("/:id", middleware.OptionalAuth(h.db), h.Get)
 	if uploadRateLimit != nil {
 		uploads.POST("", authMiddleware, uploadRateLimit, h.Upload)
 	} else {

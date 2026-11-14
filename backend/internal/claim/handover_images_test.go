@@ -27,7 +27,7 @@ func TestHandoverPrivateImages(t *testing.T) {
 			}
 			sqlDB, _ := db.DB()
 			t.Cleanup(func() { sqlDB.Close() })
-			if err := db.AutoMigrate(&models.User{}, &models.Item{}, &models.ItemImage{}, &models.Claim{}, &models.HandoverRecord{}, &models.UploadedImage{}); err != nil {
+			if err := db.AutoMigrate(&models.User{}, &models.Item{}, &models.ItemImage{}, &models.Claim{}, &models.HandoverRecord{}, &models.UploadedImage{}, &models.AuditLog{}); err != nil {
 				t.Fatal(err)
 			}
 			must := func(err error) {
@@ -137,7 +137,7 @@ func TestHandoverPrivateImages(t *testing.T) {
 				id     uint
 				role   models.Role
 				status int
-			}{{0, "", 403}, {2, models.RoleUser, 403}, {1, models.RoleUser, 200}, {3, models.RoleStaff, 200}, {4, models.RoleAdmin, 200}, {5, models.RoleStaff, 200}} {
+			}{{0, "", 403}, {2, models.RoleUser, 403}, {1, models.RoleUser, 200}, {3, models.RoleStaff, 200}, {4, models.RoleAdmin, 403}, {5, models.RoleStaff, 200}} {
 				for _, imageURL := range want {
 					r := gin.New()
 					r.GET("/api/v1/uploads/:id", func(c *gin.Context) { c.Set("user_id", tc.id); c.Set("role", tc.role); imageHandler.Get(c) })

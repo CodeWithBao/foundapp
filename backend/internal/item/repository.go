@@ -13,8 +13,9 @@ type ItemRepository interface {
 	FindByUserAndClientRequestID(userID uint, clientRequestID string) (*models.Item, error)
 	FindAll(filter ItemFilterDTO) ([]models.Item, int64, error)
 	FindByUserID(userID uint) ([]models.Item, error)
-	Update(item *models.Item) error
+	Update(item *models.Item, actorID uint, auditInventory bool) error
 	Delete(id uint) error
+	BusinessState(id uint) (activeClaims bool, hasRecords bool, err error)
 	IncrementViews(id uint) error
 	FindOppositeTypeItems(itemType models.ItemType) ([]models.Item, error)
 	SaveMatch(match *models.Match) (bool, error)
@@ -96,10 +97,21 @@ func (r *itemRepository) FindByUserID(userID uint) ([]models.Item, error) {
 	return items, err
 }
 
-func (r *itemRepository) Update(item *models.Item) error {
+func (r *itemRepository) Update(item *models.Item, actorID uint, auditInventory bool) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Save(item).Error; err != nil {
-			return err
+		// Do not overwrite a concurrent approval/lock or completed handover.
+		result := tx.Model(&models.Item{}).Where("id = ? AND updated_at = ?", item.ID, item.UpdatedAt).
+			Select("Title", "CategoryID", "LocationID", "Date", "Time", "Description", "Color", "Brand", "DistinctFeatures", "ImageFingerprint", "CurrentStorageLocation", "CustodyStatus", "Status", "UpdatedAt").Updates(item)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrItemConflict
+		}
+		if auditInventory {
+			if err := tx.Create(&models.AuditLog{UserID: actorID, Action: "INVENTORY_UPDATE", Entity: "item", EntityID: item.ID, Description: "Updated inventory status or custody"}).Error; err != nil {
+				return err
+			}
 		}
 		if len(item.Images) == 0 {
 			return nil
@@ -112,6 +124,27 @@ func (r *itemRepository) Update(item *models.Item) error {
 		}
 		return tx.Create(&item.Images).Error
 	})
+}
+
+func (r *itemRepository) BusinessState(id uint) (activeClaims bool, hasRecords bool, err error) {
+	var count int64
+	if r.db.Migrator().HasTable(&models.Claim{}) {
+		err = r.db.Model(&models.Claim{}).Where("item_id = ?", id).Count(&count).Error
+		if err != nil {
+			return
+		}
+		hasRecords = count > 0
+		err = r.db.Model(&models.Claim{}).Where("item_id = ? AND status <> ?", id, models.ClaimStatusRejected).Count(&count).Error
+		if err != nil {
+			return
+		}
+		activeClaims = count > 0
+	}
+	if r.db.Migrator().HasTable(&models.HandoverRecord{}) {
+		err = r.db.Model(&models.HandoverRecord{}).Where("item_id = ?", id).Count(&count).Error
+		hasRecords = hasRecords || count > 0
+	}
+	return
 }
 
 func (r *itemRepository) Delete(id uint) error { return r.db.Delete(&models.Item{}, id).Error }

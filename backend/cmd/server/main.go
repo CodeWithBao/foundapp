@@ -117,16 +117,31 @@ func main() {
 	}
 	r.GET("/health", healthHandler)
 	r.GET("/api/health", healthHandler)
+	readyHandler := func(c *gin.Context) {
+		if !database.AccountSchemaReady(c.Request.Context(), db) {
+			c.JSON(503, gin.H{"status": "unavailable", "db": "unavailable"})
+			return
+		}
+		c.JSON(200, gin.H{"status": "ok", "db": "ok", "account_policy": "rbac-v1"})
+	}
+	r.GET("/ready", readyHandler)
+	r.GET("/api/ready", readyHandler)
 
 	apiV1 := r.Group("/api/v1")
 	apiV1.Use(middleware.ProxySecretMiddleware())
+	apiV1.Use(func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
+		c.Next()
+	})
 	statisticsHandler := statistics.NewHandler(db)
 	defer statisticsHandler.Close()
 	statisticsHandler.RegisterRoutes(apiV1)
-	authMiddleware := middleware.AuthRequired()
-	requireStaff := middleware.RequireRole(models.RoleStaff, models.RoleAdmin)
-	requireStaffOrAdmin := middleware.RequireRole(models.RoleStaff, models.RoleAdmin)
+	authMiddleware := middleware.AuthRequired(db)
+	requireStaff := middleware.RequirePermission(models.PermissionClaimsReview)
+	requireDirectory := middleware.RequireRole(models.RoleStaff, models.RoleAdmin)
+	requireSystem := middleware.RequirePermission(models.PermissionSystemConfigure)
 	requireAdmin := middleware.RequireRole(models.RoleAdmin)
+	requireModeration := middleware.RequirePermission(models.PermissionContentModerate)
 
 	// Rate limiters for security against brute-force & spam
 	authRateLimit := middleware.RateLimitMiddleware(10, 10)
@@ -135,20 +150,20 @@ func main() {
 	chatMessageRateLimit := middleware.RateLimitMiddleware(60, 60)
 
 	authHandler.RegisterRoutes(apiV1, authMiddleware, authRateLimit)
-	userHandler.RegisterRoutes(apiV1, authMiddleware, requireStaffOrAdmin)
-	itemHandler.RegisterRoutes(apiV1, authMiddleware, createItemRateLimit, middleware.OptionalAuth())
+	userHandler.RegisterRoutes(apiV1, authMiddleware, requireDirectory)
+	itemHandler.RegisterRoutes(apiV1, authMiddleware, createItemRateLimit, middleware.OptionalAuth(db))
 	uploadHandler.RegisterRoutes(apiV1, authMiddleware, uploadImageRateLimit)
 	claimHandler.RegisterRoutes(apiV1, authMiddleware, requireStaff)
 	matchingHandler.RegisterRoutes(apiV1, authMiddleware)
 	notifHandler.RegisterRoutes(apiV1, authMiddleware)
 	ticket.NewHandler(db).RegisterRoutes(apiV1, authMiddleware)
 	saveditem.NewHandler(db).RegisterRoutes(apiV1, authMiddleware)
-	catHandler.RegisterRoutes(apiV1, authMiddleware, requireStaffOrAdmin)
-	locHandler.RegisterRoutes(apiV1, authMiddleware, requireStaffOrAdmin)
+	catHandler.RegisterRoutes(apiV1, authMiddleware, requireSystem)
+	locHandler.RegisterRoutes(apiV1, authMiddleware, requireSystem)
 	adminHandler.RegisterRoutes(apiV1, authMiddleware, requireAdmin)
-	reportHandler.RegisterRoutes(apiV1, authMiddleware, requireAdmin)
+	reportHandler.RegisterRoutes(apiV1, authMiddleware, requireModeration)
 	chatHandler.RegisterRoutes(apiV1, authMiddleware, chatMessageRateLimit)
-	chatbotHandler.RegisterRoutes(apiV1, middleware.OptionalAuth())
+	chatbotHandler.RegisterRoutes(apiV1, middleware.OptionalAuth(db))
 
 	port := os.Getenv("PORT")
 	if port == "" {

@@ -83,3 +83,7 @@ tailieu/
 tailieu
 .reference-site.*
 UniFind_DNTU_FINAL_SELECTED_DESIGNS/
+
+# Local account lifecycle verification artifacts contain ephemeral credentials
+/test-results/admin-rbac/
+/.local-5173/rbac-current.json

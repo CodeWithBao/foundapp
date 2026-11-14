@@ -1,6 +1,7 @@
 package item
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -128,7 +129,9 @@ func (h *ItemHandler) CreateItem(c *gin.Context) {
 
 	item, err := h.itemService.CreateItem(userIDVal.(uint), dto)
 	if err != nil {
-		if strings.Contains(err.Error(), "ảnh") || strings.Contains(err.Error(), "image") {
+		if errors.Is(err, ErrItemForbidden) {
+			response.Error(c, http.StatusForbidden, err.Error())
+		} else if strings.Contains(err.Error(), "ảnh") || strings.Contains(err.Error(), "image") || strings.Contains(err.Error(), "invalid item type") {
 			response.Error(c, http.StatusBadRequest, err.Error())
 		} else {
 			response.Error(c, http.StatusInternalServerError, err.Error())
@@ -167,8 +170,10 @@ func (h *ItemHandler) UpdateItem(c *gin.Context) {
 	item, err := h.itemService.UpdateItem(uint(id), userIDVal.(uint), userRole, dto)
 	if err != nil {
 		status := http.StatusBadRequest
-		if strings.Contains(err.Error(), "permission denied") {
+		if errors.Is(err, ErrItemForbidden) {
 			status = http.StatusForbidden
+		} else if errors.Is(err, ErrItemConflict) {
+			status = http.StatusConflict
 		}
 		response.Error(c, status, err.Error())
 		return
@@ -198,8 +203,10 @@ func (h *ItemHandler) DeleteItem(c *gin.Context) {
 
 	if err := h.itemService.DeleteItem(uint(id), userIDVal.(uint), userRole); err != nil {
 		status := http.StatusBadRequest
-		if strings.Contains(err.Error(), "permission denied") {
+		if errors.Is(err, ErrItemForbidden) {
 			status = http.StatusForbidden
+		} else if errors.Is(err, ErrItemConflict) {
+			status = http.StatusConflict
 		}
 		response.Error(c, status, err.Error())
 		return

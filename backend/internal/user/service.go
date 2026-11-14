@@ -5,7 +5,7 @@ import (
 )
 
 type UserService interface {
-	GetAllUsers() ([]models.User, error)
+	GetAllUsers() ([]OperationalUserDTO, error)
 	UpdateProfile(userID uint, dto UpdateProfileDTO) (*models.User, error)
 }
 
@@ -17,8 +17,16 @@ func NewUserService(userRepo UserRepository) UserService {
 	return &userService{userRepo: userRepo}
 }
 
-func (s *userService) GetAllUsers() ([]models.User, error) {
-	return s.userRepo.FindAll()
+func (s *userService) GetAllUsers() ([]OperationalUserDTO, error) {
+	users, err := s.userRepo.FindAll()
+	if err != nil {
+		return nil, err
+	}
+	directory := make([]OperationalUserDTO, 0, len(users))
+	for _, user := range users {
+		directory = append(directory, OperationalUserDTO{ID: user.ID, Name: user.Name, StudentID: user.StudentID, Role: user.Role})
+	}
+	return directory, nil
 }
 
 func (s *userService) UpdateProfile(userID uint, dto UpdateProfileDTO) (*models.User, error) {

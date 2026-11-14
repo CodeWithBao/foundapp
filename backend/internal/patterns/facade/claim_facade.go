@@ -99,26 +99,31 @@ func (cf *ClaimFacade) ReadyClaim(claimID uint, staffID uint, note string) error
 
 func (cf *ClaimFacade) ProcessClaimReview(claimID uint, staffID uint, newStatus models.ClaimStatus, note string) error {
 	var claim models.Claim
-	if err := cf.db.First(&claim, claimID).Error; err != nil {
-		return errors.New("claim not found")
-	}
-
-	if claim.Status == models.ClaimStatusCompleted || claim.Status == models.ClaimStatusRejected {
-		return errors.New("claim is already finalized")
-	}
-	if newStatus == models.ClaimStatusReadyForHandover && claim.Status != models.ClaimStatusApproved {
-		return errors.New("claim must be approved before handover preparation")
-	}
-	claim.Status = newStatus
-	claim.ReviewedBy = &staffID
-	claim.ReviewNote = note
-
-	if err := cf.db.Save(&claim).Error; err != nil {
+	err := cf.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.First(&claim, claimID).Error; err != nil {
+			return errors.New("claim not found")
+		}
+		if claim.Status == models.ClaimStatusCompleted || claim.Status == models.ClaimStatusRejected {
+			return errors.New("claim is already finalized")
+		}
+		if newStatus == models.ClaimStatusReadyForHandover && claim.Status != models.ClaimStatusApproved {
+			return errors.New("claim must be approved before handover preparation")
+		}
+		claim.Status = newStatus
+		claim.ReviewedBy = &staffID
+		claim.ReviewNote = note
+		if err := tx.Save(&claim).Error; err != nil {
+			return err
+		}
+		if newStatus == models.ClaimStatusApproved {
+			if err := tx.Model(&models.Item{}).Where("id = ?", claim.ItemID).Update("is_locked", true).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Create(&models.AuditLog{UserID: staffID, Action: "CLAIM_" + string(newStatus), Entity: "claim", EntityID: claim.ID, Description: "Claim review status changed"}).Error
+	})
+	if err != nil {
 		return err
-	}
-
-	if newStatus == models.ClaimStatusApproved {
-		cf.db.Model(&models.Item{}).Where("id = ?", claim.ItemID).Update("is_locked", true)
 	}
 
 	if cf.notifier != nil {
@@ -222,7 +227,7 @@ func (cf *ClaimFacade) Handover(claimID uint, staffID uint, recipientName string
 			return err
 		}
 
-		return nil
+		return tx.Create(&models.AuditLog{UserID: staffID, Action: "HANDOVER_COMPLETED", Entity: "handover", EntityID: record.ID, Description: "Completed claim handover"}).Error
 	})
 
 	if err != nil {
