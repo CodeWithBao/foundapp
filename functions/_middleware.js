@@ -1,0 +1,88 @@
+import { classifyRoute, getRouteMetadata, NOINDEX_ROBOTS } from '../src/seo/metadata.js';
+import { renderSeoHtml } from '../src/seo/html.js';
+
+function noindexResponse(response) {
+  const headers = new Headers(response.headers);
+  headers.set('X-Robots-Tag', NOINDEX_ROBOTS);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+// Real standalone HTML shipped by this repository. They are assets, not extra
+// indexable application routes. Cloudflare may also serve their clean aliases.
+const STANDALONE_HTML = new Set([
+  '/campus/map.html', '/campus/map',
+  '/DNTU-UniFind-campus-integration/public/campus/index.html',
+  '/DNTU-UniFind-campus-integration/public/campus/',
+  '/DNTU-UniFind-campus-integration/public/campus',
+  '/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit/index.html',
+  '/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit/',
+  '/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit',
+  '/DNTU_Web_Asset_Kit/examples/picture-srcset-example.html',
+  '/DNTU_Web_Asset_Kit/examples/picture-srcset-example',
+]);
+
+async function appShell(context, status) {
+  const { request, env } = context;
+  // Fetch the actual static root (not /index.html, which Pages redirects).
+  // ASSETS bypasses Functions: no recursive middleware, backend or API calls.
+  const assetUrl = new URL('/', request.url);
+  const shell = await env.ASSETS.fetch(new Request(assetUrl, { headers: { Accept: 'text/html' } }));
+  if (!shell.ok || !shell.headers.get('Content-Type')?.includes('text/html')) {
+    return new Response('SEO application shell unavailable', {
+      status: 503,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Robots-Tag': NOINDEX_ROBOTS, 'Cache-Control': 'no-store' },
+    });
+  }
+  let html;
+  try {
+    html = renderSeoHtml(await shell.text(), request.url);
+  } catch {
+    // Never silently expose the homepage's indexable tags on a private route.
+    return new Response('SEO application shell requires a current build', {
+      status: 503,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Robots-Tag': NOINDEX_ROBOTS, 'Cache-Control': 'no-store' },
+    });
+  }
+  const headers = new Headers(shell.headers);
+  for (const name of ['Content-Length', 'Content-Encoding', 'ETag', 'Last-Modified', 'Location']) headers.delete(name);
+  headers.set('Content-Type', 'text/html; charset=utf-8');
+  // The HTML varies by pathname and host. Do not reuse a homepage cache entry.
+  headers.set('Cache-Control', 'no-store');
+  headers.delete('X-Robots-Tag');
+  if (!getRouteMetadata(request.url).indexable) {
+    headers.set('X-Robots-Tag', NOINDEX_ROBOTS);
+  }
+  return new Response(request.method === 'HEAD' ? null : html, { status, headers });
+}
+
+export async function onRequest(context) {
+  const url = new URL(context.request.url);
+  // Leave all methods, cookies, headers and responses of the existing gateway
+  // untouched, including health, uploads and realtime endpoints under /api.
+  if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return context.next();
+  if (!['GET', 'HEAD'].includes(context.request.method)) return context.next();
+
+  if (url.pathname === '/index.html' || /^\/(guide|campus)\/index\.html$/.test(url.pathname)) {
+    url.pathname = url.pathname === '/index.html' ? '/' : url.pathname.replace('/index.html', '');
+    return new Response(null, { status: 308, headers: { Location: `${url.pathname}${url.search}`, 'X-Robots-Tag': NOINDEX_ROBOTS } });
+  }
+
+  const route = classifyRoute(url.pathname);
+  if (route.known) {
+    if (url.pathname !== route.path) {
+      return new Response(null, { status: 308, headers: { Location: `${route.path}${url.search}`, 'X-Robots-Tag': NOINDEX_ROBOTS } });
+    }
+    return appShell(context, 200);
+  }
+
+  const asset = await context.env.ASSETS.fetch(context.request);
+  // Cover clean-URL redirects too: _headers does not apply to Functions output.
+  if (STANDALONE_HTML.has(url.pathname)) return noindexResponse(asset);
+  // Non-HTML assets are served normally. A missing asset must stay a real 404.
+  if (!asset.headers.get('Content-Type')?.includes('text/html')) {
+    return asset.status >= 400 ? noindexResponse(asset) : asset;
+  }
+  // Reject any SPA-fallback 200 for unknown URLs, even if a stale deployment
+  // lacks the generated top-level 404.html. The JS NotFound UI can still load.
+  return appShell(context, 404);
+}

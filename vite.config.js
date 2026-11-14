@@ -1,9 +1,10 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
+import { seoPlugin } from './scripts/seo/vite-plugin.mjs'
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), seoPlugin()],
   server: {
     // Development tunnel only. Production is served by Cloudflare Pages and
     // never uses the Vite development server.

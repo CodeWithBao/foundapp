@@ -3,6 +3,7 @@ import { Routes, Route } from 'react-router-dom';
 import { ProtectedRoute, RoleRoute } from './routes/guards';
 import { PERMISSIONS } from './routes/permissions';
 import { ROLES } from './constants';
+import { RouteMetadata } from './seo/RouteMetadata';
 
 // Layouts
 import UserLayout from './components/layout/UserLayout';
@@ -55,6 +56,8 @@ import NotFoundPage from './pages/error/NotFoundPage';
 
 export default function App() {
   return (
+    <>
+    <RouteMetadata />
     <Routes>
       {/* Public Pages wrapped in UserLayout */}
           <Route element={<UserLayout />}>
@@ -111,5 +114,6 @@ export default function App() {
       <Route path="/403" element={<ForbiddenPage />} />
       <Route path="*" element={<NotFoundPage />} />
     </Routes>
+    </>
   );
 }
