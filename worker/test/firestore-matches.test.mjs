@@ -63,6 +63,15 @@ test('Firestore matching uses legacy weights, scoped eligibility and public reda
   assert.equal(calls.some(call => call.method !== 'GET' && !call.resource.endsWith(':runQuery')), false);
 });
 
+test('matching rejects closed or returned owned source items without querying candidates', async () => {
+  for (const [type, status] of [['LOST', 'CLOSED'], ['FOUND', 'RETURNED']]) {
+    const source = item(99, type, { user_id: n(10), status: s(status) });
+    const { call, calls } = await fixture([source, item(2, type === 'LOST' ? 'FOUND' : 'LOST')]);
+    await assert.rejects(call('/api/v1/matches/item/99'), error => error.code === 'MATCH_ITEM_NOT_FOUND');
+    assert.equal(calls.some(entry => entry.resource.endsWith(':runQuery')), false);
+  }
+});
+
 test('Firestore matching rejects overflow instead of returning an incomplete match set', async () => {
   const { call } = await fixture([item(1, 'LOST'), ...Array.from({ length: 101 }, (_, i) => item(i + 10, 'FOUND'))]);
   await assert.rejects(call('/api/v1/matches/item/1'), unavailable);

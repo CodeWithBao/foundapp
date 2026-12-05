@@ -4,34 +4,18 @@ import type { createFirestore } from '../repositories/firestore.ts';
 const base = '/api/v1/statistics';
 const presenceWindow = 90;
 const presenceCapacity = 10_000;
-const countBudget = 5000;
 const headers = { 'cache-control': 'no-store' };
 const respond = (body: object, status = 200) => Response.json(body, { status, headers });
 const unavailable = () => respond({ error: 'statistics_unavailable' }, 503);
 
 export function firestoreStatistics(now = Date.now) {
   type Firestore = ReturnType<typeof createFirestore>;
-  type Counts = { members: number; total_posts: number; returned_posts: number; returned_post_rate: number | null; updated_at: string };
-  let cached: { db: Firestore; count: Counts; expires: number } | undefined;
 
-  async function counts(db: Firestore, ms: number): Promise<Counts> {
-    if (cached?.db === db && cached.expires > ms) return cached.count;
-    const count = await db.transact(async transaction => {
-      const visible = [{ field: 'deleted_at', isNull: true }, { field: 'is_hidden', equal: { booleanValue: false } }] as const;
-      const [members, total, returned] = await Promise.all([
-        db.count('users', [{ field: 'deleted_at', isNull: true }], countBudget + 1, transaction),
-        db.count('items', visible, countBudget + 1, transaction),
-        db.count('items', [...visible, { field: 'status', equal: { stringValue: 'RETURNED' } }], countBudget + 1, transaction),
-      ]);
-      if ([members, total, returned].some(value => value > countBudget) || returned > total) throw new Error('Statistics budget exceeded');
-      return { result: { members, total_posts: total, returned_posts: returned, returned_post_rate: total ? returned * 100 / total : null,
-        updated_at: new Date(ms).toISOString() }, writes: [] };
-    });
-    cached = { db, count, expires: ms + 30_000 };
-    return count;
-  }
+  // Firestore filters omit missing fields. No trusted global normalization marker
+  // currently proves imported users and items have the fields these counts need.
+  // Keep public counts unavailable until such a marker and its lifecycle exist.
 
-  return async (request: Request, path: string, db: Firestore, media?: D1Database) => {
+  return async (request: Request, path: string, _db: Firestore, media?: D1Database) => {
     const pulse = request.method === 'POST' && path === `${base}/heartbeat`;
     if (!pulse && (request.method !== 'GET' || path !== base)) return undefined;
     if (!media) return unavailable();
@@ -65,10 +49,7 @@ export function firestoreStatistics(now = Date.now) {
         if (row.live === 0) return respond({ error: 'presence_capacity' }, 503);
         return respond({ active_sessions: row.active_sessions, window_seconds: presenceWindow });
       }
-      const [count, active] = await Promise.all([counts(db, ms), media.prepare('SELECT COUNT(*) AS active FROM preview_presence WHERE seen_at > ?')
-        .bind(cutoff).first<number>('active')]);
-      if (active === null || !Number.isSafeInteger(active) || active < 0 || active > presenceCapacity) return unavailable();
-      return respond({ ...count, active_sessions: active, window_seconds: presenceWindow });
+      return unavailable();
     } catch {
       return unavailable();
     }

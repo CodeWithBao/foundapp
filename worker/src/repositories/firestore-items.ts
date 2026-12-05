@@ -300,7 +300,7 @@ export function firestoreItems(db: Firestore) {
       if (!publiclyVisible(fields) || !tagged(fields.is_locked, 'booleanValue') || fields.is_locked.booleanValue !== false
         || idField(fields.user_id) !== ownerId) return null;
       const item = itemFields(id, fields);
-      if (item.type !== 'LOST' && item.type !== 'FOUND') return null;
+      if ((item.type !== 'LOST' && item.type !== 'FOUND') || item.status !== item.type) return null;
       return item;
     },
     async matchCandidates(type: 'LOST' | 'FOUND', ownerId?: number) {

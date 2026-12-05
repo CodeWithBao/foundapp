@@ -3,11 +3,9 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 import { unstable_splitSqlQuery } from 'wrangler';
-import { createFirestore } from '../src/repositories/firestore.ts';
 import { firestoreStatistics } from '../src/controllers/firestore-statistics.ts';
 
 const base = '/api/v1/statistics';
-const host = '127.0.0.1:8085';
 const pulse = id => new Request(`https://preview.test${base}/heartbeat`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id: id }),
 });
@@ -46,24 +44,25 @@ test('presence heartbeat validates, deduplicates and expires actual D1 rows', as
   assert.deepEqual(await limited.json(), { error: 'statistics_busy' });
 });
 
-test('public metrics aggregate actual visible Firestore documents in one snapshot', { skip: process.env.FIRESTORE_EMULATOR_HOST !== host }, async t => {
+test('public counts fail closed without global normalization evidence and spend no Firestore quota', async t => {
   const media = await database(t);
-  // Standalone fixture: do not pollute other tests sharing the emulator.
-  const db = createFirestore({ projectId: `demo-stats-${crypto.randomUUID().slice(0, 8)}`, emulator: `http://${host}` });
-  const create = (collection, id, fields) => ({ update: { name: db.name(collection, id), fields }, currentDocument: { exists: false } });
-  const nil = { nullValue: null }, deleted = { timestampValue: '2026-01-01T00:00:00Z' };
-  const member = (id, archive) => create('users', id, { deleted_at: archive ? deleted : nil, status: { stringValue: 'BANNED' } });
-  const post = (id, status, hidden = false, archive = false) => create('items', id, {
-    deleted_at: archive ? deleted : nil, status: { stringValue: status }, is_hidden: { booleanValue: hidden },
-  });
-  await db.transact(async () => ({ result: null, writes: [member('1', false), member('2', true), post('1', 'RETURNED'),
-    post('2', 'CLOSED'), post('3', 'RETURNED', true), post('4', 'RETURNED', false, true)] }));
-  const stats = firestoreStatistics(() => 100_000);
-  await stats(pulse('a'.repeat(32)), `${base}/heartbeat`, db, media);
-  const response = await stats(get, base, db, media);
-  assert.equal(response.status, 200, await response.clone().text());
-  assert.deepEqual(await response.json(), { members: 1, total_posts: 2, returned_posts: 1, returned_post_rate: 50,
-    active_sessions: 1, window_seconds: 90, updated_at: '1970-01-01T00:01:40.000Z' });
+  // Both normalized and legacy/missing-field datasets are uncertain without a
+  // global marker. Even plausible zero or partial aggregates must not escape.
+  for (const candidate of [
+    { members: 0, total: 0, returned: 0 },
+    { members: 1, total: 2, returned: 1 },
+    { members: 5001, total: 5001, returned: 0 },
+  ]) {
+    let firestoreCalls = 0;
+    const db = { transact: async fn => { firestoreCalls++; return fn('snapshot'); },
+      count: async collection => { firestoreCalls++; return collection === 'users' ? candidate.members : candidate.total; } };
+    const stats = firestoreStatistics(() => 100_000);
+    const response = await stats(get, base, db, media);
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), { error: 'statistics_unavailable' });
+    assert.equal(firestoreCalls, 0);
+  }
 });
 
 test('missing presence binding is an error, not zero-filled statistics', async () => {
