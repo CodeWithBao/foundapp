@@ -1,5 +1,6 @@
 import { classifyRoute, getRouteMetadata, NOINDEX_ROBOTS } from '../src/seo/metadata.js';
 import { renderSeoHtml } from '../src/seo/html.js';
+import { isPreviewHost, previewPasswordGate, privatePreviewResponse } from './_lib/preview-password-gate.js';
 
 const documentPolicy = [
   "default-src 'self'", "base-uri 'self'", "object-src 'none'", "form-action 'self'",
@@ -31,13 +32,13 @@ function noindexResponse(response, policy) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
+const legacyCampus = '/DNTU-UniFind-campus-integration/public/campus';
+const LEGACY_CAMPUS_PATHS = new Set([legacyCampus, `${legacyCampus}/`, `${legacyCampus}/index.html`]);
+
 // Real standalone HTML shipped by this repository. They are assets, not extra
 // indexable application routes. Cloudflare may also serve their clean aliases.
 const STANDALONE_HTML = new Set([
   '/campus/map.html', '/campus/map',
-  '/DNTU-UniFind-campus-integration/public/campus/index.html',
-  '/DNTU-UniFind-campus-integration/public/campus/',
-  '/DNTU-UniFind-campus-integration/public/campus',
   '/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit/index.html',
   '/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit/',
   '/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit',
@@ -83,11 +84,23 @@ async function appShell(context, status) {
 
 export async function onRequest(context) {
   const url = new URL(context.request.url);
-  // Leave all methods, cookies, headers and responses of the existing gateway
-  // untouched, including health, uploads and realtime endpoints under /api.
-  if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return context.next();
+  const preview = isPreviewHost(url.hostname);
+  if (preview) {
+    const response = await previewPasswordGate(context.request, context.env);
+    if (response) return response;
+  }
+  // The API Function also checks the Preview session before forwarding.
+  const api = url.pathname === '/api' || url.pathname.startsWith('/api/');
+  const response = await (api ? context.next() : servePage(context, url));
+  return preview ? privatePreviewResponse(response) : response;
+}
+
+async function servePage(context, url) {
   if (!['GET', 'HEAD'].includes(context.request.method)) return context.next();
 
+  if (LEGACY_CAMPUS_PATHS.has(url.pathname)) {
+    return new Response(null, { status: 308, headers: { Location: `/campus/map.html${url.search}`, 'X-Robots-Tag': NOINDEX_ROBOTS } });
+  }
   if (url.pathname === '/index.html' || /^\/(guide|campus)\/index\.html$/.test(url.pathname)) {
     url.pathname = url.pathname === '/index.html' ? '/' : url.pathname.replace('/index.html', '');
     return new Response(null, { status: 308, headers: { Location: `${url.pathname}${url.search}`, 'X-Robots-Tag': NOINDEX_ROBOTS } });

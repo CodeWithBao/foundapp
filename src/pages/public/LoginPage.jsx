@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, Navigate, useNavigate, useLocation } from 'react-router-dom';
-import { Eye, EyeOff, Lock, Mail, ShieldAlert, User, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail, ShieldAlert, CheckCircle2, User, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import Button from '../../components/common/Button';
 import Input from '../../components/common/Input';
@@ -11,6 +11,14 @@ import storageService from '../../services/storageService';
 import { portalPath } from '../../routes/portalPaths';
 import { isFirebaseAuth } from '../../services/firebaseConfig';
 import { ANDROID_BROWSER_LOGIN_HREF, getAndroidGoogleMode, requestAndroidGoogleIdToken } from '../../services/androidGoogleAuth';
+
+// Use Vite's compile-time constants so other builds omit the preview credentials entirely.
+const showPreviewDemoLogin = import.meta.env.PROD
+  && import.meta.env.MODE === 'firebase-preview'
+  && import.meta.env.VITE_FIREBASE_PROJECT_ID === 'unifind-dev'
+  && import.meta.env.VITE_AUTH_MODE === 'firebase'
+  && import.meta.env.VITE_ENABLE_DEMO_LOGIN === 'true';
+const previewDemoButtonClass = 'min-h-11 p-2.5 border rounded-xl text-xs font-semibold flex flex-col items-center justify-center gap-1 transition-colors focus-visible:ring-2 focus-visible:ring-[#AD222B] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50';
 
 export default function LoginPage() {
   const { login, googleLogin, firebaseGoogleLogin, firebaseAccount, user: sessionUser, loading: sessionLoading, verificationError, retryVerification } = useAuth();
@@ -139,12 +147,13 @@ export default function LoginPage() {
     handleLoginSubmit(accountInput, password);
   };
 
-  const handleQuickLogin = (email, roleName) => {
-    if (loading) return;
+  const handlePreviewDemoLogin = (email, roleName) => {
+    if (loading || sessionLoading) return;
+    const demoPassword = '123456';
     setAccountInput(email);
-    setPassword('123456');
+    setPassword(demoPassword);
     toast.info(`Đang đăng nhập nhanh bằng tài khoản ${roleName}...`);
-    handleLoginSubmit(email, '123456');
+    handleLoginSubmit(email, demoPassword);
   };
 
   const handleFirebaseGoogle = async () => {
@@ -336,40 +345,41 @@ export default function LoginPage() {
             )}
           </form>
 
-          {/* Demo login is opt-in and never included in a production build. */}
-          {!isFirebaseAuth && import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_LOGIN === 'true' && <div className="surface p-4 space-y-2.5">
-            <p className="label-micro text-[#8C95A3]">
-              Tài khoản trải nghiệm nhanh (Demo)
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              <button 
-                type="button"
-                onClick={() => handleQuickLogin('user@dntu.edu.vn', 'Sinh viên')}
-                className="p-2.5 bg-red-50/60 border border-red-200/70 hover:bg-red-100/70 rounded-xl text-xs font-medium text-[#AD222B] flex flex-col items-center justify-center gap-1 transition-all hover:-translate-y-0.5"
-              >
-                <User className="w-4 h-4 text-[#AD222B]" />
-                <span className="font-semibold">Sinh viên</span>
-              </button>
+          {showPreviewDemoLogin && (
+            <section className="surface p-4 space-y-2.5">
+              <h2 id="preview-demo-login-heading" className="label-micro text-[#5B6574]">
+                Tài khoản trải nghiệm nhanh (Demo Preview)
+              </h2>
+              <fieldset aria-labelledby="preview-demo-login-heading" disabled={loading || sessionLoading} className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handlePreviewDemoLogin('user@dntu.edu.vn', 'Sinh viên')}
+                  className={`${previewDemoButtonClass} bg-red-50/60 border-red-200/70 enabled:hover:bg-red-100/70 text-[#AD222B]`}
+                >
+                  <User className="w-4 h-4" aria-hidden="true" />
+                  Sinh viên
+                </button>
 
-              <button 
-                type="button"
-                onClick={() => handleQuickLogin('staff@dntu.edu.vn', 'Nhân viên')}
-                className="p-2.5 bg-amber-50/60 border border-amber-200/70 hover:bg-amber-100/70 rounded-xl text-xs font-medium text-amber-800 flex flex-col items-center justify-center gap-1 transition-all hover:-translate-y-0.5"
-              >
-                <ShieldCheck className="w-4 h-4 text-amber-700" />
-                <span className="font-semibold">Cán bộ</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => handlePreviewDemoLogin('staff@dntu.edu.vn', 'Cán bộ')}
+                  className={`${previewDemoButtonClass} bg-amber-50/60 border-amber-200/70 enabled:hover:bg-amber-100/70 text-amber-800`}
+                >
+                  <ShieldCheck className="w-4 h-4 text-amber-700" aria-hidden="true" />
+                  Cán bộ
+                </button>
 
-              <button 
-                type="button"
-                onClick={() => handleQuickLogin('admin@dntu.edu.vn', 'Admin')}
-                className="p-2.5 bg-purple-50/60 border border-purple-200/70 hover:bg-purple-100/70 rounded-xl text-xs font-medium text-purple-800 flex flex-col items-center justify-center gap-1 transition-all hover:-translate-y-0.5"
-              >
-                <ShieldAlert className="w-4 h-4 text-purple-700" />
-                <span className="font-semibold">Quản trị</span>
-              </button>
-            </div>
-          </div>}
+                <button
+                  type="button"
+                  onClick={() => handlePreviewDemoLogin('admin@dntu.edu.vn', 'Quản trị')}
+                  className={`${previewDemoButtonClass} bg-purple-50/60 border-purple-200/70 enabled:hover:bg-purple-100/70 text-purple-800`}
+                >
+                  <ShieldAlert className="w-4 h-4 text-purple-700" aria-hidden="true" />
+                  Quản trị
+                </button>
+              </fieldset>
+            </section>
+          )}
 
           <p className="text-center text-sm text-[#5B6574]">
             Chưa có tài khoản?{' '}

@@ -27,19 +27,15 @@ test('a missing or failing migration binding returns 503 without replay or legac
   assert.equal(attempts, 1);
 });
 
-test('Preview aliases and immutable deployment hosts never default to the legacy gateway', async () => {
+test('Preview aliases and immutable deployment hosts fail closed without a configured gate', async () => {
   for (const host of ['firebase-preview.unifind-dntu.pages.dev', 'a1b2c3d4.unifind-dntu.pages.dev']) {
     const request = new Request(`https://${host}/api/v1/items`, { method: 'POST' });
-    for (const mode of [undefined, 'legacy', 'unexpected']) {
+    for (const mode of [undefined, 'legacy', 'unexpected', 'worker']) {
       const response = await onRequest({ request, env: { UNIFIND_API_MODE: mode,
-        get UNIFIND_API() { throw new Error('must not touch an unselected binding'); },
+        get UNIFIND_API() { throw new Error('must not touch a binding without a Preview session'); },
       } });
       assert.equal(response.status, 503);
-      assert.equal((await response.json()).error, 'API_UNAVAILABLE');
+      assert.equal((await response.json()).error, 'PREVIEW_GATE_UNAVAILABLE');
     }
-    const response = await onRequest({ request, env: { UNIFIND_API_MODE: 'worker', UNIFIND_API: {
-      fetch: () => Response.json({ success: false, error: 'PREVIEW_NOT_READY' }, { status: 503 }),
-    } } });
-    assert.equal((await response.json()).error, 'PREVIEW_NOT_READY');
   }
 });

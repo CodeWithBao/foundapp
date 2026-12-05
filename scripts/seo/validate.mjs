@@ -14,8 +14,8 @@ async function validateCloudflareFiles(read) {
   const redirects = (await read('_redirects')).split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#'));
   assert.deepEqual(redirects.map(line => line.split(/\s+/)), legacyCampusPaths.map(path => [path, '/campus/map.html', '308']),
     'Only exact legacy campus redirects; no catch-all SPA fallback');
-  assert.deepEqual(JSON.parse(await read('_routes.json')), { version: 1, include: ['/*'], exclude: legacyCampusPaths },
-    'Legacy campus redirects bypass Functions; current SEO and API routes do not');
+  assert.deepEqual(JSON.parse(await read('_routes.json')), { version: 1, include: ['/*'], exclude: [] },
+    'No Pages path may bypass the Preview password gate');
   const headers = (await read('_headers')).split(/\r?\n/);
   for (const path of ['/campus/*', '/404.html']) {
     const index = headers.indexOf(path);

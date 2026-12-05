@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import test from 'node:test';
+import { SignJWT } from 'jose';
 import { onRequest } from '../../functions/_middleware.js';
 import { applyRouteMetadata } from '../../src/seo/client.js';
 import { classifyRoute, createSitemap, getRouteMetadata, HOME_DESCRIPTION, HOME_TITLE, INDEX_ROBOTS, NOINDEX_PAGES, NOINDEX_ROBOTS, PUBLIC_PAGES, SITE_ORIGIN } from '../../src/seo/metadata.js';
@@ -74,13 +75,13 @@ test('XML sitemap is exactly the HTTPS allowlist, no fictitious lastmod', () => 
 
 test('actual source, robots, image dimensions and static policies validate', async () => { await validateSource(); });
 
-function edge(path, { method = 'GET', origin = SITE_ORIGIN, fallback = true, shell = template } = {}) {
+function edge(path, { method = 'GET', origin = SITE_ORIGIN, fallback = true, shell = template, headers, bindings } = {}) {
   const calls = [];
   const nextResponse = new Response('gateway untouched', { status: 202, headers: { 'X-Gateway-Test': 'original' } });
   let nextCalls = 0;
   const context = {
-    request: new Request(`${origin}${path}`, { method }),
-    env: { ASSETS: { async fetch(request) {
+    request: new Request(`${origin}${path}`, { method, headers }),
+    env: { ...bindings, ASSETS: { async fetch(request) {
       const pathname = new URL(request.url).pathname;
       calls.push(pathname);
       if (pathname === '/') return new Response(shell, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'ETag': 'stale-home-etag', 'Content-Length': '123', 'Content-Encoding': 'gzip' } });
@@ -178,11 +179,25 @@ test('Cloudflare does not serve demo pages absent from the release', async () =>
   }
 });
 
-test('Cloudflare preview hosts are noindex in both HTTP and HTML', async () => {
+test('Cloudflare preview stays private and noindex before and after entry sign-in', async () => {
+  const origin = 'https://branch.unifind-dntu.pages.dev';
+  const bindings = {
+    PREVIEW_GATE_FIREBASE_PROJECT: 'unifind-dev', PREVIEW_GATE_FIREBASE_API_KEY: 'firebase_test_key_XXXXXXXXXXXXXXXXXXXXXX',
+    PREVIEW_GATE_SESSION_KEY: 'local_fixture_key_XXXXXXXXXXXXXXXXXXXXXXXXX', PREVIEW_GATE_EMAILS: 'member@example.test',
+  };
+  const token = await new SignJWT({ email: bindings.PREVIEW_GATE_EMAILS }).setProtectedHeader({ alg: 'HS256' })
+    .setIssuer('unifind-preview-gate').setAudience(origin).setSubject('fixture').setIssuedAt().setExpirationTime('1h')
+    .sign(new TextEncoder().encode(bindings.PREVIEW_GATE_SESSION_KEY));
   for (const path of ['/', '/guide', '/campus']) {
-    const origin = 'https://branch.unifind-dntu.pages.dev';
-    const response = await edge(path, { origin }).run();
-    assert.equal(response.headers.get('X-Robots-Tag'), NOINDEX_ROBOTS);
+    const anonymous = edge(path, { origin, bindings });
+    const denied = await anonymous.run();
+    assert.equal(denied.status, 303);
+    assert.equal(denied.headers.get('location'), '/preview-access');
+    assert.deepEqual(anonymous.calls, []);
+    const response = await edge(path, { origin, bindings, headers: { Cookie: `__Host-unifind-preview=${token}` } }).run();
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+    assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
     validateHtml(await response.text(), `${origin}${path}`);
   }
 });
