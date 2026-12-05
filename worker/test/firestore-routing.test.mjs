@@ -25,6 +25,21 @@ const request = (route, token, method = 'GET', data) => new Request(`https://pre
   body: data === undefined ? undefined : JSON.stringify(data),
 });
 
+const catalogFixtureId = 800123;
+async function ensureCatalogFixture(db) {
+  await db.transact(async tx => {
+    const writes = [];
+    for (const [kind, key] of [['categories', 'slug'], ['locations', 'code']]) {
+      if (!await db.get(kind, String(catalogFixtureId), tx)) writes.push({
+        update: { name: db.name(kind, String(catalogFixtureId)), fields: {
+          name: { stringValue: 'Route fixture' }, [key]: { stringValue: 'route-fixture' }, is_active: { booleanValue: true },
+        } }, currentDocument: { exists: false },
+      });
+    }
+    return { result: null, writes };
+  });
+}
+
 test('locked Preview handles neither credentials nor storage', async () => {
   const worker = createWorker(() => assert.fail('Preview must not authenticate while locked'));
   const response = await worker.fetch(request('/api/v1/auth/me'), {
@@ -100,6 +115,58 @@ test('Firestore catalog requests reach the emulator and unsupported mutations ne
   assert.equal((await worker.fetch(request('/ready'), env)).status, 503);
 });
 
+test('Firestore routes chat sends, inbox and read receipts without touching legacy D1', { skip: !enabled }, async () => {
+  const db = createFirestore({ projectId: project, emulator: `http://${host}` });
+  const accounts = firestoreAccounts(db);
+  const people = new Map();
+  for (const name of ['owner', 'sender', 'outsider']) {
+    const uid = crypto.randomUUID(), email = `${uid}@example.test`;
+    const identity = { uid, email, emailVerified: true, provider: 'password', authenticatedAt: Math.floor(Date.now() / 1000) };
+    await accounts.enroll(uid, email, () => ({ name, phone: '', studentId: '', provider: 'LOCAL' }));
+    people.set(name, identity);
+  }
+  const owner = await accounts.byFirebaseUid(people.get('owner').uid);
+  await ensureCatalogFixture(db);
+  const worker = createWorker(async req => {
+    const identity = people.get(req.headers.get('Authorization')?.slice(7));
+    if (!identity) throw new HttpError(401, 'INVALID_SESSION', 'Missing token');
+    return identity;
+  });
+  const item = await worker.fetch(request('/api/v1/items', 'owner', 'POST', {
+    title: 'Chat fixture', type: 'FOUND', category_id: catalogFixtureId, location_id: catalogFixtureId,
+  }), env);
+  assert.equal(item.status, 201, await item.clone().text());
+  const { data: { id: itemId } } = await item.json();
+  const chat = (method, suffix, who, body) => worker.fetch(request(`/api/v1/chats${suffix}`, who, method, body), env);
+  assert.equal((await chat('GET', '')).status, 401);
+  const created = await chat('POST', '', 'sender', { item_id: itemId, recipient_id: owner.id });
+  assert.equal(created.status, 200, await created.clone().text());
+  const { data: { id } } = await created.json();
+  assert.equal((await chat('GET', `/${id}`, 'outsider')).status, 403);
+  const sent = await chat('POST', `/${id}/messages`, 'sender', { text: 'Found your card', client_message_id: 'message-1' });
+  assert.equal(sent.status, 201, await sent.clone().text());
+  const inbox = await chat('GET', '', 'owner');
+  assert.equal(inbox.status, 200, await inbox.clone().text());
+  assert.equal(inbox.headers.get('cache-control'), 'private, no-store');
+  assert.equal((await inbox.json()).data.find(item => item.id === id).unread_count, 1);
+  assert.equal((await chat('PUT', `/${id}/read`, 'owner', {})).status, 200);
+  const detail = await chat('GET', `/${id}`, 'owner');
+  assert.equal(detail.status, 200, await detail.clone().text());
+  const { data } = await detail.json();
+  assert.equal(data.unread_count, 0);
+  assert.equal(data.messages[0].text, 'Found your card');
+  assert.equal(data.messages[0].read, true);
+  const input = { source_conversation_id: id, message_id: data.messages[0].id, client_message_id: 'forward-1' };
+  const forward = await chat('POST', `/${id}/forward`, 'owner', input);
+  assert.equal(forward.status, 201, await forward.clone().text());
+  const { data: forwarded } = await forward.json();
+  assert.equal(forwarded.forwarded, true);
+  assert.equal(forwarded.text, data.messages[0].text);
+  assert.equal((await (await chat('POST', `/${id}/forward`, 'owner', input)).json()).data.id, forwarded.id);
+  assert.equal((await chat('POST', `/${id}/messages/${input.message_id}/recall`, 'sender', {})).status, 200);
+  assert.equal((await (await chat('GET', `/${id}`, 'owner')).json()).data.messages.find(message => message.id === forwarded.id).text, '');
+});
+
 test('Firestore chatbot limits guest requests without touching legacy D1 or Gemini', { skip: !enabled }, async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-01-01T00:00:01Z') });
   const worker = createWorker();
@@ -160,22 +227,16 @@ test('media route combines real local D1 with Firestore metadata and isolates pr
   assert.equal(read.status, 200);
   assert.equal(read.headers.get('Cache-Control'), 'private, no-store');
   assert.deepEqual(Buffer.from(await read.arrayBuffer()), png);
-  await db.transact(async tx => {
-    const writes = [];
-    for (const [kind, key] of [['categories', 'slug'], ['locations', 'code']]) {
-      if (!await db.get(kind, '800123', tx)) writes.push({ update: { name: db.name(kind, '800123'), fields: {
-        name: { stringValue: 'Route fixture' }, [key]: { stringValue: 'route-fixture' }, is_active: { booleanValue: true },
-      } }, currentDocument: { exists: false } });
-    }
-    return { result: null, writes };
-  });
+  await ensureCatalogFixture(db);
   const general = await upload('general');
   assert.equal(general.status, 201);
   const photo = (await general.json()).data;
-  const input = { title: 'Thẻ sinh viên', type: 'LOST', category_id: 800123, location_id: 800123, client_request_id: 'article-1' };
+  const input = { title: 'Thẻ sinh viên', type: 'LOST', category_id: catalogFixtureId, location_id: catalogFixtureId, client_request_id: 'article-1' };
   const api = (method, path, token, data) => worker.fetch(request(`/api/v1${path}`, token, method, data), target);
-  assert.equal((await api('POST', '/items', 'owner', { ...input, images: [evidence.url] })).status, 400);
-  assert.equal((await api('POST', '/items', 'other', { ...input, images: [photo.url] })).status, 400);
+  const privateImage = await api('POST', '/items', 'owner', { ...input, images: [evidence.url] });
+  assert.equal(privateImage.status, 400, await privateImage.text());
+  const otherImage = await api('POST', '/items', 'other', { ...input, images: [photo.url] });
+  assert.equal(otherImage.status, 400, await otherImage.text());
   assert.equal((await worker.fetch(request(photo.url), target)).status, 401);
   const posted = await api('POST', '/items', 'owner', { ...input, images: [photo.url] });
   assert.equal(posted.status, 201, await posted.clone().text());

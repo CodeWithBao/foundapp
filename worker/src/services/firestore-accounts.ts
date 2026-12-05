@@ -2,6 +2,7 @@ import { field, HttpError } from '../http.ts';
 import type { AccountRow } from '../repositories/accounts.ts';
 import { normalizeAccountEmail, type FirestoreAccounts } from '../repositories/firestore-accounts.ts';
 import type { Identity } from '../security/firebase.ts';
+import { isDemoEmail } from '../security/demo-accounts.ts';
 import { isRole } from '../security/permissions.ts';
 
 function invalidSession() {
@@ -23,6 +24,9 @@ export async function requireFirestoreAccount(accounts: FirestoreAccounts, ident
 }
 
 export async function registerFirestoreAccount(accounts: FirestoreAccounts, identity: Identity, body: Record<string, unknown>) {
+  if (isDemoEmail(identity.email)) {
+    throw new HttpError(403, 'DEMO_ENROLLMENT_NOT_ALLOWED', 'Tài khoản thử nghiệm phải được chuẩn bị bởi quản trị viên.');
+  }
   const result = await accounts.enroll(identity.uid, identity.email, () => {
     if (!identity.emailVerified) {
       throw new HttpError(403, 'EMAIL_NOT_VERIFIED', 'Vui lòng xác minh email trước khi tạo hồ sơ UniFind.');

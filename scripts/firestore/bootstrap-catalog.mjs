@@ -166,18 +166,22 @@ export function cloudCredentials(env) {
   return account;
 }
 
-async function cloudPreview(env) {
-  const account = cloudCredentials(env);
+export async function cloudAccessToken(account, scope = 'https://www.googleapis.com/auth/datastore') {
   const now = Math.floor(Date.now() / 1000);
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const assertion = `${encode({ alg: 'RS256', typ: 'JWT' })}.${encode({ iss: account.client_email, scope: 'https://www.googleapis.com/auth/datastore', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })}`;
+  const assertion = `${encode({ alg: 'RS256', typ: 'JWT' })}.${encode({ iss: account.client_email, scope, aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })}`;
   const signer = createSign('RSA-SHA256');
   signer.update(assertion);
   const signed = `${assertion}.${signer.sign(account.private_key, 'base64url')}`;
   const body = new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: signed }).toString();
   const oauth = await request('https://oauth2.googleapis.com/token', body, null, httpsRequest, 'authentication', true);
-  if (typeof oauth?.access_token !== 'string' || !oauth.access_token || /\s/.test(oauth.access_token)) throw new Error('Invalid authentication response.');
-  const send = (url, data) => request(url, data, oauth.access_token, httpsRequest);
+  if (typeof oauth?.access_token !== 'string' || !/^[\x21-\x7e]+$/.test(oauth.access_token)) throw new Error('Invalid authentication response.');
+  return oauth.access_token;
+}
+
+async function cloudPreview(env) {
+  const token = await cloudAccessToken(cloudCredentials(env));
+  const send = (url, data) => request(url, data, token, httpsRequest);
   return seedCatalog(cloudDatabase, `https://firestore.googleapis.com/v1/${cloudDatabase}/documents`, send);
 }
 

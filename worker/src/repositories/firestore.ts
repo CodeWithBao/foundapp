@@ -119,13 +119,19 @@ export function createFirestore(config: Configuration, transport = fetch, { shar
 
   return {
     name: (collection: string, id: string) => `${database}/documents${path(collection, id)}`,
-    async listPage(collection: string, pageSize: number, pageToken?: string) {
-      if (!segmentPattern.test(collection) || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+    async listPage(collection: string, pageSize: number, pageToken?: string, fieldPaths?: readonly string[]) {
+      if (!segmentPattern.test(collection) || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100 ||
+        fieldPaths?.some(field => !queryField.test(field))) {
         throw new Error('Invalid Firestore page request');
       }
       const query = new URLSearchParams({ pageSize: String(pageSize) });
       if (pageToken) query.set('pageToken', pageToken);
-      const result = await request<{ documents?: FirestoreDocument[]; nextPageToken?: string }>(`/${collection}?${query}`);
+      for (const fieldPath of fieldPaths ?? []) query.append('mask.fieldPaths', fieldPath);
+      const result = await request<{ documents?: FirestoreDocument[]; nextPageToken?: string }>(`/${collection}?${query}`,
+        undefined, fieldPaths?.length ? 2 * 1024 * 1024 : undefined);
+      if (!result || typeof result !== 'object' || Array.isArray(result) || 'error' in result ||
+        (result.documents !== undefined && (!Array.isArray(result.documents) || result.documents.length > pageSize)) ||
+        (result.nextPageToken !== undefined && typeof result.nextPageToken !== 'string')) throw new FirestoreFailure(502);
       return { documents: result.documents ?? [], nextPageToken: result.nextPageToken };
     },
     // Bounded equality queries, optionally under a write transaction. No offsets.

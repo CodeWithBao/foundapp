@@ -1,5 +1,6 @@
 import type { AccountRow } from './accounts.ts';
 import { HttpError } from '../http.ts';
+import { isRole, type Role } from '../security/permissions.ts';
 import { previewMediaMetadata } from './preview-media-metadata.ts';
 import { type createFirestore, type FirestoreDocument, FirestoreFailure, type FirestoreValue, type FirestoreWrite } from './firestore.ts';
 
@@ -8,7 +9,13 @@ const uids = 'account_uids';
 const emails = 'account_emails';
 const counters = 'counters';
 const rateLimits = 'account_rate_limits';
+const directoryPageSize = 100;
+const directoryMaxPages = 20;
+const directoryFields = ['id', 'name', 'student_id', 'role', 'deleted_at'] as const;
 
+type Database = ReturnType<typeof createFirestore>;
+type AccountStore = Pick<Database, 'name' | 'get' | 'transact'> & Partial<Pick<Database, 'listPage'>>;
+type OperationalUser = { id: number; name: string; student_id: string; role: Role };
 type Fields = Record<string, FirestoreValue>;
 type ProfileChanges = { name?: string; phone?: string; studentId?: string; avatarMediaId?: string };
 type Enrollment = Required<Omit<ProfileChanges, 'avatarMediaId'>> & { provider: 'LOCAL' | 'GOOGLE' };
@@ -84,7 +91,7 @@ function decode(document: FirestoreDocument, id: number, uid: string): AccountRo
   };
 }
 
-export function firestoreAccounts(db: Pick<ReturnType<typeof createFirestore>, 'name' | 'get' | 'transact'>) {
+export function firestoreAccounts(db: AccountStore) {
   function put(collection: string, key: string, fields: Fields, previous?: FirestoreDocument | null): Extract<FirestoreWrite, { update: FirestoreDocument }> {
     return { update: { name: db.name(collection, key), fields }, currentDocument: previous?.updateTime
       ? { updateTime: previous.updateTime } : { exists: Boolean(previous) } };
@@ -105,6 +112,42 @@ export function firestoreAccounts(db: Pick<ReturnType<typeof createFirestore>, '
     async byFirebaseUid(uid: string, transaction?: string) {
       const result = await lookup(uid, await accountIdentityKey(uid), transaction);
       return result.kind === 'bound' ? result.account : null;
+    },
+
+    async listOperationalUsers() {
+      // Transaction-scoped account readers need not implement collection scans.
+      if (!db.listPage) invalidDocument();
+      const directory: OperationalUser[] = [];
+      const seenIds = new Set<number>();
+      const seenTokens = new Set<string>();
+      let token: string | undefined;
+      for (let page = 0; page < directoryMaxPages; page++) {
+        const { documents, nextPageToken } = await db.listPage(users, directoryPageSize, token, directoryFields);
+        for (const document of documents) {
+          if (typeof document?.name !== 'string') invalidDocument();
+          const key = document.name.split('/').at(-1) ?? '';
+          const id = Number(key);
+          const fields = document.fields ?? {};
+          if (!Number.isSafeInteger(id) || id < 1 || String(id) !== key || document.name !== db.name(users, key) ||
+            seenIds.has(id) || (fields.id !== undefined && readInteger(fields.id, 1) !== id)) invalidDocument();
+          seenIds.add(id);
+          const deleted = fields.deleted_at;
+          if (!deleted || typeof deleted !== 'object') invalidDocument();
+          if (!('nullValue' in deleted && deleted.nullValue === null)) {
+            if (!Number.isFinite(Date.parse(readTimestamp(deleted)))) invalidDocument();
+            continue;
+          }
+          const role = readText(fields.role);
+          if (!isRole(role)) invalidDocument();
+          directory.push({ id, name: readText(fields.name), student_id: readOptionalText(fields.student_id) ?? '', role });
+        }
+        // A short page may still have a continuation. Return only after reaching the end.
+        if (!nextPageToken) return directory.sort((a, b) => a.id - b.id);
+        if (seenTokens.has(nextPageToken)) invalidDocument();
+        seenTokens.add(nextPageToken);
+        token = nextPageToken;
+      }
+      throw new HttpError(503, 'FIRESTORE_DIRECTORY_READ_LIMIT', 'Danh bạ vượt quá giới hạn đọc dữ liệu.');
     },
 
     async enroll(uid: string, email: string, prepare: () => Enrollment) {

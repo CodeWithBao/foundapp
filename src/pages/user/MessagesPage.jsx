@@ -482,7 +482,7 @@ function MessagesWorkspace({ user }) {
     setActionError('');
     try {
       if (action === 'recall') await chatService.recallMessage(activeConversation.id, message.id);
-      else await chatService.forwardMessage(targetId, activeConversation.id, message.id, createClientMessageId());
+      else await chatService.forwardMessage(targetId, activeConversation.id, message.id);
       if (selectedIdRef.current !== String(activeConversation.id)) return;
       setActionDialog(null);
       toast.success(action === 'recall' ? 'Đã thu hồi tin nhắn.' : 'Đã chuyển tiếp tin nhắn.');

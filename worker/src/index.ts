@@ -11,6 +11,7 @@ import { handleAdmin } from './controllers/admin.ts';
 import { handleFirestoreAdmin } from './controllers/firestore-admin.ts';
 import { handleFirestoreReports } from './controllers/firestore-reports.ts';
 import { handleChats } from './controllers/chats.ts';
+import { handleFirestoreChats } from './controllers/firestore-chats.ts';
 import { handleClaims } from './controllers/claims.ts';
 import { handleFirestoreClaims } from './controllers/firestore-claims.ts';
 import { handleInsights } from './controllers/insights.ts';
@@ -29,6 +30,7 @@ import { handleReports } from './controllers/reports.ts';
 import { handleTickets } from './controllers/tickets.ts';
 import { failure, HttpError, success } from './http.ts';
 import { firebaseVerifier, type VerifyIdentity } from './security/firebase.ts';
+import { requireDemoEnvironment } from './security/demo-accounts.ts';
 import { requireAccount } from './services/accounts.ts';
 import { recordActivity } from './services/operations.ts';
 import { firestoreRuntime, type FirestoreBindings } from './services/firestore-runtime.ts';
@@ -81,7 +83,8 @@ export function createWorker(verifyIdentity: VerifyIdentity = firebaseVerifier()
       const corsOrigin = origin && (origin === url.origin || allowed.has(origin)) ? origin : undefined;
       let identity: ReturnType<VerifyIdentity> | undefined;
       let activityScheduled = false;
-      const identify = () => identity ??= verifyIdentity(request, env.FIREBASE_PROJECT_ID);
+      const identify = () => identity ??= verifyIdentity(request, env.FIREBASE_PROJECT_ID)
+        .then(verified => requireDemoEnvironment(verified, env));
       const authenticate = async () => {
         const verified = await identify();
         const account = await requireAccount(env.DB, verified);
@@ -146,6 +149,7 @@ export function createWorker(verifyIdentity: VerifyIdentity = firebaseVerifier()
             ?? await handleFirestoreAccountData(request, path, db, identify)
             ?? await handleFirestoreReports(request, path, db, identify)
             ?? await handleFirestoreAdmin(request, path, db, identify)
+            ?? await handleFirestoreChats(request, path, db, identify)
             ?? await handleFirestoreChatbot(request, path, db, accounts, env, identify);
           if (result) return secure(result, corsOrigin);
           // Do not report readiness or fall back to a second datastore during a partial port.

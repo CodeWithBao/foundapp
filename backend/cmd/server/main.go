@@ -29,6 +29,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
+	"gorm.io/gorm"
 )
 
 func main() {
@@ -56,6 +57,20 @@ func main() {
 		database.SeedData(db)
 	}
 
+	r, closeRouter := newRouter(db)
+	defer closeRouter()
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+
+	log.Printf("[SERVER] Starting UniFind DNTU Backend on port %s...", port)
+	if err := r.Run(":" + port); err != nil {
+		log.Fatalf("[SERVER Fatal] Failed to start server: %v", err)
+	}
+}
+
+func newRouter(db *gorm.DB) (*gin.Engine, func()) {
 	// Setup Observer Subject and Notification Observer
 	notifier := &observer.Subject{}
 	notifObserver := observer.NewNotificationObserver(db)
@@ -127,7 +142,6 @@ func main() {
 		c.Next()
 	})
 	statisticsHandler := statistics.NewHandler(db)
-	defer statisticsHandler.Close()
 	statisticsHandler.RegisterRoutes(apiV1)
 	authMiddleware := middleware.AuthRequired(db)
 	apiV1.GET("/admin/failover/authorize", authMiddleware, middleware.RequirePermission(models.PermissionSystemConfigure), func(c *gin.Context) {
@@ -162,13 +176,5 @@ func main() {
 	chatHandler.RegisterRoutes(apiV1, authMiddleware, chatMessageRateLimit)
 	chatbotHandler.RegisterRoutes(apiV1, middleware.OptionalAuth(db))
 
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
-	}
-
-	log.Printf("[SERVER] Starting UniFind DNTU Backend on port %s...", port)
-	if err := r.Run(":" + port); err != nil {
-		log.Fatalf("[SERVER Fatal] Failed to start server: %v", err)
-	}
+	return r, statisticsHandler.Close
 }

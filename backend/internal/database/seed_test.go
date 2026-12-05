@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	"unifind-dntu/internal/auth"
 	"unifind-dntu/internal/models"
 
 	"github.com/glebarez/sqlite"
@@ -31,6 +32,34 @@ func newSeedTestDB(t *testing.T) *gorm.DB {
 	}
 
 	return db
+}
+
+func TestSeedDemoUsersCanSignInWithTheirOriginalRoles(t *testing.T) {
+	t.Setenv("HA_MODE", "false")
+	t.Setenv("JWT_SECRET", "local-demo-auth-test-key")
+	db := newSeedTestDB(t)
+	seedUsers(db, true)
+	seedUsers(db, true)
+
+	authService := auth.NewAuthService(auth.NewUserRepository(db))
+	roles := map[string]models.Role{
+		"user@dntu.edu.vn":  models.RoleUser,
+		"staff@dntu.edu.vn": models.RoleStaff,
+		"admin@dntu.edu.vn": models.RoleAdmin,
+	}
+	var count int64
+	if err := db.Model(&models.User{}).Count(&count).Error; err != nil || count != int64(len(roles)) {
+		t.Fatalf("expected exactly %d demo users, got %d: %v", len(roles), count, err)
+	}
+	for email, role := range roles {
+		result, err := authService.Login(auth.LoginDTO{Email: email, Password: "123456"})
+		if err != nil {
+			t.Fatalf("sign in as %s: %v", email, err)
+		}
+		if result.User.Role != role || result.Token == "" {
+			t.Errorf("sign in as %s did not issue a session for role %s", email, role)
+		}
+	}
 }
 
 func TestSeedItemsEnsuresLocalDemoSetWithoutDuplicates(t *testing.T) {

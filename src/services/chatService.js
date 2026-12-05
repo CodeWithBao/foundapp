@@ -118,9 +118,10 @@ export const chatService = {
   },
 
   async forwardMessage(conversationId, sourceConversationId, messageId, clientMessageId) {
-    return normalizeMessage(await chatMutation(conversationId, () => apiClient.post(`/chats/${conversationId}/forward`, {
-      source_conversation_id: Number(sourceConversationId), message_id: Number(messageId), client_message_id: clientMessageId,
-    })));
+    const payload = { source_conversation_id: Number(sourceConversationId), message_id: Number(messageId) };
+    return normalizeMessage(await chatMutation(conversationId, () =>
+      withPendingOperation(`chat:forward:${conversationId}`, payload, key =>
+        apiClient.post(`/chats/${conversationId}/forward`, { ...payload, client_message_id: key }, { timeout: 12000 }), clientMessageId)));
   },
 
   async reportConversation(conversationId, reason) {
