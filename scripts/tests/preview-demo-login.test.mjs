@@ -36,7 +36,7 @@ async function buildLogin({ mode = 'firebase-preview', project = 'unifind-dev', 
   return output.find(chunk => chunk.type === 'chunk' && chunk.isEntry).code;
 }
 
-const previewOnly = ['preview-demo-login-heading', 'Sinh viên', 'Cán bộ', 'Quản trị', 'staff@dntu.edu.vn', 'admin@dntu.edu.vn'];
+const previewOnly = ['preview-demo-login-heading', 'Sinh viên', 'Cán bộ', 'Quản trị', 'user@dntu.edu.vn', 'staff@dntu.edu.vn', 'admin@dntu.edu.vn'];
 
 for (const [name, settings, enabled = false] of [
   ['opted-in Firebase Preview build', { flag: 'true' }, true],
@@ -53,8 +53,8 @@ for (const [name, settings, enabled = false] of [
       assert.equal(code.includes(marker), enabled, 'Demo UI and accounts must be isolated to opted-in Preview artifacts');
     }
     assert.equal(/(['"`])123456\1/.test(code), enabled, 'The demo password must be isolated to opted-in Preview artifacts');
-    // The student email also appears as the manual form's placeholder in other builds.
-    assert.ok(code.includes('user@dntu.edu.vn'));
+    // The manual form uses a neutral placeholder in both environments.
+    assert.ok(code.includes('email@dntu.edu.vn'));
     assert.ok(code.includes('Đăng nhập DNTU'));
     assert.ok(code.includes('Đăng nhập bằng Google'));
   });

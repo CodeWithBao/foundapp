@@ -5,6 +5,7 @@ on:
   push:
     branches: [main, 'migration/**', 'refactor/firebase-migration']
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -52,6 +53,7 @@ jobs:
         run: |
           npm exec -- wrangler deploy --config worker/wrangler.jsonc --dry-run --outdir "$RUNNER_TEMP/unifind-worker"
           npm exec -- wrangler deploy --config worker/wrangler.preview.jsonc --dry-run --outdir "$RUNNER_TEMP/unifind-preview-worker"
+          npm exec -- wrangler pages functions build functions --outfile "$RUNNER_TEMP/unifind-pages-functions.bundle"
       - run: npm audit --audit-level high
       - run: npm run build
 

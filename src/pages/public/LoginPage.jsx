@@ -264,7 +264,7 @@ export default function LoginPage() {
               autoComplete="username"
               value={accountInput} 
               onChange={e => setAccountInput(e.target.value)} 
-              placeholder={isFirebaseAuth ? 'user@dntu.edu.vn' : 'user@dntu.edu.vn hoặc SV20210001'}
+              placeholder={isFirebaseAuth ? 'email@dntu.edu.vn' : 'email@dntu.edu.vn hoặc MSSV'}
               icon={Mail}
               required
             />

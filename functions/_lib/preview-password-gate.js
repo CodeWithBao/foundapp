@@ -6,7 +6,10 @@ const signInURL = '/preview-access';
 const signOutURL = `${signInURL}/logout`;
 const cookieName = '__Host-unifind-preview';
 const issuer = 'unifind-preview-gate';
-const ttl = 3600;
+const ttl = 7 * 24 * 60 * 60;
+const rateWindow = 15 * 60;
+const attemptLimit = 8;
+const sessionId = /^[0-9a-f-]{36}$/;
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const demoEmails = new Set(['user@dntu.edu.vn', 'staff@dntu.edu.vn', 'admin@dntu.edu.vn']);
 const encoder = new TextEncoder();
@@ -20,7 +23,27 @@ function config(env) {
       !/^[A-Za-z0-9_-]{43,120}$/.test(env.PREVIEW_GATE_SESSION_KEY ?? '')) return null;
   const emails = String(env.PREVIEW_GATE_EMAILS ?? '').toLowerCase().split(',').map(email => email.trim());
   if (emails.length > 100 || emails.some(email => email.length > 100 || !emailPattern.test(email) || demoEmails.has(email))) return null;
-  return { emails: new Set(emails), apiKey: env.PREVIEW_GATE_FIREBASE_API_KEY, key: encoder.encode(env.PREVIEW_GATE_SESSION_KEY) };
+  const db = env.PREVIEW_GATE_DB;
+  if (typeof db?.prepare !== 'function' || typeof db?.batch !== 'function') return null;
+  return { emails: new Set(emails), apiKey: env.PREVIEW_GATE_FIREBASE_API_KEY, key: encoder.encode(env.PREVIEW_GATE_SESSION_KEY), db };
+}
+
+async function takeAttempt(cfg, email, now) {
+  const window = now - now % rateWindow;
+  const [, attempt] = await cfg.db.batch([
+    cfg.db.prepare('DELETE FROM preview_gate_attempts WHERE window_start < ?').bind(window),
+    cfg.db.prepare(`INSERT INTO preview_gate_attempts (email, window_start, attempts) VALUES (?, ?, 1)
+      ON CONFLICT(email) DO UPDATE SET attempts = attempts + 1, window_start = excluded.window_start
+      WHERE preview_gate_attempts.attempts < ? RETURNING attempts`).bind(email, window, attemptLimit),
+  ]);
+  return attempt.results.length === 1;
+}
+
+async function saveSession(cfg, id, now) {
+  await cfg.db.batch([
+    cfg.db.prepare('DELETE FROM preview_gate_sessions WHERE expires_at <= ?').bind(now),
+    cfg.db.prepare('INSERT INTO preview_gate_sessions (session_id, expires_at) VALUES (?, ?)').bind(id, now + ttl),
+  ]);
 }
 
 function headers(extra) {
@@ -73,9 +96,9 @@ async function memberSession(request, origin, cfg) {
   try {
     const { payload } = await jwtVerify(tokens[0].slice(cookieName.length + 1), cfg.key, {
       algorithms: ['HS256'], issuer, audience: origin,
-      requiredClaims: ['sub', 'email', 'iat', 'exp'], maxTokenAge: ttl,
+      requiredClaims: ['sub', 'email', 'iat', 'exp', 'jti'], maxTokenAge: ttl,
     });
-    return cfg.emails.has(payload.email);
+    return cfg.emails.has(payload.email) && sessionId.test(payload.jti) ? payload.jti : false;
   } catch {
     return false;
   }
@@ -117,15 +140,30 @@ export function createPreviewPasswordGate({ fetcher = fetch, verifyIdentity = fi
     const { pathname, origin } = url;
     const { method } = request;
     const read = method === 'GET' || method === 'HEAD';
-    if (pathname === signInURL && read) return screen({ member: await memberSession(request, origin, cfg), head: method === 'HEAD' });
+    const activeSession = async () => {
+      const id = await memberSession(request, origin, cfg);
+      return id && await cfg.db.prepare('SELECT 1 FROM preview_gate_sessions WHERE session_id = ? AND expires_at > ?')
+        .bind(id, Math.floor(Date.now() / 1000)).first() !== null;
+    };
+    if (pathname === signInURL && read) {
+      try { return screen({ member: await activeSession(), head: method === 'HEAD' }); } catch { return unavailable(); }
+    }
     if (pathname === signInURL || pathname === signOutURL) {
       if (method !== 'POST') return new Response(null, { status: 405, headers: headers({ Allow: pathname === signInURL ? 'GET, HEAD, POST' : 'POST' }) });
       if (request.headers.get('origin') !== origin) return new Response(null, { status: 403, headers: headers() });
-      if (pathname === signOutURL) return redirect(signInURL, cookie('', 0));
+      if (pathname === signOutURL) {
+        try {
+          const id = await memberSession(request, origin, cfg);
+          if (id) await cfg.db.prepare('DELETE FROM preview_gate_sessions WHERE session_id = ?').bind(id).run();
+          return redirect(signInURL, cookie('', 0));
+        } catch { return unavailable(); }
+      }
       const rejected = () => screen({ status: 401, error: 'Thông tin đăng nhập chưa đúng hoặc tài khoản chưa được cấp quyền Preview.' });
       const credentials = await form(request);
       if (!credentials || !cfg.emails.has(credentials.email)) return rejected();
       try {
+        // Throttle by allowlisted account across browsers and network changes before calling Firebase.
+        if (!await takeAttempt(cfg, credentials.email, Math.floor(Date.now() / 1000))) return rejected();
         const endpoint = new URL('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword');
         endpoint.searchParams.set('key', cfg.apiKey);
         const reply = await fetcher(endpoint, {
@@ -140,14 +178,16 @@ export function createPreviewPasswordGate({ fetcher = fetch, verifyIdentity = fi
         const now = Math.floor(Date.now() / 1000);
         if (!identity.emailVerified || identity.email !== credentials.email || identity.provider !== 'password' ||
             identity.authenticatedAt < now - 120 || identity.authenticatedAt > now) return rejected();
+        const id = crypto.randomUUID();
         const token = await new SignJWT({ email: identity.email }).setProtectedHeader({ alg: 'HS256' })
-          .setIssuer(issuer).setAudience(origin).setSubject(identity.uid).setIssuedAt(now).setExpirationTime(now + ttl).sign(cfg.key);
+          .setIssuer(issuer).setAudience(origin).setSubject(identity.uid).setJti(id).setIssuedAt(now).setExpirationTime(now + ttl).sign(cfg.key);
+        await saveSession(cfg, id, now);
         return redirect('/login', cookie(token, ttl));
       } catch (error) {
         return error?.status === 401 ? rejected() : unavailable();
       }
     }
-    if (await memberSession(request, origin, cfg)) return undefined;
+    try { if (await activeSession()) return undefined; } catch { return unavailable(); }
     return (pathname === '/api' || pathname.startsWith('/api/') || !read) ? denied() : redirect(signInURL);
   };
 }

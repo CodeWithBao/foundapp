@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { SignJWT } from 'jose';
+import { gateDatabase } from '../tests/preview-gate-fixture.mjs';
 import { onRequest } from '../../functions/_middleware.js';
 import { applyRouteMetadata } from '../../src/seo/client.js';
 import { classifyRoute, createSitemap, getRouteMetadata, HOME_DESCRIPTION, HOME_TITLE, INDEX_ROBOTS, NOINDEX_PAGES, NOINDEX_ROBOTS, PUBLIC_PAGES, SITE_ORIGIN } from '../../src/seo/metadata.js';
@@ -183,10 +184,12 @@ test('Cloudflare preview stays private and noindex before and after entry sign-i
   const origin = 'https://branch.unifind-dntu.pages.dev';
   const bindings = {
     PREVIEW_GATE_FIREBASE_PROJECT: 'unifind-dev', PREVIEW_GATE_FIREBASE_API_KEY: 'firebase_test_key_XXXXXXXXXXXXXXXXXXXXXX',
-    PREVIEW_GATE_SESSION_KEY: 'local_fixture_key_XXXXXXXXXXXXXXXXXXXXXXXXX', PREVIEW_GATE_EMAILS: 'member@example.test',
+    PREVIEW_GATE_SESSION_KEY: 'local_fixture_key_XXXXXXXXXXXXXXXXXXXXXXXXX', PREVIEW_GATE_EMAILS: 'member@example.test', PREVIEW_GATE_DB: gateDatabase(),
   };
+  const id = crypto.randomUUID();
+  await bindings.PREVIEW_GATE_DB.prepare('INSERT INTO preview_gate_sessions VALUES (?, ?)').bind(id, Math.floor(Date.now() / 1000) + 3600).run();
   const token = await new SignJWT({ email: bindings.PREVIEW_GATE_EMAILS }).setProtectedHeader({ alg: 'HS256' })
-    .setIssuer('unifind-preview-gate').setAudience(origin).setSubject('fixture').setIssuedAt().setExpirationTime('1h')
+    .setIssuer('unifind-preview-gate').setAudience(origin).setSubject('fixture').setJti(id).setIssuedAt().setExpirationTime('1h')
     .sign(new TextEncoder().encode(bindings.PREVIEW_GATE_SESSION_KEY));
   for (const path of ['/', '/guide', '/campus']) {
     const anonymous = edge(path, { origin, bindings });

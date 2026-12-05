@@ -5,6 +5,7 @@ import { generateKeyPair, SignJWT } from 'jose';
 import { createPreviewPasswordGate } from '../../functions/_lib/preview-password-gate.js';
 import { onRequest as page } from '../../functions/_middleware.js';
 import { onRequest as api } from '../../functions/api/[[path]].js';
+import { gateDatabase } from './preview-gate-fixture.mjs';
 import { firebaseVerifier } from '../../worker/src/security/firebase.ts';
 
 const alias = 'https://firebase-preview.unifind-dntu.pages.dev';
@@ -19,6 +20,7 @@ const config = {
   PREVIEW_GATE_SESSION_KEY: 'local_fixture_key_XXXXXXXXXXXXXXXXXXXXXXXXX',
   PREVIEW_GATE_EMAILS: member,
 };
+test.beforeEach(() => { config.PREVIEW_GATE_DB = gateDatabase(); });
 const pair = await generateKeyPair('RS256');
 const verifyIdentity = firebaseVerifier(async () => pair.publicKey);
 const request = (path, host = alias, init) => new Request(host + path, init);
@@ -48,7 +50,7 @@ async function session(gate, host = alias) {
   assert.equal(response.status, 303);
   assert.equal(response.headers.get('location'), '/login');
   const header = response.headers.get('set-cookie');
-  assert.match(header, /^__Host-unifind-preview=[\w.-]+; Path=\/; Max-Age=3600; Secure; HttpOnly; SameSite=Strict$/);
+  assert.match(header, /^__Host-unifind-preview=[\w.-]+; Path=\/; Max-Age=604800; Secure; HttpOnly; SameSite=Strict$/);
   return header.split(';')[0];
 }
 
@@ -124,6 +126,7 @@ test('verified fresh Firebase password sign-in creates a host-bound private sess
   const logout = await gate(request('/preview-access/logout', alias, { method: 'POST', headers: { Origin: alias, Cookie: signed } }), config);
   assert.equal(logout.headers.get('location'), '/preview-access');
   assert.match(logout.headers.get('set-cookie'), /Max-Age=0/);
+  assert.equal((await gate(request('/api/v1/auth/me', alias, auth), config)).status, 401);
 });
 
 test('wrong Firebase project, profile, provider or authentication time cannot create a cookie', async () => {
@@ -140,11 +143,19 @@ test('a fake, expired or ambiguous cookie cannot unlock Preview', async () => {
   const signed = await session(gate);
   const now = Math.floor(Date.now() / 1000);
   const expired = await new SignJWT({ email: member }).setProtectedHeader({ alg: 'HS256' }).setIssuer('unifind-preview-gate')
-    .setSubject('member-firebase-uid').setAudience(alias).setIssuedAt(now - 3605).setExpirationTime(now - 5)
+    .setSubject('member-firebase-uid').setJti(crypto.randomUUID()).setAudience(alias).setIssuedAt(now - 604805).setExpirationTime(now - 5)
     .sign(new TextEncoder().encode(config.PREVIEW_GATE_SESSION_KEY));
   const [header, payload, signature] = signed.slice(name.length + 1).split('.');
   const changed = `${name}=${header}.${payload}.${signature[0] === 'A' ? 'B' : 'A'}${signature.slice(1)}`;
   for (const value of [changed, `${name}=${expired}`, `${signed}; ${signed}`]) {
     assert.equal((await gate(request('/api/v1/auth/me', alias, { headers: { Cookie: value } }), config)).status, 401);
   }
+});
+
+test('database-backed retry limit is shared and denies attempts before contacting Firebase', async () => {
+  const { gate, calls } = fixture();
+  const results = await Promise.all(Array.from({ length: 12 }, () => gate(form(), config)));
+  assert.equal(results.filter(response => response.status === 303).length, 8);
+  assert.equal(results.filter(response => response.status === 401).length, 4);
+  assert.equal(calls.length, 8);
 });
