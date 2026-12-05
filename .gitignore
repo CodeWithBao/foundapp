@@ -41,9 +41,14 @@ android/jdk21.zip
 *.jks
 *.keystore
 
-# Local documentation - never commit/push Markdown files
+# Local documentation; reviewed technical documentation is explicitly permitted
 *.md
 *.markdown
+!/README.md
+!/docs/ARCHITECTURE.md
+!/HUONG_DAN_TRIEN_KHAI_VA_NHIEM_VU.md
+!/.github/ISSUE_TEMPLATE/*.md
+!/.github/PULL_REQUEST_TEMPLATE.md
 
 # Secrets and credentials
 .cf-secrets.json
@@ -60,6 +65,7 @@ service-account*.json
 
 # Database data, dumps and backups
 *.sql
+!/worker/media-migrations/[0-9][0-9][0-9][0-9]_*.sql
 *.dump
 *.backup
 *.sqlite
@@ -84,6 +90,32 @@ tailieu
 .reference-site.*
 UniFind_DNTU_FINAL_SELECTED_DESIGNS/
 
+# Local development outputs and browser profiles
+/test-results/
+/.local-5173/
+/.cache/
+/.vite/
+/.turbo/
+/coverage/
+/.firebase/
+/firebase-debug.log
+/firestore-debug.log
+/ui-debug.log
+
+# Dedicated staging: generated context only, never credentials or browser profiles
+/.staging-context/
+/test-results/staging-setup/browser-profile/
+!/docs/DOCKER_STAGING.md
+!/test-results/staging-setup/REPORT.md
+
 # Local account lifecycle verification artifacts contain ephemeral credentials
 /test-results/admin-rbac/
 /.local-5173/rbac-current.json
+
+# Failover control-plane and portable test runtime (never credentials in Git)
+**/.dev.vars
+**/.dev.vars.*
+**/.wrangler/
+/.ha-context/
+/test-results/failover-v2/
+/.local-5173/ha-current.json
