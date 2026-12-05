@@ -28,16 +28,17 @@ export async function handlePreviewMedia(request: Request, path: string, account
       if (!await accounts.takeRateLimit(identity.uid, action, 30, 3600)) {
         throw new HttpError(429, 'RATE_LIMITED', 'Yêu cầu ảnh quá nhanh. Vui lòng thử lại sau.');
       }
-      return account;
+      return { account, identity };
     };
     if (upload) {
-      const { id: ownerId } = await actorForWrite('media-upload');
-      const uploaded = await uploadPreviewMedia(metadata, bytes, request, ownerId);
+      const { account: { id: ownerId }, identity } = await actorForWrite('media-upload');
+      const uploaded = await uploadPreviewMedia(metadata, bytes, request, ownerId, async tx =>
+        (await requireFirestoreAccount(accounts, identity, tx)).id);
       afterWrite?.(ownerId);
       return noStore(success(uploaded, 201, 'Image uploaded successfully'));
     }
     if (request.method === 'DELETE') {
-      const { id: ownerId } = await actorForWrite('media-delete');
+      const { account: { id: ownerId } } = await actorForWrite('media-delete');
       await removePreviewMedia(metadata, bytes, id, ownerId);
       return noStore(success(null, 200, 'Image deleted successfully'));
     }

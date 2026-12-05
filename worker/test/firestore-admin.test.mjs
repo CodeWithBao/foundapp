@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { handleFirestoreAdmin } from '../src/controllers/firestore-admin.ts';
-import { firestoreAccounts } from '../src/repositories/firestore-accounts.ts';
+import { accountIdentityKey, firestoreAccounts } from '../src/repositories/firestore-accounts.ts';
 import { registerFirestoreAccount } from '../src/services/firestore-accounts.ts';
 import { HttpError } from '../src/http.ts';
 
@@ -100,7 +100,7 @@ test('independent roles, private account projections, filters and audit history'
   assert.match(logs.body.data.logs[0].description, /approved/);
   assert.equal((await f.call('GET', `${base}/audit-logs`, 'staff')).status, 403);
   assert.equal((await f.call('GET', `${base}/users/4`)).body.data.can_permanently_delete, false);
-  assert.equal((await f.call('DELETE', `${base}/users/4/permanent`)).body.error, 'FIRESTORE_PERMANENT_DELETE_UNAVAILABLE');
+  assert.equal((await f.call('DELETE', `${base}/users/4/permanent`, 'admin', { confirmation: 'DELETE 4', reason: 'cleanup' })).body.error, 'ACCOUNT_CONFLICT');
 });
 
 test('bulk changes are atomic; self protection, revocation and restore require activation', async () => {
@@ -143,6 +143,108 @@ test('cross-admin removal retries against changed actor, preserving an active ad
   assert.equal((await f.call('PATCH', `${base}/users/2/role`, 'admin', { role: 'USER' })).status, 403);
   assert.equal((await f.db.get('users', '2')).fields.role.stringValue, 'ADMIN');
   assert.equal(f.state.aborts, 1);
+});
+
+test('dependency detail includes retained documents, transitive children, and operational references', async () => {
+  const f = await fixture();
+  assert.equal((await f.call('DELETE', `${base}/users/4`, 'admin', { reason: 'cleanup' })).status, 200);
+  const archived = { deleted_at: str('2026-01-01T00:00:00Z') };
+  const embedded = (parent, id, ...children) => ({ arrayValue: { values: children.map(child => ({ mapValue: { fields: { [parent]: num(id), id: num(child) } } })) } });
+  const records = [
+    ['items', 10, { user_id: num(4), ...archived, images: embedded('item_id', 10, 20, 21) }],
+    ['item_images', 20, { item_id: num(10) }], // also embedded; count once
+    ['item_images', 22, { item_id: num(10) }],
+    ['item_images', 23, { item_id: num(99) }],
+    ['claims', 1, { claimant_id: num(4), reviewed_by: num(4), ...archived, evidences: embedded('claim_id', 1, 1) }],
+    ['claims', 2, { claimant_id: num(2), reviewed_by: num(4) }],
+    ['claim_evidences', 2, { claim_id: num(2) }],
+    ['handover_records', 1, { recipient_id: num(4), staff_id: num(4) }],
+    ['chat_conversations', 1, { participant_a: num(4), participant_b: num(2) }],
+    ['chat_conversations', 2, { participant_a: num(1), participant_b: num(2) }],
+    ['chat_messages', 1, { sender_id: num(2), conversation_id: num(1) }],
+    ['chat_messages', 2, { sender_id: num(4), conversation_id: num(1) }],
+    ['chat_messages', 3, { sender_id: num(3), conversation_id: num(2) }],
+    ['chat_reports', 1, { reporter_id: num(2), conversation_id: num(1) }],
+    ['chat_pairs', 'pair', { participant_a: num(4), participant_b: num(2), conversation_id: num(1) }],
+    ['chat_message_keys', 'retry', { sender_id: num(2), conversation_id: num(1) }],
+    ['chat_inbox_slots', 4, { count: num(0) }],
+    ['support_tickets', 'TK-owner', { user_id: num(4) }],
+    ['support_tickets', 'TK-other', { user_id: num(3) }],
+    ['support_ticket_messages', 1, { ticket_id: str('TK-owner'), sender_id: num(3) }],
+    ['support_ticket_messages', 2, { ticket_id: str('TK-other'), sender_id: num(4) }],
+    ['support_ticket_messages', 3, { ticket_id: str('TK-other'), sender_id: num(3) }],
+    ['support_ticket_create_keys', 'create', { ticket_id: str('TK-owner'), actor_id: num(4) }],
+    ['support_ticket_message_keys', 'msg-actor', { ticket_id: str('TK-other'), actor_id: num(4) }],
+    ['support_ticket_message_keys', 'msg-parent', { ticket_id: str('TK-owner'), actor_id: num(3) }],
+    ['reports', 1, { reporter_id: num(3), handled_by: num(4), ...archived }],
+    ['uploaded_images', 'legacy', { user_id: num(4) }],
+    ['preview_media', 'media', { owner_id: num(4), state: str('deleted') }],
+    ['notifications', 'event', { user_id: num(4) }],
+    ['notification_reads', 4, { user_id: num(4) }],
+    ['saved_items', 4, { user_id: num(4) }],
+    ['saved_items', 'legacy-bookmark', { user_uid: num(4) }],
+    ['password_reset_tokens', 1, { user_id: num(4) }],
+    ['item_requests', 'item-key', { user_id: num(4) }],
+    ['claim_requests', 'claim-key', { actor_id: num(4) }],
+    ['claim_active_pairs', '10_4', { claim_id: { nullValue: null } }],
+    ['system', 'bootstrap_admin', { user_id: num(4) }],
+    ['audit_logs', 'user-action', { user_id: num(4), entity_id: num(2), entity: str('USER') }],
+    ['audit_logs', 'target-only', { user_id: num(3), entity_id: num(4), entity: str('USER') }],
+  ];
+  for (const [collection, id, fields] of records) await f.seed(collection, id, fields);
+  await f.patch(3, { ...archived, deleted_by: num(4) });
+
+  const result = await f.call('GET', `${base}/users/4`);
+  assert.equal(result.status, 200);
+  const detail = result.body.data;
+  const expected = { items: 1, claims: 2, chat_conversations: 1, support_tickets: 1, item_images: 3, claim_evidences: 2,
+    handover_records: 1, chat_messages: 2, chat_reports: 1, support_ticket_messages: 2, support_ticket_create_keys: 1,
+    support_ticket_message_keys: 2, reports: 1, uploaded_images: 1, preview_media: 1, notifications: 1, notification_reads: 1,
+    saved_items: 2, audit_actor_references: 1, account_archive_actor_references: 1, password_reset_tokens: 1, item_requests: 1,
+    claim_requests: 1, claim_active_pairs: 1, chat_pairs: 1, chat_message_keys: 1, chat_inbox_slots: 1, admin_bootstrap_references: 1 };
+  assert.deepEqual(detail.dependencies, expected);
+  assert.deepEqual(detail.permanent_delete_blockers, [...Object.keys(expected).sort(), 'firestore_dependency_check_unavailable']);
+  assert.equal(detail.can_permanently_delete, false);
+  const before = new Map(f.rows);
+  assert.equal((await f.call('DELETE', `${base}/users/4/permanent`, 'admin', { confirmation: 'DELETE 4', reason: 'approved' })).status, 409);
+  assert.deepEqual(f.rows, before);
+});
+
+test('permanent deletion stays protected for zero known dependencies and checks live authority', async () => {
+  const f = await fixture();
+  const remove = (id, who = 'admin', input = {}) => f.call('DELETE', `${base}/users/${id}/permanent`, who,
+    { confirmation: `DELETE ${id}`, reason: 'approved', ...input });
+  assert.equal((await remove(4, 'staff')).status, 403);
+  assert.equal((await remove(1)).status, 403);
+  assert.equal((await remove(999)).status, 404);
+  assert.equal((await remove(4, 'admin', { confirmation: 'DELETE 04' })).status, 400);
+  assert.equal((await remove(4, 'admin', { reason: ' ' })).status, 400);
+  assert.equal((await remove(4)).status, 409);
+  assert.equal((await f.call('DELETE', `${base}/users/4`, 'admin', { reason: 'cleanup' })).status, 200);
+  const newDetail = await f.call('GET', `${base}/users/4`);
+  assert.ok(Object.values(newDetail.body.data.dependencies).every(count => count === 0));
+  assert.deepEqual(newDetail.body.data.permanent_delete_blockers, ['firestore_dependency_check_unavailable']);
+  const before = new Map(f.rows);
+  assert.deepEqual(await remove(4), { status: 503, body: { error: 'FIRESTORE_PERMANENT_DELETE_UNAVAILABLE' } });
+  assert.deepEqual(f.rows, before); // target, audit history, bindings and counter all preserved
+  await f.patch(1, { auth_revoked_at: num(2_000_000_000) });
+  assert.equal((await remove(4)).status, 401);
+});
+
+test('malformed, over-budget, and inconsistent reservations never imply a clear inventory', async () => {
+  const f = await fixture();
+  assert.equal((await f.call('DELETE', `${base}/users/4`, 'admin', { reason: 'cleanup' })).status, 200);
+  await f.seed('reports', 1, { reporter_id: str('4') });
+  for (let i = 1; i <= 101; i++) await f.seed('claims', i, { claimant_id: num(4) });
+  f.rows.delete(f.db.name('account_emails', await accountIdentityKey(f.people.member.email)));
+  const detail = (await f.call('GET', `${base}/users/4`)).body.data;
+  assert.equal(detail.can_permanently_delete, false);
+  for (const key of ['claims', 'claim_evidences', 'reports']) assert.equal(Object.hasOwn(detail.dependencies, key), false);
+  assert.deepEqual(detail.permanent_delete_blockers, ['firestore_dependency_data_invalid', 'firestore_dependency_read_limit',
+    'firestore_identity_reservations_unverified', 'firestore_dependency_check_unavailable']);
+  const before = new Map(f.rows);
+  assert.equal((await f.call('DELETE', `${base}/users/4/permanent`, 'admin', { confirmation: 'DELETE 4', reason: 'approved' })).status, 503);
+  assert.deepEqual(f.rows, before);
 });
 
 test('stats are bounded and unsupported operations never return success', async () => {

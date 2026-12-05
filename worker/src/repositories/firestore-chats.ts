@@ -10,9 +10,10 @@ import type { FirestoreDocument, FirestoreWrite } from './firestore.ts';
 // This schema is not compatible with a raw legacy import. Import must rebuild the pair
 // and request reservations, seed every counter, and convert forwards to verified references.
 const conversations = 'chat_conversations', messages = 'chat_messages';
-const maxHistory = 100, maxInbox = 5;
+const legacyMaxHistory = 100, maxPendingUnread = 100, maxInbox = 5;
+export const defaultChatPageSize = 30, maxChatPageSize = 50;
 const maxForwardDepth = 4, maxExternalReferenceReads = 12;
-// Bound an entire 100-message query below the Firestore REST 2 MiB response cap.
+// Keep bounded message queries below the Firestore REST 2 MiB response cap.
 export const maxChatImageBytes = 8_192;
 const bytes = (value: string) => new TextEncoder().encode(value).length;
 export function safeChatImage(value: string) {
@@ -34,6 +35,14 @@ const stamp = (v: Fields[string]) => {
 const nullableId = (v: Fields[string]) => isNull(v) ? null : number(v);
 const nullableTime = (v: Fields[string]) => isNull(v) ? null : stamp(v);
 const own = (side: 'a' | 'b', field: string) => `${field}_by_${side}`;
+const integer = (value: number) => ({ integerValue: String(value) });
+const cursor = (chatId: number, seq: number) => `v1.${chatId}.${seq}`;
+export function chatBefore(value: string, chatId: number) {
+  const match = /^v1\.([1-9]\d{0,15})\.([1-9]\d{0,15})$/.exec(value);
+  const seq = Number(match?.[2]);
+  if (!match || match[1] !== String(chatId) || !Number.isSafeInteger(seq)) throw invalid();
+  return seq;
+}
 
 export function firestoreChats(db: Firestore, identity: Identity) {
   const accounts = firestoreAccounts(db);
@@ -78,18 +87,74 @@ export function firestoreChats(db: Firestore, identity: Identity) {
     if (number(fields.conversation_id) !== c.id || (sender !== c.a && sender !== c.b) || seq > number(c.fields.last_seq, 0)) return corrupt();
     return { ...row, id, sender, seq };
   }
-  async function history(c: Conversation, tx: string, includeDeleted = false) {
-    const docs = await db.runQuery(messages, [{ field: 'conversation_id', equal: int(c.id) as { integerValue: string } }], maxHistory + 1, { transaction: tx });
-    if (docs.length > maxHistory) throw budget();
-    const seen = new Set<number>();
+  type Message = ReturnType<typeof messageRow>;
+  function visibleEnd(c: Conversation) {
+    const end = number(c.fields.last_seq, 0);
+    if (cutoff(c) > end) return corrupt();
+    return end;
+  }
+  async function history(c: Conversation, tx: string, limit: number, before?: number) {
+    const deleted = cutoff(c), end = visibleEnd(c);
+    if (end <= deleted || (before !== undefined && before <= deleted + 1)) return [];
+    const docs = await db.runQuery(messages, [
+      { field: 'conversation_id', equal: integer(c.id) },
+      { field: 'seq', op: 'GREATER_THAN', value: integer(deleted) },
+      ...(before === undefined ? [] : [{ field: 'seq', op: 'LESS_THAN' as const, value: integer(before) }]),
+    ], limit, { transaction: tx, orderBy: [{ field: 'seq', direction: 'DESCENDING' }] });
+    // seq is allocated without gaps in the same transaction as message creation.
+    // Reject corrupt imports instead of allowing a repeat/loop or silently hiding a gap.
+    const high = before === undefined ? end : Math.min(end, before - 1);
+    if (docs.length !== Math.min(limit, high - deleted)) return corrupt();
+    return docs.map((doc, offset) => {
+      const id = documentId(db, messages, doc), fields = checked(db, messages, id, doc);
+      const row = messageRow(c, id, { doc, fields });
+      if (row.seq !== high - offset) return corrupt();
+      return row;
+    });
+  }
+  const readByRecipient = (m: Message) => !isNull(m.fields.read_at);
+  async function pendingUnread(c: Conversation, tx: string, count: number, through?: number) {
+    const end = visibleEnd(c), other = c.side === 'a' ? c.b : c.a, deleted = cutoff(c);
+    if (!count || (through !== undefined && through <= deleted)) return [];
+    if (count > maxPendingUnread) throw budget();
+    const partial = through !== undefined && through < end;
+    const docs = await db.runQuery(messages, [
+      { field: 'conversation_id', equal: integer(c.id) }, { field: 'sender_id', equal: integer(other) },
+      { field: 'read_at', isNull: true }, { field: 'seq', op: 'GREATER_THAN', value: integer(deleted) },
+      ...(partial ? [{ field: 'seq', op: 'LESS_THAN_OR_EQUAL' as const, value: integer(through) }] : []),
+    ], count + 1, { transaction: tx, orderBy: [{ field: 'seq', direction: 'DESCENDING' }] });
+    if (docs.length > count || (!partial && docs.length !== count)) return corrupt();
+    let previous = partial ? through + 1 : Infinity;
     return docs.map(doc => {
       const id = documentId(db, messages, doc), fields = checked(db, messages, id, doc);
-      if (seen.has(id)) return corrupt();
-      seen.add(id);
-      return messageRow(c, id, { doc, fields });
-    }).filter(row => includeDeleted || row.seq > cutoff(c)).sort((x, y) => x.seq - y.seq || x.id - y.id);
+      const row = messageRow(c, id, { doc, fields });
+      if (row.seq <= deleted || row.seq >= previous || row.sender !== other || readByRecipient(row)) return corrupt();
+      previous = row.seq;
+      return row;
+    });
   }
-  type Message = ReturnType<typeof messageRow>;
+  async function counts(c: Conversation, tx: string) {
+    const end = number(c.fields.last_seq, 0);
+    const sides = ['a', 'b'] as const;
+    if (sides.every(side => c.fields[own(side, 'unread_count')] !== undefined)) {
+      const out = { a: number(c.fields.unread_count_by_a, 0), b: number(c.fields.unread_count_by_b, 0) };
+      if (sides.some(side => out[side] > end - number(c.fields[own(side, 'deleted_seq')], 0))) return corrupt();
+      return out;
+    }
+    // Old Firestore writers enforced 100 total messages; only those rows can
+    // be upgraded without seeded counters, and this fallback is still bounded.
+    if (sides.some(side => c.fields[own(side, 'unread_count')] !== undefined) || end > legacyMaxHistory) return corrupt();
+    const rows = await history({ ...c, fields: { ...c.fields, [own(c.side, 'deleted_seq')]: integer(0) } }, tx, legacyMaxHistory);
+    const out = { a: 0, b: 0 };
+    for (const row of rows) {
+      const side = row.sender === c.a ? 'b' : 'a';
+      if (row.seq > number(c.fields[own(side, 'deleted_seq')], 0) && !readByRecipient(row)) out[side]++;
+    }
+    return out;
+  }
+  function countFields(counts: { a: number; b: number }): Fields {
+    return { unread_count_by_a: int(counts.a), unread_count_by_b: int(counts.b) };
+  }
   function forwardReference(f: Fields) {
     // Pre-forward Firestore messages may omit both fields. A partial link fails closed.
     const id = f.forward_source_id === undefined ? null : nullableId(f.forward_source_id);
@@ -152,17 +217,17 @@ export function firestoreChats(db: Firestore, identity: Identity) {
   async function messageView(m: Message, resolve: Resolver) {
     const f = m.fields, forwarded = forwardReference(f) !== null;
     const [user, content] = await Promise.all([resolve.sender(m.sender), resolve.content(m)]);
-    return { id: m.id, conversation_id: number(f.conversation_id), sender_id: m.sender,
+    return { id: m.id, conversation_id: number(f.conversation_id), sender_id: m.sender, seq: m.seq,
       client_message_id: isNull(f.client_message_id) ? null : readText(f.client_message_id),
       reply_to_id: nullableId(f.reply_to_id), forwarded, recalled_at: content.recalled,
       sender_name: user && isNull(user.fields.deleted_at) ? optionalText(user.fields.name) : '',
       sender_avatar: user && isNull(user.fields.deleted_at) ? optionalText(user.fields.avatar_url) || optionalText(user.fields.avatar) : '',
       text: content.text, image: content.image,
-      read: !isNull(f.read_at), created_at: stamp(f.created_at) };
+      read: readByRecipient(m), created_at: stamp(f.created_at) };
   }
-  async function view(c: Conversation, rows: Message[], tx: string, detail: boolean, resolve = resolver(tx)) {
+  async function view(c: Conversation, rows: Message[], tx: string, pageSize?: number, resolve = resolver(tx), before?: number) {
     resolve.remember(c, rows);
-    rows = rows.filter(row => row.seq > cutoff(c));
+    const unread = await counts(c, tx);
     const item = await load('items', number(c.fields.item_id), tx);
     const itemFields = item && isNull(item.fields.deleted_at) ? item.fields : null;
     const locationId = itemFields && itemFields.location_id && !isNull(itemFields.location_id) ? number(itemFields.location_id) : null;
@@ -184,18 +249,32 @@ export function firestoreChats(db: Firestore, identity: Identity) {
     const otherId = c.side === 'a' ? c.b : c.a;
     const recipient = await load('users', otherId, tx);
     const u = recipient && isNull(recipient.fields.deleted_at) ? recipient.fields : null;
-    const projected = detail ? await Promise.all(rows.map(m => messageView(m, resolve))) : [];
-    const last = rows.at(-1), preview = projected.at(-1) ?? (last ? await messageView(last, resolve) : null);
+    const projected: Awaited<ReturnType<typeof messageView>>[] = [];
+    if (pageSize !== undefined) {
+      // Resolve newest to oldest. A valid page with many unrelated forwards may
+      // exhaust the reference budget; shorten it without skipping that message.
+      for (const m of rows.slice(0, pageSize)) {
+        try { projected.push(await messageView(m, resolve)); }
+        catch (error) {
+          if (!projected.length || !(error instanceof HttpError) || error.code !== 'FIRESTORE_CHAT_READ_LIMIT') throw error;
+          break;
+        }
+      }
+    }
+    const last = rows[0], preview = before !== undefined ? null
+      : projected[0] ?? (last ? await messageView(last, resolve) : null);
+    const nextBefore = projected.length && projected.length < rows.length ? cursor(c.id, projected.at(-1)!.seq) : null;
     return { id: c.id, item_id: number(c.fields.item_id), item_title: itemFields ? optionalText(itemFields.title) : '',
       item_image: itemImage, item_type: itemFields ? optionalText(itemFields.type) : '', item_status: itemFields ? optionalText(itemFields.status) : '',
       item_location: location ? optionalText(location.fields.name) : '', recipient: { id: u ? otherId : 0, name: u ? optionalText(u.name) : '',
         avatar: u ? optionalText(u.avatar_url) || optionalText(u.avatar) : '', role: u ? optionalText(u.role) : '' },
       blocked: boolean(c.fields.blocked_by_a) || boolean(c.fields.blocked_by_b), blocked_by_me: boolean(c.fields[own(c.side, 'blocked')]),
       archived: boolean(c.fields[own(c.side, 'archived')]), pinned: boolean(c.fields[own(c.side, 'pinned')]),
-      manual_unread: boolean(c.fields[own(c.side, 'manual_unread')]), unread_count: rows.filter(m => m.sender !== (c.side === 'a' ? c.a : c.b) && isNull(m.fields.read_at)).length,
+      manual_unread: boolean(c.fields[own(c.side, 'manual_unread')]), unread_count: unread[c.side],
       last_message_at: stamp(c.fields.last_message_at), created_at: stamp(c.fields.created_at), updated_at: stamp(c.fields.updated_at),
       ...(preview ? { last_message: preview } : {}),
-      ...(projected.length ? { messages: projected } : {}) };
+      ...(pageSize !== undefined ? { next_before: nextBefore, deleted_through_seq: cutoff(c) } : {}),
+      ...(projected.length ? { messages: projected.reverse() } : {}) };
   }
   async function publish(c: Conversation, user: Awaited<ReturnType<typeof actor>>, tx: string,
     input: SendInput | (ForwardInput & { source: Conversation })) {
@@ -222,13 +301,13 @@ export function firestoreChats(db: Firestore, identity: Identity) {
     const item = await load('items', number(c.fields.item_id), tx);
     if (!item || !isNull(item.fields.deleted_at) || ['RETURNED', 'CLOSED'].includes(readText(item.fields.status)))
       throw new HttpError(409, 'CHAT_READ_ONLY', 'Cuộc trò chuyện chỉ có thể xem.');
-    // Fail before writing beyond the supported history budget; never strand a thread.
-    const rows = await history(c, tx, true);
-    if (rows.length >= maxHistory || number(c.fields.last_seq, 0) >= maxHistory) throw budget();
-    resolve.remember(c, rows);
+    const unread = await counts(c, tx), recipientSide = c.side === 'a' ? 'b' : 'a';
+    // A read updates only pending visible messages and must fit in one commit.
+    if (unread[recipientSide] >= maxPendingUnread) throw budget();
+    unread[recipientSide]++;
     const reference = forwarding ? input.messageId : input.reply, referenceChat = forwarding ? input.source : c;
     if (reference !== null) {
-      const row = (referenceChat.id === c.id ? rows.find(m => m.id === reference) : await load(messages, reference, tx));
+      const row = await load(messages, reference, tx);
       if (!row || number(row.fields.conversation_id) !== referenceChat.id) throw invalid();
       const original = messageRow(referenceChat, reference, row);
       if (original.seq <= cutoff(referenceChat)) throw invalid();
@@ -249,7 +328,7 @@ export function firestoreChats(db: Firestore, identity: Identity) {
       text: text(forwarding ? '' : input.text), image_url: text(forwarding ? '' : input.image),
       recalled_at: nil, read_at: nil, created_at: time(now), updated_at: time(now) };
     const writes: FirestoreWrite[] = [allocation.write, put(messages, allocation.id, fields),
-      put(conversations, id, { ...c.fields, last_seq: int(seq), last_message_at: time(now), updated_at: time(now) }, c.doc),
+      put(conversations, id, { ...c.fields, ...countFields(unread), last_seq: int(seq), last_message_at: time(now), updated_at: time(now) }, c.doc),
       put('chat_rate_limits', user.id, { window: int(window), count: int(count + 1) }, rate?.doc),
       notificationCreateWrite(db, `chat_${allocation.id}`, { userId: user.id === c.a ? c.b : c.a,
         title: `Tin nhắn mới từ ${user.name}`.slice(0, 256), message: 'Bạn có tin nhắn mới', type: 'chat_message', relatedId: number(c.fields.item_id), createdAt: now })];
@@ -258,9 +337,9 @@ export function firestoreChats(db: Firestore, identity: Identity) {
     return { result: await messageView({ id: allocation.id, doc: { name: db.name(messages, String(allocation.id)), fields }, fields, sender: user.id, seq }, resolve), writes };
   }
   return {
-    detail(id: number) { return db.transact(async tx => {
+    detail(id: number, limit: number, before?: number) { return db.transact(async tx => {
       const user = await actor(tx), c = await conversation(id, user.id, tx);
-      return { result: await view(c, await history(c, tx, true), tx, true), writes: [] };
+      return { result: await view(c, await history(c, tx, limit + 1, before), tx, limit, undefined, before), writes: [] };
     }); },
     inbox() { return db.transact(async tx => {
       const user = await actor(tx), resolve = resolver(tx);
@@ -270,12 +349,12 @@ export function firestoreChats(db: Firestore, identity: Identity) {
       const entries = [];
       for (const doc of groups.flat()) {
         const id = documentId(db, conversations, doc);
-        const c = authorize(chatRow({ doc, fields: checked(db, conversations, id, doc) }, id), user.id), rows = await history(c, tx, true);
+        const c = authorize(chatRow({ doc, fields: checked(db, conversations, id, doc) }, id), user.id), rows = await history(c, tx, 1);
         resolve.remember(c, rows);
-        if (rows.some(row => row.seq > cutoff(c))) entries.push({ c, rows });
+        if (rows.length) entries.push({ c, rows });
       }
       const result = [];
-      for (const { c, rows } of entries) result.push(await view(c, rows, tx, false, resolve));
+      for (const { c, rows } of entries) result.push(await view(c, rows, tx, undefined, resolve));
       result.sort((a, b) => b.last_message_at.localeCompare(a.last_message_at) || b.id - a.id);
       return { result, writes: [] };
     }); },
@@ -292,7 +371,7 @@ export function firestoreChats(db: Firestore, identity: Identity) {
         if (number(pair.fields.item_id) !== itemId || number(pair.fields.participant_a) !== a || number(pair.fields.participant_b) !== b) return corrupt();
         const c = await conversation(number(pair.fields.conversation_id), user.id, tx);
         if (number(c.fields.item_id) !== itemId || c.a !== a || c.b !== b) return corrupt();
-        return { result: await view(c, await history(c, tx, true), tx, true), writes: [] };
+        return { result: await view(c, await history(c, tx, defaultChatPageSize + 1), tx, defaultChatPageSize), writes: [] };
       }
       const slots: FirestoreWrite[] = [];
       for (const participant of [a, b]) {
@@ -304,12 +383,13 @@ export function firestoreChats(db: Firestore, identity: Identity) {
       if (boolean(item.fields.is_hidden) && owner !== user.id) throw forbidden();
       const allocation = await allocate(conversations, tx), now = new Date().toISOString();
       const fields: Fields = { id: int(allocation.id), item_id: int(itemId), participant_a: int(a), participant_b: int(b),
-        last_seq: int(0), deleted_seq_by_a: int(0), deleted_seq_by_b: int(0), blocked_by_a: bool(false), blocked_by_b: bool(false),
+        last_seq: int(0), deleted_seq_by_a: int(0), deleted_seq_by_b: int(0),
+        ...countFields({ a: 0, b: 0 }), blocked_by_a: bool(false), blocked_by_b: bool(false),
         archived_by_a: bool(false), archived_by_b: bool(false), pinned_by_a: bool(false), pinned_by_b: bool(false),
         manual_unread_by_a: bool(false), manual_unread_by_b: bool(false), created_at: time(now), updated_at: time(now), last_message_at: time(now) };
       const doc = { name: db.name(conversations, String(allocation.id)), fields };
       const c = { doc, fields, id: allocation.id, a, b, side: (user.id === a ? 'a' : 'b') as 'a' | 'b' };
-      return { result: await view(c, [], tx, true), writes: [allocation.write, ...slots, put(conversations, allocation.id, fields),
+      return { result: await view(c, [], tx, defaultChatPageSize), writes: [allocation.write, ...slots, put(conversations, allocation.id, fields),
         put('chat_pairs', pairId, { item_id: int(itemId), participant_a: int(a), participant_b: int(b), conversation_id: int(allocation.id) })] };
     }); },
     send(id: number, input: SendInput) { return db.transact(async tx => {
@@ -325,22 +405,26 @@ export function firestoreChats(db: Firestore, identity: Identity) {
       const user = await actor(tx), c = await conversation(id, user.id, tx), now = new Date().toISOString();
       return { result: null, writes: [put(conversations, id, { ...c.fields, [own(c.side, flag)]: bool(value), updated_at: time(now) }, c.doc)] };
     }); },
-    read(id: number) { return db.transact(async tx => {
-      const user = await actor(tx), c = await conversation(id, user.id, tx), rows = await history(c, tx), now = new Date().toISOString();
-      const writes = rows.filter(m => m.sender !== user.id && isNull(m.fields.read_at)).map(m => put(messages, m.id,
-        { ...m.fields, read_at: time(now), updated_at: time(now) }, m.doc));
-      writes.push(put(conversations, id, { ...c.fields, [own(c.side, 'manual_unread')]: bool(false), updated_at: time(now) }, c.doc));
-      return { result: null, writes };
+    read(id: number, through?: number) { return db.transact(async tx => {
+      const user = await actor(tx), c = await conversation(id, user.id, tx), unread = await counts(c, tx);
+      const rows = await pendingUnread(c, tx, unread[c.side], through), now = new Date().toISOString();
+      const writes = rows.map(m => put(messages, m.id, { ...m.fields, read_at: time(now), updated_at: time(now) }, m.doc));
+      unread[c.side] -= rows.length;
+      if (rows.length || boolean(c.fields[own(c.side, 'manual_unread')])) writes.push(put(conversations, id,
+        { ...c.fields, ...countFields(unread), [own(c.side, 'manual_unread')]: bool(false), updated_at: time(now) }, c.doc));
+      return { result: { unread_count: unread[c.side] }, writes };
     }); },
     delete(id: number) { return db.transact(async tx => {
-      const user = await actor(tx), c = await conversation(id, user.id, tx), now = new Date().toISOString();
-      return { result: null, writes: [put(conversations, id, { ...c.fields, [own(c.side, 'deleted_seq')]: c.fields.last_seq,
-        [own(c.side, 'archived')]: bool(false), updated_at: time(now) }, c.doc)] };
+      const user = await actor(tx), c = await conversation(id, user.id, tx), unread = await counts(c, tx), now = new Date().toISOString();
+      unread[c.side] = 0;
+      return { result: null, writes: [put(conversations, id, { ...c.fields, ...countFields(unread), [own(c.side, 'deleted_seq')]: integer(visibleEnd(c)),
+        [own(c.side, 'archived')]: bool(false), [own(c.side, 'manual_unread')]: bool(false), updated_at: time(now) }, c.doc)] };
     }); },
     recall(id: number, messageId: number) { return db.transact(async tx => {
       const user = await actor(tx), c = await conversation(id, user.id, tx), m = await load(messages, messageId, tx);
       if (!m) throw missing();
       if (number(m.fields.conversation_id) !== id || number(m.fields.sender_id) !== user.id) throw forbidden();
+      messageRow(c, messageId, m);
       // Descendants never store the payload. Reads check each ancestor under the same snapshot.
       if (!isNull(m.fields.recalled_at)) return { result: null, writes: [] };
       const now = new Date().toISOString();

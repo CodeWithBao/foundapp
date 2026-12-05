@@ -50,6 +50,8 @@ function normalizeConversation(conversation = {}) {
       : (messages.at(-1) || null),
     createdAt: conversation.createdAt ?? conversation.created_at,
     updatedAt: conversation.updatedAt ?? conversation.updated_at,
+    nextBefore: conversation.next_before === null || typeof conversation.next_before === 'string' ? conversation.next_before : undefined,
+    deletedThroughSeq: conversation.deleted_through_seq,
     messages,
   };
 }
@@ -68,8 +70,9 @@ export const chatService = {
     }));
   },
 
-  async getConversationById(conversationId, options) {
-    return normalizeConversation(await apiClient.get('/chats/' + conversationId, options));
+  async getConversationById(conversationId, { before, ...options } = {}) {
+    const path = `/chats/${encodeURIComponent(conversationId)}`;
+    return normalizeConversation(await apiClient.get(before ? `${path}?${new URLSearchParams({ before })}` : path, options));
   },
 
   async getConversationsForUser(userId, options) {
@@ -100,8 +103,9 @@ export const chatService = {
     return { message, conversationId: activeConversationId };
   },
 
-  async markAsRead(conversationId) {
-    return chatMutation(conversationId, () => apiClient.put(`/chats/${conversationId}/read`, {}));
+  async markAsRead(conversationId, throughSeq) {
+    return chatMutation(conversationId, () => apiClient.put(`/chats/${conversationId}/read`,
+      Number.isSafeInteger(throughSeq) && throughSeq > 0 ? { through_seq: throughSeq } : {}));
   },
 
   async setPinned(conversationId, pinned) {

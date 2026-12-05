@@ -13,7 +13,7 @@ const bool = booleanValue => ({ booleanValue });
 const nil = { nullValue: null }, date = '2026-01-01T00:00:00.000Z';
 const ident = id => ({ uid: `uid-${id}`, email: `${id}@example.test`, authenticatedAt: 100, emailVerified: true, provider: 'password' });
 async function fixture() {
-  const store = new Map(), active = new Map(); let version = 0, sequence = 0, hook;
+  const store = new Map(), active = new Map(), queries = []; let version = 0, sequence = 0, hook;
   const set = (collection, id, fields) => store.set(name(collection, id), { name: name(collection, id), fields, updateTime: `v${++version}` });
   for (const id of [1, 2, 3]) {
     const i = ident(id);
@@ -31,8 +31,25 @@ async function fixture() {
     })); }
     if (route === ':runQuery') {
       const tx = active.get(data.transaction), q = data.structuredQuery; assert.ok(tx);
-      const prefix = name(q.from[0].collectionId, ''), filter = q.where?.fieldFilter;
-      const docs = [...tx.snapshot.values()].filter(doc => doc.name.startsWith(prefix) && (!filter || JSON.stringify(doc.fields[filter.field.fieldPath]) === JSON.stringify(filter.value))).slice(0, q.limit);
+      queries.push(q);
+      const prefix = name(q.from[0].collectionId, ''), filters = q.where?.compositeFilter?.filters ?? (q.where ? [q.where] : []);
+      const val = f => f?.integerValue !== undefined ? Number(f.integerValue) : f?.timestampValue ?? f?.stringValue ?? f?.booleanValue;
+      const docs = [...tx.snapshot.values()].filter(doc => doc.name.startsWith(prefix) && filters.every(({ fieldFilter, unaryFilter }) => {
+        if (unaryFilter) return unaryFilter.op === 'IS_NULL' && doc.fields[unaryFilter.field.fieldPath]?.nullValue === null;
+        const actual = val(doc.fields[fieldFilter.field.fieldPath]), expected = val(fieldFilter.value);
+        if (fieldFilter.op === 'EQUAL') return actual === expected;
+        if (fieldFilter.op === 'GREATER_THAN') return actual > expected;
+        if (fieldFilter.op === 'LESS_THAN') return actual < expected;
+        if (fieldFilter.op === 'LESS_THAN_OR_EQUAL') return actual <= expected;
+        assert.fail(`unhandled operator: ${fieldFilter.op}`);
+      })).sort((a, b) => {
+        for (const { field: { fieldPath }, direction } of q.orderBy ?? []) {
+          const x = fieldPath === '__name__' ? a.name : val(a.fields[fieldPath]);
+          const y = fieldPath === '__name__' ? b.name : val(b.fields[fieldPath]);
+          if (x !== y) return (x < y ? -1 : 1) * (direction === 'DESCENDING' ? -1 : 1);
+        }
+        return 0;
+      }).slice(0, q.limit);
       for (const doc of docs) tx.reads.add(doc.name);
       return Response.json(docs.length ? docs.map(document => ({ document })) : [{ readTime: date }]);
     }
@@ -49,13 +66,13 @@ async function fixture() {
     if (route === ':rollback') { active.delete(data.transaction); return Response.json({}); }
     return store.has(`${root}${route}`) ? Response.json(store.get(`${root}${route}`)) : failure(404, 'NOT_FOUND');
   });
-  return { db, set, store, hook: fn => { hook = fn; } };
+  return { db, set, store, queries, hook: fn => { hook = fn; } };
 }
 const base = '/api/v1/chats';
 async function call(db, actor, method, path, payload) {
   const req = new Request(`https://test.invalid${path}`, { method, headers: { 'content-type': 'application/json' },
     ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}) });
-  const response = await handleFirestoreChats(req, path, db, async () => ident(actor));
+  const response = await handleFirestoreChats(req, new URL(req.url).pathname, db, async () => ident(actor));
   if (!response) return response;
   assert.equal(response.headers.get('cache-control'), 'private, no-store');
   return (await response.json()).data;

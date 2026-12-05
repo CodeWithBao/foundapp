@@ -28,6 +28,8 @@ import { previewMediaMetadata } from './repositories/preview-media-metadata.ts';
 import { handleOperations } from './controllers/operations.ts';
 import { handleReports } from './controllers/reports.ts';
 import { handleTickets } from './controllers/tickets.ts';
+import { handleFirestoreTickets } from './controllers/firestore-tickets.ts';
+import { firestoreStatistics } from './controllers/firestore-statistics.ts';
 import { failure, HttpError, success } from './http.ts';
 import { firebaseVerifier, type VerifyIdentity } from './security/firebase.ts';
 import { requireDemoEnvironment } from './security/demo-accounts.ts';
@@ -74,6 +76,7 @@ function secure(response: Response, corsOrigin?: string) {
 export function createWorker(verifyIdentity: VerifyIdentity = firebaseVerifier()) {
   const getFirestore = firestoreRuntime();
   const readiness = releaseReadiness(getFirestore);
+  const statistics = firestoreStatistics();
   const lastMediaSweep = new Map<number, number>();
   return {
     async fetch(request: Request, env: Env, context?: ExecutionContext): Promise<Response> {
@@ -140,7 +143,8 @@ export function createWorker(verifyIdentity: VerifyIdentity = firebaseVerifier()
             const media = await handlePreviewMedia(request, path, accounts, previewMediaMetadata(db), bytes, identify, scheduleCleanup);
             if (media) return secure(media, corsOrigin);
           }
-          const result = await handleFirestoreCatalog(request, path, db, identify)
+          const result = await statistics(request, path, db, env.MEDIA_DB)
+            ?? await handleFirestoreCatalog(request, path, db, identify)
             ?? await handleFirestoreAccounts(request, path, accounts, identify)
             ?? await handleFirestoreItemWrite(request, path, db, identify)
             ?? await handleFirestoreItems(request, path, db, identify)
@@ -150,6 +154,7 @@ export function createWorker(verifyIdentity: VerifyIdentity = firebaseVerifier()
             ?? await handleFirestoreReports(request, path, db, identify)
             ?? await handleFirestoreAdmin(request, path, db, identify)
             ?? await handleFirestoreChats(request, path, db, identify)
+            ?? await handleFirestoreTickets(request, path, db, identify)
             ?? await handleFirestoreChatbot(request, path, db, accounts, env, identify);
           if (result) return secure(result, corsOrigin);
           // Do not report readiness or fall back to a second datastore during a partial port.

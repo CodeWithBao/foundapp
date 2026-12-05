@@ -11,9 +11,12 @@ export type FirestoreValue = { stringValue: string } | { integerValue: string }
 export type FirestoreDocument = { name: string; fields?: Record<string, FirestoreValue>; createTime?: string; updateTime?: string };
 export type FirestoreWrite = { update: FirestoreDocument; currentDocument?: { exists: boolean } | { updateTime: string } }
   | { delete: string; currentDocument?: { exists: boolean } | { updateTime: string } };
+const rangeOps = ['GREATER_THAN', 'LESS_THAN', 'GREATER_THAN_OR_EQUAL', 'LESS_THAN_OR_EQUAL'] as const;
 type QueryFilter = { field: string; equal: Extract<FirestoreValue, { stringValue: string } | { integerValue: string } | { booleanValue: boolean }> }
-  | { field: string; isNull: true };
-type QueryOptions = { transaction?: string; orderBy?: readonly { field: string; direction: 'ASCENDING' | 'DESCENDING' }[] };
+  | { field: string; isNull: true }
+  | { field: string; op: typeof rangeOps[number]; value: Extract<FirestoreValue, { integerValue: string } | { timestampValue: string } | { stringValue: string }> };
+type QueryOptions = { transaction?: string; orderBy?: readonly { field: string; direction: 'ASCENDING' | 'DESCENDING' }[];
+  startAfter?: readonly FirestoreValue[] };
 const queryField = /^[a-z][a-z0-9_]{0,63}$/;
 
 type Configuration = { projectId: string; serviceAccountEmail: string; privateKey: string; emulator?: never }
@@ -134,23 +137,29 @@ export function createFirestore(config: Configuration, transport = fetch, { shar
         (result.nextPageToken !== undefined && typeof result.nextPageToken !== 'string')) throw new FirestoreFailure(502);
       return { documents: result.documents ?? [], nextPageToken: result.nextPageToken };
     },
-    // Bounded equality queries, optionally under a write transaction. No offsets.
-    async runQuery(collection: string, filters: readonly QueryFilter[], limit: number, { transaction, orderBy }: QueryOptions = {}) {
+    // Bounded indexed queries, optionally under a write transaction. No offsets.
+    async runQuery(collection: string, filters: readonly QueryFilter[], limit: number, { transaction, orderBy, startAfter }: QueryOptions = {}) {
       if (!segmentPattern.test(collection) || !Number.isInteger(limit) || limit < 1 || limit > 101
         || (!filters.length && !orderBy?.length) || filters.length > 8 || filters.some(({ field }) => !queryField.test(field))
+        || (startAfter && (!orderBy || startAfter.length < 1 || startAfter.length > orderBy.length))
         || (orderBy && (orderBy.length > 4 || orderBy.some(({ field, direction }) =>
           (!queryField.test(field) && field !== '__name__') || (direction !== 'ASCENDING' && direction !== 'DESCENDING'))))) {
         throw new Error('Invalid Firestore structured query');
       }
       const clauses = filters.map(filter => {
         const field = { fieldPath: filter.field };
-        return 'isNull' in filter ? { unaryFilter: { field, op: 'IS_NULL' } }
-          : { fieldFilter: { field, op: 'EQUAL', value: filter.equal } };
+        if ('isNull' in filter) return { unaryFilter: { field, op: 'IS_NULL' } };
+        if ('op' in filter) {
+          if (!rangeOps.includes(filter.op)) throw new Error('Invalid Firestore range operation');
+          return { fieldFilter: { field, op: filter.op, value: filter.value } };
+        }
+        return { fieldFilter: { field, op: 'EQUAL', value: filter.equal } };
       });
       const result = await request<unknown>(':runQuery', { transaction, structuredQuery: {
         from: [{ collectionId: collection }], limit,
         ...(clauses.length && { where: clauses.length === 1 ? clauses[0] : { compositeFilter: { op: 'AND', filters: clauses } } }),
         ...(orderBy?.length && { orderBy: orderBy.map(({ field, direction }) => ({ field: { fieldPath: field }, direction })) }),
+        ...(startAfter && { startAt: { values: startAfter, before: false } }),
       } }, 2 * 1024 * 1024);
       if (!Array.isArray(result) || !result.length || result.length > limit + 1) throw new FirestoreFailure(502);
       const documents: FirestoreDocument[] = [];
@@ -166,6 +175,33 @@ export function createFirestore(config: Configuration, transport = fetch, { shar
       if (documents.length > limit) throw new FirestoreFailure(502);
       return documents;
     },
+    async count(collection: string, filters: readonly QueryFilter[], max: number, transaction: string) {
+      if (!segmentPattern.test(collection) || !Number.isInteger(max) || max < 1 || max > 10_001 ||
+        !transaction || filters.length > 8 || filters.some(filter => !queryField.test(filter.field) || 'op' in filter)) {
+        throw new Error('Invalid Firestore count query');
+      }
+      const clauses = filters.map(filter => {
+        const field = { fieldPath: filter.field };
+        if ('isNull' in filter) return { unaryFilter: { field, op: 'IS_NULL' } };
+        if (!('equal' in filter)) throw new Error('Invalid Firestore count filter');
+        return { fieldFilter: { field, op: 'EQUAL', value: filter.equal } };
+      });
+      const rows = await request<unknown>(':runAggregationQuery', { transaction, structuredAggregationQuery: {
+        structuredQuery: { from: [{ collectionId: collection }], limit: max,
+          ...(clauses.length && { where: clauses.length === 1 ? clauses[0] : { compositeFilter: { op: 'AND', filters: clauses } } }) },
+        aggregations: [{ alias: 'total', count: {} }],
+      } }, 16_384);
+      if (!Array.isArray(rows) || !rows.length || rows.length > 2) throw new FirestoreFailure(502);
+      const results = rows.flatMap(row => {
+        if (!row || typeof row !== 'object' || 'error' in row || typeof row.readTime !== 'string') throw new FirestoreFailure(502);
+        return row.result ? [row.result.aggregateFields?.total?.integerValue] : [];
+      });
+      const [raw] = results, value = Number(raw);
+      if (results.length !== 1 || typeof raw !== 'string' || !Number.isSafeInteger(value) || value < 0 || value > max || String(value) !== raw) {
+        throw new FirestoreFailure(502);
+      }
+      return value;
+    },
     async get(collection: string, id: string, transaction?: string) {
       try {
         const documentPath = path(collection, id);
@@ -180,7 +216,7 @@ export function createFirestore(config: Configuration, transport = fetch, { shar
         throw error;
       }
     },
-    async getMany(collection: string, ids: readonly string[]) {
+    async getMany(collection: string, ids: readonly string[], transaction?: string) {
       if (!segmentPattern.test(collection) || ids.length > 100 || new Set(ids).size !== ids.length) {
         throw new Error('Invalid Firestore batch read');
       }
@@ -191,7 +227,7 @@ export function createFirestore(config: Configuration, transport = fetch, { shar
       for (let i = 0; i < names.length; i += 20) {
         const batch = names.slice(i, i + 20);
         const expected = new Set(batch);
-        const rows = await request<unknown>(':batchGet', { documents: batch }, 8 * 1024 * 1024);
+        const rows = await request<unknown>(':batchGet', { documents: batch, transaction }, 8 * 1024 * 1024);
         if (!Array.isArray(rows) || rows.length !== batch.length) throw new FirestoreFailure(502);
         const results = new Map<string, FirestoreDocument | null>();
         for (const row of rows) {

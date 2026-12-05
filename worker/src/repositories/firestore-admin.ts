@@ -3,6 +3,7 @@ import { isRole, requirePermission, type Permission, type Role } from '../securi
 import type { Identity } from '../security/firebase.ts';
 import type { UserFilters, Page } from './admin.ts';
 import { firestoreAccounts } from './firestore-accounts.ts';
+import { discoverFirestoreUserDependencies, unverifiedPermanentDelete } from './firestore-admin-retention.ts';
 import { requireFirestoreAccount } from '../services/firestore-accounts.ts';
 import { type createFirestore, type FirestoreDocument, type FirestoreValue, type FirestoreWrite, FirestoreFailure } from './firestore.ts';
 
@@ -119,8 +120,29 @@ export function firestoreAdmin(db: DB, identity: Identity) {
         const doc = await db.get('users', String(id), tx);
         if (!doc) return failure(404, 'NOT_FOUND', 'User not found');
         const user = project(doc);
-        return { result: { user, dependencies: {}, can_permanently_delete: false,
-          permanent_delete_blockers: ['firestore_dependency_check_unavailable'] }, writes: [] };
+        const { dependencies, uncertainty } = await discoverFirestoreUserDependencies(db, tx, id, doc);
+        const blockers = Object.keys(dependencies).filter(key => dependencies[key] > 0).sort();
+        if (!user.deleted_at) blockers.unshift('account_not_archived');
+        return { result: { user, dependencies, can_permanently_delete: false,
+          permanent_delete_blockers: [...blockers, ...uncertainty, unverifiedPermanentDelete] }, writes: [] };
+      });
+    },
+    async rejectPermanentDelete(parse: () => Promise<number>): Promise<never> {
+      return db.transact<never>(async tx => {
+        const current = await actor(tx, 'users.delete');
+        const id = await parse();
+        if (current.id === id) return failure(403, 'FORBIDDEN', 'Cannot disable, delete or demote your own account');
+        const doc = await db.get('users', String(id), tx);
+        if (!doc) return failure(404, 'NOT_FOUND', 'User not found');
+        if (!project(doc).deleted_at) return conflict('Archive the account before permanent deletion');
+        const { dependencies } = await discoverFirestoreUserDependencies(db, tx, id, doc);
+        if (Object.values(dependencies).some(count => count > 0)) {
+          return conflict('Account has retained dependencies and cannot be permanently deleted');
+        }
+        // No deletion, audit event or retirement marker is ever written by this
+        // path, even when all known dependency counts are zero. See the inventory
+        // helper for guarantees a destructive implementation would still need.
+        return failure(503, 'FIRESTORE_PERMANENT_DELETE_UNAVAILABLE', 'Permanent deletion is unavailable until all retained dependencies can be verified.');
       });
     },
     async logs(page: Page, id?: number) {

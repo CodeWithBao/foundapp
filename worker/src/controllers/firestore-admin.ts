@@ -43,17 +43,26 @@ export async function handleFirestoreAdmin(request: Request, path: string, db: R
     return success(await repo.logs(adminPage(request), rawId === undefined ? undefined : adminUserId(rawId)), 'Audit logs retrieved');
   }
   if (method === 'GET') return rawId === undefined ? success(await repo.users(adminUserFilters(request)), 'Users retrieved') : success(await repo.user(adminUserId(rawId)), 'User retrieved');
-  // Authorization for retired or unsupported operations is checked live, without
-  // returning a false success or exposing the endpoint to non-admin roles.
-  if (action === 'reset-password' || action === 'permanent') {
+  if (action === 'reset-password') {
     await db.transact(async tx => {
       const current = await requireFirestoreAccount(firestoreAccounts(db), identity, tx);
-      requirePermission(current.role, action === 'permanent' ? 'users.delete' : 'users.ban');
+      requirePermission(current.role, 'users.ban');
       return { result: null, writes: [] };
     });
     adminUserId(rawId!);
-    if (action === 'reset-password') throw new HttpError(410, 'PASSWORD_RESET_RETIRED', 'Default-password reset is retired. Use the secure, expiring password-reset workflow.');
-    throw new HttpError(503, 'FIRESTORE_PERMANENT_DELETE_UNAVAILABLE', 'Permanent deletion is unavailable until all retained dependencies can be verified.');
+    throw new HttpError(410, 'PASSWORD_RESET_RETIRED', 'Default-password reset is retired. Use the secure, expiring password-reset workflow.');
+  }
+  if (action === 'permanent') {
+    // Only authorized actors can validate the request and inspect target state.
+    // Cache body parsing across transaction retries but recheck authorization on each attempt.
+    let parsed: Promise<number> | undefined;
+    return repo.rejectPermanentDelete(() => parsed ??= (async () => {
+      const id = adminUserId(rawId!);
+      const body = await jsonObject(request, 64 << 10);
+      if (body.confirmation !== `DELETE ${id}`) invalid('Confirmation must be DELETE followed by the user ID');
+      reason(body.reason, true);
+      return id;
+    })());
   }
   const body = await jsonObject(request, 64 << 10);
   if (action === 'role' || action === 'status') {

@@ -180,8 +180,13 @@ export function previewMediaMetadata(db: Firestore) {
     async get(id: string, transaction?: string) {
       return (await lookup(id, transaction))?.media ?? null;
     },
-    reserve(draft: PreviewMediaDraft) {
+    reserve(draft: PreviewMediaDraft, authorizeOwner: (transaction: string) => Promise<number>) {
       return db.transact(async transaction => {
+        // Fence a reservation (including replays) against archive, revocation,
+        // and eventual account retirement using the same transaction snapshot.
+        if (await authorizeOwner(transaction) !== draft.ownerId) {
+          throw new HttpError(401, 'INVALID_SESSION', 'Phiên đăng nhập không hợp lệ hoặc tài khoản không còn hoạt động.');
+        }
         const current = await lookup(draft.id, transaction);
         if (current) return { result: current.media, writes: [] };
         const now = new Date().toISOString();

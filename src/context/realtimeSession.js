@@ -226,6 +226,7 @@ export function createRealtimeSession({ loadInbox, loadNotifications, loadConver
       if (running && data?.id) detailFor(String(data.id)).feed.seed(data);
     },
     retryConversation: id => details.get(String(id))?.feed.refresh({ retry: true }),
+    loadOlderConversation: (id, before, signal) => loadConversation(id, signal, before),
     async markConversationRead(id) {
       const key = String(id);
       const entry = details.get(key);
@@ -233,9 +234,10 @@ export function createRealtimeSession({ loadInbox, loadNotifications, loadConver
       if (!running || !available || reading.has(key) || !(row?.unreadCount > 0 || row?.manualUnread)) return;
       reading.add(key);
       try {
-        await markRead(id);
+        const throughSeq = row.lastMessage?.seq;
+        const state = throughSeq === undefined ? await markRead(id) : await markRead(id, throughSeq);
         if (!running) return;
-        const clear = row => ({ ...row, unreadCount: 0, manualUnread: false });
+        const clear = row => ({ ...row, unreadCount: state?.unread_count ?? 0, manualUnread: false });
         // Don't clear an unread count that has changed since the user's action.
         const latest = entry.feed.getSnapshot().data;
         if (latest === row) {

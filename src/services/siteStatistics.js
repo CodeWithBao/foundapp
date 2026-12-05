@@ -27,7 +27,7 @@ export function getPresenceID() {
 
 async function request(path, signal, body) {
   const response = await fetch(`${base}/statistics${path}`, {
-    method: body ? 'POST' : 'GET', signal, credentials: 'omit', cache: 'no-store',
+    method: body ? 'POST' : 'GET', signal, credentials: 'same-origin', cache: 'no-store',
     headers: body ? { 'Content-Type': 'application/json' } : {},
     ...(body ? { body: JSON.stringify(body) } : {}),
   });

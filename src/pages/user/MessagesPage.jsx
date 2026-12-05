@@ -12,7 +12,7 @@ import Avatar from '../../components/common/Avatar';
 import Modal from '../../components/common/Modal';
 import './MessagesPage.css';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
-import { useConversationReadIntent, useRealtime, useRealtimeConversation } from '../../context/RealtimeContext';
+import { useConversationReadIntent, useOlderChatMessages, useRealtime, useRealtimeConversation } from '../../context/RealtimeContext';
 
 const MESSAGE_BATCH_SIZE = 30;
 
@@ -179,6 +179,7 @@ function MessagesWorkspace({ user }) {
   const selectedId = searchParams.get('conversation');
   const { image: selectedImage, preparingImage, clearImage, handleImagePick } = useChatImage(selectedId);
   const { data: history, error: historyError } = useRealtimeConversation(selectedId);
+  const olderHistory = useOlderChatMessages(selectedId, history);
   const activeConversation = history && String(localConversation?.id) === selectedId ? localConversation : history;
   const activeLoading = !!selectedId && !history && !historyError;
   const activeError = !history && historyError ? historyError.message || 'Không thể tải cuộc trò chuyện.' : '';
@@ -252,7 +253,7 @@ function MessagesWorkspace({ user }) {
     if (!anchor || !viewport) return;
     viewport.scrollTop = anchor.scrollTop + (viewport.scrollHeight - anchor.scrollHeight);
     prependAnchorRef.current = null;
-  }, [visibleMessageCount]);
+  }, [visibleMessageCount, olderHistory.messages.length]);
 
   useLayoutEffect(() => {
     const composer = composerRef.current;
@@ -298,18 +299,27 @@ function MessagesWorkspace({ user }) {
     return () => window.cancelAnimationFrame(frame);
   }, [activeConversation?.id, activeConversation?.messages?.length, activeLoading]);
 
-  const allMessages = activeConversation?.messages || [];
+  const allMessages = useMemo(() => {
+    const combined = [...olderHistory.messages, ...(activeConversation?.messages || [])];
+    const unique = new Map(combined.map(message => [String(message.id), message]));
+    return [...unique.values()];
+  }, [olderHistory.messages, activeConversation?.messages]);
   const visibleMessages = allMessages.slice(-visibleMessageCount);
-  const hasOlderMessages = visibleMessageCount < allMessages.length;
+  const hasOlderMessages = visibleMessageCount < allMessages.length || olderHistory.canLoad;
 
   const loadOlderMessages = () => {
     const viewport = messagesViewportRef.current;
-    if (!viewport || !hasOlderMessages || prependAnchorRef.current) return;
-    prependAnchorRef.current = {
-      scrollHeight: viewport.scrollHeight,
-      scrollTop: viewport.scrollTop,
-    };
-    setVisibleMessageCount(count => Math.min(count + MESSAGE_BATCH_SIZE, allMessages.length));
+    if (!viewport || !hasOlderMessages || prependAnchorRef.current || olderHistory.pending) return;
+    const anchor = () => { prependAnchorRef.current = { scrollHeight: viewport.scrollHeight, scrollTop: viewport.scrollTop }; };
+    if (visibleMessageCount < allMessages.length) {
+      anchor();
+      setVisibleMessageCount(count => Math.min(count + MESSAGE_BATCH_SIZE, allMessages.length));
+      return;
+    }
+    olderHistory.loadOlder(() => {
+      anchor();
+      setVisibleMessageCount(count => count + MESSAGE_BATCH_SIZE);
+    });
   };
 
   const handleMessagesScroll = () => {
@@ -627,10 +637,11 @@ function MessagesWorkspace({ user }) {
 
                 <div ref={messagesViewportRef} onScroll={handleMessagesScroll} onWheel={handleScrollIntent} onTouchMove={handleScrollIntent} className="chat-messages relative min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 sm:p-5">
                   {hasOlderMessages && (
-                    <button type="button" onClick={loadOlderMessages} className="mx-auto flex min-h-10 items-center rounded-full border border-[#DED7D0] bg-white px-3 text-xs font-semibold text-[#8F1822] shadow-sm">
-                      Tải tin nhắn cũ hơn
+                    <button type="button" onClick={loadOlderMessages} disabled={olderHistory.pending} className="mx-auto flex min-h-10 items-center rounded-full border border-[#DED7D0] bg-white px-3 text-xs font-semibold text-[#8F1822] shadow-sm disabled:opacity-60">
+                      {olderHistory.pending ? 'Đang tải...' : 'Tải tin nhắn cũ hơn'}
                     </button>
                   )}
+                  {olderHistory.error && <p role="alert" className="text-center text-xs text-red-700">Không thể tải tin nhắn cũ. Vui lòng thử lại.</p>}
                   {allMessages.length === 0 ? (
                     <div className="h-full flex items-center justify-center text-sm text-gray-400 text-center px-8">Chưa có tin nhắn trong cuộc trò chuyện này.</div>
                   ) : visibleMessages.map((message, index) => {

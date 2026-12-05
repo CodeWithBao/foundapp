@@ -1,5 +1,5 @@
 import { HttpError, identifier, jsonObject, success as jsonSuccess } from '../http.ts';
-import { firestoreChats, maxChatImageBytes, safeChatImage } from '../repositories/firestore-chats.ts';
+import { chatBefore, defaultChatPageSize, firestoreChats, maxChatImageBytes, maxChatPageSize, safeChatImage } from '../repositories/firestore-chats.ts';
 import type { Firestore } from '../repositories/firestore-claim-views.ts';
 import type { Identity } from '../security/firebase.ts';
 
@@ -44,12 +44,24 @@ export async function handleFirestoreChats(request: Request, path: string, db: F
   const action = route[2], chatId = identifier(route[1]);
   if (!action && (method === 'GET' || method === 'DELETE')) {
     const repo = firestoreChats(db, await identify());
-    if (method === 'GET') return success(await repo.detail(chatId), 200, 'Conversation retrieved');
+    if (method === 'GET') {
+      const params = new URL(request.url).searchParams;
+      if (params.getAll('before').length > 1 || params.getAll('limit').length > 1) throw invalid();
+      const before = params.get('before'), size = params.get('limit');
+      const limit = size === null ? defaultChatPageSize : /^\d{1,2}$/.test(size) ? Number(size) : 0;
+      if (limit < 1 || limit > maxChatPageSize) throw invalid();
+      return success(await repo.detail(chatId, limit, before === null ? undefined : chatBefore(before, chatId)), 200, 'Conversation retrieved');
+    }
     await repo.delete(chatId); return success(null, 200, 'Conversation deleted for current user');
   }
   if (method === 'PUT' && action && ['read', 'pin', 'unread', 'block', 'archive'].includes(action)) {
     const repo = firestoreChats(db, await identify());
-    if (action === 'read') { await repo.read(chatId); return success(null, 200, 'Messages marked as read'); }
+    if (action === 'read') {
+      const body = request.body ? await jsonObject(request) : {};
+      const through = body.through_seq == null ? undefined : id(body.through_seq);
+      const state = await repo.read(chatId, through);
+      return success(through === undefined ? null : state, 200, 'Messages marked as read');
+    }
     const names = { pin: ['pinned', 'pinned'], unread: ['unread', 'manual_unread'],
       block: ['blocked', 'blocked'], archive: ['archived', 'archived'] } as const;
     const [key, flag] = names[action as keyof typeof names], body = await jsonObject(request);

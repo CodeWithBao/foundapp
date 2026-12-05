@@ -32,9 +32,11 @@ async function fixture() {
     async transact(callback) {
       for (;;) {
         const revision = this.revision ?? 0;
-        const { result, writes } = await callback(new Map(docs));
-        if (revision !== (this.revision ?? 0)) continue;
+        const tx = new Map(docs);
+        const { result, writes } = await callback(tx);
         const nextState = writes[0]?.update.fields.state?.stringValue;
+        if (nextState === 'pending') this.beforeReservationCommit?.(tx);
+        if (revision !== (this.revision ?? 0)) continue;
         for (const { update, currentDocument } of writes) {
           if (currentDocument?.exists === false) assert.equal(docs.has(update.name), false);
           if (currentDocument?.updateTime) assert.equal(docs.get(update.name).updateTime, currentDocument.updateTime);
@@ -121,6 +123,34 @@ async function uploaded(response) {
   assert.match(res.headers.get('vary'), /Authorization/i);
   return (await res.json()).data;
 }
+
+test('upload reservation rechecks the same owner session in its transaction after archive or revocation', async () => {
+  for (const patch of [{ deleted_at: { stringValue: '2026-01-01T00:00:00Z' } }, { auth_revoked_at: { integerValue: '100' } }]) {
+    const { bytes, db, docs, upload } = await fixture();
+    const readsByTx = new Map();
+    const get = db.get;
+    db.get = async function (collection, id, tx) {
+      if (tx) {
+        const reads = readsByTx.get(tx) ?? [];
+        reads.push([collection, id]);
+        readsByTx.set(tx, reads);
+      }
+      return get.call(this, collection, id, tx);
+    };
+    db.beforeReservationCommit = tx => {
+      db.beforeReservationCommit = null;
+      const reads = readsByTx.get(tx);
+      assert.ok(reads.some(([collection]) => collection === 'account_uids'));
+      assert.ok(reads.some(([collection, id]) => collection === 'users' && id === '1'));
+      const account = docs.get('users/1');
+      docs.set('users/1', { ...account, fields: { ...account.fields, ...patch } });
+      db.revision++;
+    };
+    await expect(upload(), 401, 'INVALID_SESSION');
+    assert.equal(docs.has(`${PREVIEW_MEDIA_COLLECTION}/${uploadId(1, 'upload-key')}`), false);
+    assert.equal(bytes.writes, 0);
+  }
+});
 
 test('preview media uses owner-only authority and raw JPEG/PNG/WebP evidence bytes', async () => {
   const { bytes, db, docs, metadata, other, owner, request, upload } = await fixture();

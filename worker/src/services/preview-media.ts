@@ -70,7 +70,8 @@ async function readVerified(bytes: PreviewMediaBytes, media: PreviewMedia) {
   return stored.data;
 }
 
-export async function uploadPreviewMedia(metadata: PreviewMediaMetadata, bytes: PreviewMediaBytes, request: Request, ownerId: number) {
+export async function uploadPreviewMedia(metadata: PreviewMediaMetadata, bytes: PreviewMediaBytes, request: Request,
+  ownerId: number, authorizeOwner: (transaction: string) => Promise<number>) {
   const form = await boundedForm(request);
   const images = form.getAll('image');
   if (images.length !== 1 || typeof images[0] === 'string') throw invalidImage();
@@ -94,7 +95,7 @@ export async function uploadPreviewMedia(metadata: PreviewMediaMetadata, bytes: 
   const id = key === undefined ? hex(crypto.getRandomValues(new Uint8Array(16)))
     : (await sha256(new TextEncoder().encode(JSON.stringify(['preview-media:v1', ownerId, key])))).slice(0, 32);
   const draft: PreviewMediaDraft = { id, ownerId, purpose, contentType: format.contentType, size: data.byteLength, sha256: await sha256(data) };
-  const existing = await metadata.reserve(draft);
+  const existing = await metadata.reserve(draft, authorizeOwner);
   if (!samePreviewMedia(existing, draft)) {
     throw new HttpError(409, 'IDEMPOTENCY_CONFLICT', 'Mã yêu cầu đã được dùng cho nội dung khác');
   }
