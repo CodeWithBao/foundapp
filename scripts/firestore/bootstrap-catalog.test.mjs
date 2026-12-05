@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { bootstrapCatalog } from './bootstrap-catalog.mjs';
+import { bootstrapCatalog, cloudCredentials, seedCatalog } from './bootstrap-catalog.mjs';
 
 const database = 'projects/demo-unifind/databases/(default)/documents';
 const seed = JSON.parse(readFileSync(new URL('./catalog-seed.json', import.meta.url), 'utf8'));
@@ -174,4 +176,39 @@ test('CLI requires explicit apply and an emulator address', async () => {
   assert.match((await command()).stdout, /14 categories and 15 locations.*No network requests made/);
   await assert.rejects(command('--apply'), { stderr: /No cloud target is supported/ });
   await assert.rejects(command('--project', 'production'), { stderr: /Usage:/ });
+  for (const args of [['--cloud-preview'], ['--cloud-preview', '--project', 'unifind-dev'], ['--cloud-preview', '--project', 'unifind-bf9cb', '--apply'], ['--cloud-preview', '--project', 'unifind-dev', '--apply', '--apply']]) {
+    await assert.rejects(command(...args), { stderr: /Usage:/ });
+  }
+  await assert.rejects(command('--cloud-preview', '--project', 'unifind-dev', '--apply'), { stderr: /Bootstrap failed/ });
+});
+
+test('cloud credentials require a separate explicit unifind-dev service account', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'catalog-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'credentials.json');
+  const account = { type: 'service_account', project_id: 'unifind-dev', client_email: 'seed@unifind-dev.iam.gserviceaccount.com', private_key: 'test' };
+  writeFileSync(path, JSON.stringify(account));
+  assert.deepEqual(cloudCredentials({ GOOGLE_APPLICATION_CREDENTIALS: path }), account);
+  assert.throws(() => cloudCredentials({ GOOGLE_APPLICATION_CREDENTIALS: path, FIRESTORE_EMULATOR_HOST: '' }), /Unset/);
+  assert.throws(() => cloudCredentials({ GOOGLE_APPLICATION_CREDENTIALS: 'relative.json' }), /absolute/);
+  assert.throws(() => cloudCredentials({ GOOGLE_APPLICATION_CREDENTIALS: cli }), /outside the workspace/);
+  writeFileSync(path, JSON.stringify({ ...account, project_id: 'unifind-bf9cb' }));
+  assert.throws(() => cloudCredentials({ GOOGLE_APPLICATION_CREDENTIALS: path }), /Invalid unifind-dev/);
+});
+
+test('cloud seed logic builds a single create-only commit and never overwrites existing IDs', async () => {
+  const database = 'projects/unifind-dev/databases/(default)';
+  const base = `https://firestore.googleapis.com/v1/${database}/documents`;
+  const calls = [];
+  const send = async (url, body) => {
+    calls.push({ url, body });
+    if (url.includes('/categories?')) return { documents: [{ name: `${database}/documents/categories/1`, fields: { slug: { stringValue: seed.categories[0].slug } } }] };
+    if (url.includes('/locations?')) return {};
+    return {};
+  };
+  assert.deepEqual(await seedCatalog(database, base, send), { categories: { created: 13, kept: 1 }, locations: { created: 15, kept: 0 } });
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].url, `${base}:commit`);
+  assert.equal(calls[2].body.writes.length, 28);
+  assert.ok(calls[2].body.writes.every(write => write.currentDocument.exists === false && write.update.name.startsWith(`${database}/documents/`)));
 });

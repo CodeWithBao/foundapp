@@ -5,8 +5,8 @@ import { createFirestore } from '../../worker/src/repositories/firestore.ts';
 import { promoteFirstAdmin } from '../../worker/src/repositories/firestore-admin-bootstrap.ts';
 import { firebaseVerifier } from '../../worker/src/security/firebase.ts';
 
-const projectId = 'unifind-bf9cb';
-const usage = 'Usage: node --experimental-transform-types scripts/firestore/grant-admin.mjs --uid <verified-uid> [--apply]\n' +
+const projectId = 'unifind-dev';
+const usage = 'Preview only (unifind-dev): node --experimental-transform-types scripts/firestore/grant-admin.mjs --uid <verified-uid> [--apply]\n' +
   'Requires GOOGLE_APPLICATION_CREDENTIALS (absolute path outside the repo). Pipe a fresh Firebase ID token for that UID on stdin. Without --apply, no writes are performed.';
 
 async function main() {

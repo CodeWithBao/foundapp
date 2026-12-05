@@ -6,7 +6,7 @@
   "workers_dev": false,
   "preview_urls": false,
   "vars": {
-    "FIREBASE_PROJECT_ID": "unifind-bf9cb",
+    "FIREBASE_PROJECT_ID": "unifind-dev",
     "UNIFIND_STORAGE_MODE": "firestore",
     "UNIFIND_PREVIEW_DISABLED": "true"
   },
