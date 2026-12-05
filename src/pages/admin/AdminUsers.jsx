@@ -77,7 +77,7 @@ export default function AdminUsers() {
     if (!resetPasswordUser) return;
     try {
       await userService.resetPassword(resetPasswordUser.id);
-      toast.success(`Đã đặt mật khẩu của ${resetPasswordUser.name} về mặc định 123456`);
+      toast.success(`Đã đặt lại mật khẩu của ${resetPasswordUser.name}`);
     } catch (err) {
       toast.error(err.message || 'Không thể đặt lại mật khẩu');
     } finally {
@@ -346,7 +346,7 @@ export default function AdminUsers() {
         onClose={() => setResetPasswordUser(null)}
         onConfirm={handleResetPassword}
         title="Đặt lại mật khẩu"
-        message={`Đặt mật khẩu của "${resetPasswordUser?.name}" (${resetPasswordUser?.email}) về mật khẩu mặc định 123456? Hãy yêu cầu người dùng đổi mật khẩu sau khi đăng nhập.`}
+        message={`Đặt lại mật khẩu của "${resetPasswordUser?.name}" (${resetPasswordUser?.email}) theo chính sách máy chủ? Hãy yêu cầu người dùng đổi mật khẩu sau khi đăng nhập.`}
         confirmText="Đặt lại mật khẩu"
         variant="danger"
       />
