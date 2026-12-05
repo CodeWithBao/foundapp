@@ -118,6 +118,23 @@ test('public list filters, sorts, deduplicates joins and preserves exact numeric
   assert.equal((await data(call(db, `${path}?limit=-1`))).limit, -1);
 });
 
+test('Vietnamese literal search filters before sorting and exact pagination', async () => {
+  const rows = [item(21, { title: text('Điện THOẠI'), date: text('2026-01-02'), views: int(5) }),
+    item(22, { title: text('Dien thoai'), color: text('ĐỎ'), date: text('2026-01-03'), views: int(9) }),
+    item(23, { title: text('Book'), brand: text('Đại Việt'), date: text('bad') })];
+  const { db } = fixture([...docs.filter(doc => !doc.name.startsWith(name('items', ''))), ...rows]);
+  const found = await data(call(db, `${path}?search=DIEN%20thoai&sort=views&limit=1&page=1`));
+  assert.deepEqual([ids(found), found.total], [[22], 2]);
+  assert.deepEqual(ids(await data(call(db, `${path}?search=điện%20thoại&sort=views&limit=1&page=2`))), [21]);
+  assert.deepEqual(ids(await data(call(db, `${path}?search=do`))), [22]);
+  assert.deepEqual(ids(await data(call(db, `${path}?search=dai%20viet`))), [23]);
+  assert.deepEqual(ids(await data(call(db, `${path}?search=%25`))), []);
+  assert.deepEqual(ids(await data(call(db, `${path}?category=Electronics&location=Library&date_from=2026-01-03T00:00:00Z`))), [22]);
+  assert.deepEqual(ids(await data(call(db, `${path}?category=Unknown`))), []);
+  await assert.rejects(call(db, `${path}?search=${'a'.repeat(201)}`), issue(400, 'INVALID_REQUEST'));
+  await assert.rejects(call(db, `${path}?date_from=2026-02-30T00:00:00Z`), issue(400, 'INVALID_REQUEST'));
+});
+
 test('detail is read-only and returns an allowlisted DTO with legacy defaults, masking and image order', async () => {
   const { db, calls } = fixture();
   const detail = await data(call(db, `${path}/1`));
@@ -169,7 +186,7 @@ test('unsupported routes, syntax, filter semantics and excessive page offsets pe
   for (const suffix of ['/0', '/01', '/foo', '?limit=51', '?page=7', '?page=9007199254740991', '?page=1.5', '?category_id=-1', '?location_id=1e2', '?sort=bad', '?page=1&page=2']) {
     await assert.rejects(call(db, path + suffix), issue(400, 'INVALID_REQUEST'));
   }
-  for (const query of ['search=title', 'location=Library', 'category=Phones', 'date_from=2026-01-01T00:00:00Z', 'cursor=abc']) {
+  for (const query of ['cursor=abc']) {
     await assert.rejects(call(db, `${path}?${query}`), issue(400, 'FIRESTORE_ITEM_QUERY_UNSUPPORTED'));
   }
   assert.deepEqual(calls, []);

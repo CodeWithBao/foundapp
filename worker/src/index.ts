@@ -8,12 +8,15 @@ import { firestoreAccounts } from './repositories/firestore-accounts.ts';
 import { handleChatbot } from './controllers/chatbot.ts';
 import { handleFirestoreChatbot } from './controllers/firestore-chatbot.ts';
 import { handleAdmin } from './controllers/admin.ts';
+import { handleFirestoreAdmin } from './controllers/firestore-admin.ts';
+import { handleFirestoreReports } from './controllers/firestore-reports.ts';
 import { handleChats } from './controllers/chats.ts';
 import { handleClaims } from './controllers/claims.ts';
 import { handleFirestoreClaims } from './controllers/firestore-claims.ts';
 import { handleInsights } from './controllers/insights.ts';
 import { handleItems } from './controllers/items.ts';
 import { handleFirestoreItems } from './controllers/firestore-items.ts';
+import { handleFirestoreMatches } from './controllers/firestore-matches.ts';
 import { handleFirestoreItemWrite } from './controllers/firestore-item-write.ts';
 import { handleItemWrite } from './controllers/item-write.ts';
 import { handleMedia } from './controllers/media.ts';
@@ -138,8 +141,11 @@ export function createWorker(verifyIdentity: VerifyIdentity = firebaseVerifier()
             ?? await handleFirestoreAccounts(request, path, accounts, identify)
             ?? await handleFirestoreItemWrite(request, path, db, identify)
             ?? await handleFirestoreItems(request, path, db, identify)
+            ?? await handleFirestoreMatches(request, path, db, identify)
             ?? await handleFirestoreClaims(request, path, db, identify)
             ?? await handleFirestoreAccountData(request, path, db, identify)
+            ?? await handleFirestoreReports(request, path, db, identify)
+            ?? await handleFirestoreAdmin(request, path, db, identify)
             ?? await handleFirestoreChatbot(request, path, db, accounts, env, identify);
           if (result) return secure(result, corsOrigin);
           // Do not report readiness or fall back to a second datastore during a partial port.

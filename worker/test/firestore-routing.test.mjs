@@ -62,7 +62,7 @@ test('Firestore router validates Firebase-signature claims, persists profiles, a
   const profile = await worker.fetch(request('/api/v1/users/profile', token, 'PUT', { name: 'Updated', role: 'ADMIN' }), env);
   assert.equal(profile.status, 200);
   assert.equal((await profile.json()).data.role, 'USER');
-  assert.equal((await worker.fetch(request('/api/v1/admin/users', token), env)).status, 503);
+  assert.equal((await worker.fetch(request('/api/v1/admin/users', token), env)).status, 403);
 
   const db = createFirestore({ projectId: project, emulator: `http://${host}` });
   await db.transact(async transaction => {

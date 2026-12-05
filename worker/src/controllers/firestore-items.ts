@@ -1,13 +1,12 @@
 import { HttpError, identifier, success } from '../http.ts';
 import { firestoreAccounts } from '../repositories/firestore-accounts.ts';
 import { firestoreItems, maxItemCandidates, type FirestoreItemFilters } from '../repositories/firestore-items.ts';
+import { itemDateTime } from '../services/firestore-item-search.ts';
 import type { createFirestore } from '../repositories/firestore.ts';
 import type { Identity } from '../security/firebase.ts';
 import { requireFirestoreAccount } from '../services/firestore-accounts.ts';
 
-const supported = new Set(['page', 'limit', 'sort', 'status', 'type', 'category_id', 'location_id', 'user_id']);
-// No backend search or historical/date-name filter emulation in this read slice.
-const unsupported = new Set(['search', 'category', 'location', 'date_from']);
+const supported = new Set(['page', 'limit', 'sort', 'status', 'type', 'category_id', 'location_id', 'user_id', 'search', 'category', 'location', 'date_from']);
 
 function invalid(key: string): never {
   throw new HttpError(400, 'INVALID_REQUEST', `Invalid ${key}`);
@@ -26,7 +25,7 @@ function listQuery(query: URLSearchParams) {
   for (const [key, value] of query) {
     if (seen.has(key)) invalid('query parameter');
     seen.add(key);
-    if (supported.has(key) || (unsupported.has(key) && !value)) continue;
+    if (supported.has(key)) continue;
     throw new HttpError(400, 'FIRESTORE_ITEM_QUERY_UNSUPPORTED', 'This item query parameter is not supported on Firestore.');
   }
   const page = intQuery(query, 'page');
@@ -47,7 +46,17 @@ function listQuery(query: URLSearchParams) {
     const value = intQuery(query, key, true);
     if (value) filters[key] = value;
   }
-  return { page, limit, pageSize, offset, sort, filters } as const;
+  const search = query.get('search') ?? '';
+  if (new TextEncoder().encode(search).length > 200 || search.includes('\0')) invalid('search');
+  const category = query.get('category') ?? '';
+  const location = query.get('location') ?? '';
+  for (const [key, value] of [['category', category], ['location', location]] as const) {
+    if (new TextEncoder().encode(value).length > 200 || /[\u0000-\u001f\u007f]/.test(value)) invalid(key);
+  }
+  const dateFrom = query.get('date_from') ?? '';
+  if (dateFrom && (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(dateFrom)
+    || !Number.isFinite(itemDateTime(dateFrom)))) invalid('date_from');
+  return { page, limit, pageSize, offset, sort, filters, search, category, location, dateFrom } as const;
 }
 
 export async function handleFirestoreItems(
@@ -93,7 +102,7 @@ export async function handleFirestoreItems(
     // This endpoint is strictly read-only; do not increment views.
     return success(item, 200, 'Item retrieved successfully');
   }
-  const { page, limit, pageSize, offset, sort, filters } = listQuery(new URL(request.url).searchParams);
-  const { items, total } = await repo.list(filters, sort, pageSize, offset);
+  const { page, limit, pageSize, offset, sort, filters, search, category, location, dateFrom } = listQuery(new URL(request.url).searchParams);
+  const { items, total } = await repo.list(filters, sort, pageSize, offset, { search, category, location, dateFrom });
   return success({ items, total, page, limit }, 200, 'Items retrieved successfully');
 }

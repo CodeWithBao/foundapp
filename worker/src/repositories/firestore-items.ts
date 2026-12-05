@@ -1,5 +1,6 @@
 import { HttpError } from '../http.ts';
 import type { ItemActor } from '../services/items.ts';
+import { foldItemSearch, itemDateTime } from '../services/firestore-item-search.ts';
 import { firestoreCatalog } from './firestore-catalog.ts';
 import { type createFirestore, type FirestoreDocument, FirestoreFailure, type FirestoreValue } from './firestore.ts';
 
@@ -12,6 +13,7 @@ type Firestore = ReturnType<typeof createFirestore>;
 type Fields = Record<string, FirestoreValue>;
 export type FirestoreItemFilters = Partial<{ status: string; type: string; category_id: number; location_id: number; user_id: number }>;
 export type FirestoreItemSort = 'newest' | 'oldest' | 'views';
+export type FirestoreItemSearch = { search: string; category: string; location: string; dateFrom: string };
 
 function invalidDocument(): never {
   throw new FirestoreFailure(502);
@@ -228,7 +230,8 @@ export function firestoreItems(db: Firestore) {
       const [snapshot] = await withRelations([item], { actor, transaction, validateCatalog });
       return snapshot;
     },
-    async list(filters: FirestoreItemFilters, sort: FirestoreItemSort, limit: number, offset: number) {
+    async list(filters: FirestoreItemFilters, sort: FirestoreItemSort, limit: number, offset: number,
+      search?: FirestoreItemSearch) {
       const exact = Object.entries(filters).map(([field, value]) => ({
         field, equal: typeof value === 'string' ? { stringValue: value } : { integerValue: String(value) },
       }));
@@ -249,13 +252,83 @@ export function firestoreItems(db: Firestore) {
         seen.add(id);
         return { item, key: timeKey(item.created_at) };
       });
-      candidates.sort((a, b) => {
+      let selected = candidates;
+      if (search?.search) {
+        const term = foldItemSearch(search.search);
+        selected = selected.filter(({ item }) => [item.title, item.description, item.brand, item.color, item.distinct_features]
+          .some(value => foldItemSearch(value).includes(term)));
+      }
+      if (search?.dateFrom) {
+        const cutoff = itemDateTime(search.dateFrom);
+        selected = selected.filter(({ item }) => itemDateTime(item.date || item.created_at) >= cutoff);
+      }
+      if (search?.category || search?.location) {
+        const categoryIds = search.category ? [...new Set(selected.map(({ item }) => item.category_id))] : [];
+        const locationIds = search.location ? [...new Set(selected.map(({ item }) => item.location_id))] : [];
+        if (categoryIds.length + locationIds.length > maxRelatedReads) budgetExceeded();
+        const categoryNames = new Map<number, string>();
+        const locationNames = new Map<number, string>();
+        const jobs = [
+          ...categoryIds.map(id => async () => {
+            const row = await categories.get(id);
+            if (!row) invalidDocument();
+            categoryNames.set(id, row.name);
+          }),
+          ...locationIds.map(id => async () => {
+            const row = await locations.get(id);
+            if (!row) invalidDocument();
+            locationNames.set(id, row.name);
+          }),
+        ];
+        for (let i = 0; i < jobs.length; i += 4) await Promise.all(jobs.slice(i, i + 4).map(job => job()));
+        selected = selected.filter(({ item }) => (!search.category || categoryNames.get(item.category_id) === search.category)
+          && (!search.location || locationNames.get(item.location_id) === search.location));
+      }
+      selected.sort((a, b) => {
         const chronological = (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) || a.item.id - b.item.id;
         if (sort === 'oldest') return chronological;
         return (sort === 'views' ? b.item.views - a.item.views : 0) || -chronological;
       });
-      const items = await withRelations(candidates.slice(offset, offset + limit).map(candidate => candidate.item));
-      return { items, total: candidates.length };
+      const items = await withRelations(selected.slice(offset, offset + limit).map(candidate => candidate.item));
+      return { items, total: selected.length };
+    },
+    async matchItem(id: number, ownerId: number) {
+      const document = await db.get('items', String(id));
+      if (!document) return null;
+      const fields = fieldsOf(document);
+      if (documentId(db, 'items', document) !== id) invalidDocument();
+      if (!publiclyVisible(fields) || !tagged(fields.is_locked, 'booleanValue') || fields.is_locked.booleanValue !== false
+        || idField(fields.user_id) !== ownerId) return null;
+      const item = itemFields(id, fields);
+      if (item.type !== 'LOST' && item.type !== 'FOUND') return null;
+      return item;
+    },
+    async matchCandidates(type: 'LOST' | 'FOUND', ownerId?: number) {
+      const filters = [
+        { field: 'is_hidden', equal: { booleanValue: false } },
+        { field: 'deleted_at', isNull: true as const },
+        { field: 'is_locked', equal: { booleanValue: false } },
+        { field: 'type', equal: { stringValue: type } },
+        { field: 'status', equal: { stringValue: type } },
+        ...(ownerId === undefined ? [] : [{ field: 'user_id', equal: { integerValue: String(ownerId) } }]),
+      ];
+      const max = ownerId === undefined ? 100 : 24;
+      const docs = await db.runQuery('items', filters, max + 1);
+      if (docs.length > max) throw new HttpError(503, 'MATCHES_UNAVAILABLE', 'Cannot load matches');
+      const seen = new Set<number>();
+      const items = docs.map(document => {
+        const id = documentId(db, 'items', document);
+        const fields = fieldsOf(document);
+        if (!publiclyVisible(fields) || !tagged(fields.is_locked, 'booleanValue') || fields.is_locked.booleanValue !== false || seen.has(id)) invalidDocument();
+        const item = itemFields(id, fields);
+        if (item.type !== type || item.status !== type || (ownerId !== undefined && item.user_id !== ownerId)) invalidDocument();
+        seen.add(id);
+        return item;
+      });
+      return items.sort((a, b) => timeKey(a.created_at) < timeKey(b.created_at) ? 1 : timeKey(a.created_at) > timeKey(b.created_at) ? -1 : b.id - a.id);
+    },
+    async matchRelations(items: readonly Item[]) {
+      return withRelations(items);
     },
     async owned(actor: ItemActor) {
       const rows = await db.runQuery('items', [

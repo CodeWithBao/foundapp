@@ -21,7 +21,7 @@ function matchDate(value: string) {
   return Number.isFinite(time) && date.toISOString().slice(0, 10) === value ? time : NaN;
 }
 
-function features(row: MatchItemRow) {
+export function features(row: MatchItemRow) {
   const text = normalize([row.title, row.description, row.distinct_features, row.color, row.brand].join(' '));
   return {
     row, tokens: new Set(text.split(/[^\p{L}\p{Nd}]+/u).filter(word => [...word].length >= 2 && !stopWords.has(word))),
@@ -34,7 +34,7 @@ type Features = ReturnType<typeof features>;
 const round1 = (value: number) => Math.round(value * 10) / 10;
 const meaningful = (a: string, b: string) => !!a && !!b && (a.includes(b) || b.includes(a));
 
-function explain(lost: Features, found: Features) {
+export function explain(lost: Features, found: Features) {
   const reasons: string[] = [];
   const category = lost.row.category_id > 0 && lost.row.category_id === found.row.category_id ? 20 : 0;
   if (category) reasons.push('Cùng danh mục vật phẩm');
