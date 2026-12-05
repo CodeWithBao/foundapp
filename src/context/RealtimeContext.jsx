@@ -1,118 +1,149 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useAuth } from './AuthContext';
 import chatService from '../services/chatService';
 import notificationService from '../services/notificationService';
+import authService from '../services/authService';
+import { getAuthSessionKey } from '../services/apiClient';
+import { createRealtimeSession, EMPTY_SNAPSHOT } from './realtimeSession';
 
 const RealtimeContext = createContext(null);
-const POLL_INTERVAL = 3000;
 const CHANNEL_NAME = 'unifind-account-sync';
-
-function capBadge(value) {
-  return value > 99 ? '99+' : String(value);
-}
+const EMPTY_ROWS = Object.freeze([]);
+const emptySnapshot = () => EMPTY_SNAPSHOT;
+const capBadge = value => value > 99 ? '99+' : String(value);
 
 export function RealtimeProvider({ children }) {
   const { user } = useAuth();
-  const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
-  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
-  const [conversations, setConversations] = useState([]);
-  const runningRef = useRef(false);
-  const requestVersionRef = useRef(0);
-  const userId = user?.id;
-
-  const refreshCounts = useCallback(async () => {
-    if (!userId || runningRef.current || document.visibilityState === 'hidden') return;
-    const requestUserId = userId;
-    const requestVersion = requestVersionRef.current;
-    runningRef.current = true;
-    try {
-      const [chatResult, notificationResult] = await Promise.allSettled([
-        chatService.getConversationsForUser(userId),
-        notificationService.getByUser(userId),
-      ]);
-      if (
-        requestVersion !== requestVersionRef.current ||
-        String(requestUserId) !== String(userId)
-      ) return;
-      if (chatResult.status === 'fulfilled') {
-        const chatRows = chatResult.value;
-        setConversations(chatRows);
-        setUnreadMessagesCount(chatRows.reduce((total, row) => total + Number(row.unreadCount || 0), 0));
+  const accountId = user?.id ? String(user.id) : '';
+  const authKey = accountId ? getAuthSessionKey() : null;
+  // Never let a timer or late response use the credentials of a newly signed-in
+  // account while React still has the previous provider mounted.
+  const session = useMemo(() => {
+    const assertAccount = () => {
+      if (!authKey || authKey !== getAuthSessionKey() || String(authService.getCurrentUser()?.id) !== accountId) {
+        throw Object.assign(new Error('Phiên đăng nhập đã thay đổi.'), { status: 401 });
       }
-      if (notificationResult.status === 'fulfilled') {
-        setUnreadNotificationsCount(notificationResult.value.filter(row => !row.read).length);
-      }
-    } catch {
-      // Giữ số gần nhất khi mất mạng; lần reconnect/focus kế tiếp sẽ đồng bộ lại từ backend.
-    } finally {
-      if (requestVersion === requestVersionRef.current) runningRef.current = false;
-    }
-  }, [userId]);
-
-  useEffect(() => {
-    requestVersionRef.current += 1;
-    setUnreadMessagesCount(0);
-    setUnreadNotificationsCount(0);
-    setConversations([]);
-    runningRef.current = false;
-    if (!userId) return undefined;
-
-    const channel = typeof BroadcastChannel !== 'undefined'
-      ? new BroadcastChannel(CHANNEL_NAME)
-      : null;
-    const sync = () => refreshCounts();
-    const handleVisible = () => {
-      if (document.visibilityState === 'visible') sync();
     };
-    const handleLocalChange = () => {
-      sync();
-      channel?.postMessage({ type: 'refresh', userId });
+    const forAccount = async request => {
+      assertAccount();
+      const result = await request();
+      assertAccount();
+      return result;
+    };
+    return createRealtimeSession({
+      loadInbox: signal => forAccount(() => chatService.getConversationsForUser(accountId, { signal })),
+      loadNotifications: signal => forAccount(() => notificationService.getByUser(accountId, { signal })),
+      loadConversation: (id, signal) => forAccount(() => chatService.getConversationById(id, { signal })),
+      markRead: id => forAccount(() => chatService.markAsRead(id)),
+      openConversation: open => forAccount(open),
+      clock: {
+        now: Date.now,
+        setTimer: (callback, delay) => (typeof window !== 'undefined' && window.setTimeout
+          ? window.setTimeout(callback, delay)
+          : setTimeout(callback, delay)),
+        clearTimer: timer => (typeof window !== 'undefined' && window.clearTimeout
+          ? window.clearTimeout(timer)
+          : clearTimeout(timer)),
+      },
+    });
+  }, [accountId, authKey]);
+  const inbox = useSyncExternalStore(session.inbox.subscribe, session.inbox.getSnapshot, emptySnapshot);
+  const notifications = useSyncExternalStore(session.notifications.subscribe, session.notifications.getSnapshot, emptySnapshot);
+
+  useLayoutEffect(() => {
+    if (!accountId) return undefined;
+    const available = () => document.visibilityState !== 'hidden' && navigator.onLine !== false;
+    const syncAvailability = () => session.setAvailable(available());
+    let channel;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') channel = new BroadcastChannel(CHANNEL_NAME);
+    } catch {
+      // Same-tab sync and polling still work when BroadcastChannel is unavailable.
+    }
+    const handleChange = event => {
+      const change = event.detail || {};
+      session.invalidate(change);
+      channel?.postMessage({ type: 'refresh', userId: accountId, scope: change.scope,
+        conversationId: change.conversationId });
     };
     const handleChannel = event => {
-      if (event.data?.type === 'refresh' && String(event.data.userId) === String(userId)) sync();
-    };
-
-    refreshCounts();
-    const timer = window.setInterval(refreshCounts, POLL_INTERVAL);
-    window.addEventListener('online', sync);
-    window.addEventListener('focus', sync);
-    window.addEventListener('unifind:data-changed', handleLocalChange);
-    document.addEventListener('visibilitychange', handleVisible);
-    if (channel) channel.addEventListener('message', handleChannel);
-
-    return () => {
-      requestVersionRef.current += 1;
-      window.clearInterval(timer);
-      window.removeEventListener('online', sync);
-      window.removeEventListener('focus', sync);
-      window.removeEventListener('unifind:data-changed', handleLocalChange);
-      document.removeEventListener('visibilitychange', handleVisible);
-      if (channel) {
-        channel.removeEventListener('message', handleChannel);
-        channel.close();
+      if (event.data?.type === 'refresh' && String(event.data.userId) === accountId) {
+        const { scope, conversationId } = event.data;
+        session.invalidate({ scope, conversationId });
       }
     };
-  }, [refreshCounts, userId]);
+    session.start(available());
+    window.addEventListener('online', syncAvailability);
+    window.addEventListener('offline', syncAvailability);
+    window.addEventListener('focus', session.focus);
+    window.addEventListener('unifind:data-changed', handleChange);
+    document.addEventListener('visibilitychange', syncAvailability);
+    channel?.addEventListener('message', handleChannel);
+    return () => {
+      session.stop();
+      window.removeEventListener('online', syncAvailability);
+      window.removeEventListener('offline', syncAvailability);
+      window.removeEventListener('focus', session.focus);
+      window.removeEventListener('unifind:data-changed', handleChange);
+      document.removeEventListener('visibilitychange', syncAvailability);
+      channel?.close();
+    };
+  }, [accountId, session]);
 
-  return (
-    <RealtimeContext.Provider value={{
-      unreadMessagesCount,
-      unreadNotificationsCount,
-      // Giữ alias cũ để không làm thay đổi các layout đang hoạt động.
-      unreadMessages: unreadMessagesCount,
-      unreadNotifications: unreadNotificationsCount,
-      unreadMessagesLabel: capBadge(unreadMessagesCount),
-      unreadNotificationsLabel: capBadge(unreadNotificationsCount),
-      conversations,
-      refreshCounts,
-    }}>
-      {children}
-    </RealtimeContext.Provider>
-  );
+  const conversations = inbox.data ?? EMPTY_ROWS;
+  const notificationRows = notifications.data ?? EMPTY_ROWS;
+  const unreadMessagesCount = useMemo(() => conversations.reduce((total, row) =>
+    total + Number(row.unreadCount || (row.manualUnread ? 1 : 0)), 0), [conversations]);
+  const unreadNotificationsCount = useMemo(() => notificationRows.filter(row => !row.read).length, [notificationRows]);
+  const value = useMemo(() => ({
+    session,
+    accountId,
+    conversations,
+    conversationsLoading: !!accountId && !inbox.data && !inbox.error,
+    conversationsReady: !!inbox.data,
+    conversationsError: inbox.error,
+    refreshConversations: () => session.inbox.refresh({ retry: true }),
+    notifications: notificationRows,
+    notificationsLoading: !!accountId && !notifications.data && !notifications.error,
+    notificationsError: notifications.error,
+    refreshNotifications: () => session.notifications.refresh({ retry: true }),
+    unreadMessagesCount,
+    unreadNotificationsCount,
+    unreadMessages: unreadMessagesCount,
+    unreadNotifications: unreadNotificationsCount,
+    unreadMessagesLabel: capBadge(unreadMessagesCount),
+    unreadNotificationsLabel: capBadge(unreadNotificationsCount),
+    refreshCounts: session.refreshCounts,
+  }), [accountId, conversations, inbox, notificationRows, notifications, session, unreadMessagesCount, unreadNotificationsCount]);
+
+  return <RealtimeContext.Provider value={value}>{children}</RealtimeContext.Provider>;
 }
 
 export function useRealtime() {
   const context = useContext(RealtimeContext);
   if (!context) throw new Error('useRealtime must be used within RealtimeProvider');
   return context;
+}
+
+export function useRealtimeConversation(id) {
+  const { session } = useRealtime();
+  const subscribe = useCallback(listener => session.subscribeConversation(id, listener), [session, id]);
+  const getSnapshot = useCallback(() => session.getConversation(id), [session, id]);
+  return useSyncExternalStore(subscribe, getSnapshot, emptySnapshot);
+}
+
+// Opening a thread is a read intent. Later background snapshots never create one.
+export function useConversationReadIntent(id, conversation) {
+  const { session } = useRealtime();
+  const openIntent = useRef(false);
+  useLayoutEffect(() => { openIntent.current = Boolean(id); }, [id, session]);
+  useEffect(() => {
+    if (!openIntent.current || !conversation?.id || String(conversation.id) !== String(id) ||
+        document.visibilityState === 'hidden') return;
+    openIntent.current = false;
+    session.markConversationRead(id).catch(() => {});
+  }, [conversation, id, session]);
+  return useCallback(() => {
+    if (conversation?.id && String(conversation.id) === String(id)) session.markConversationRead(id).catch(() => {});
+  }, [conversation?.id, id, session]);
 }

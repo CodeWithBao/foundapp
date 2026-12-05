@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import test from 'node:test';
@@ -86,7 +87,7 @@ function edge(path, { method = 'GET', origin = SITE_ORIGIN, fallback = true, she
       if (pathname === '/assets/app.js') return new Response('export {}', { headers: { 'Content-Type': 'application/javascript' } });
       if (pathname === '/robots.txt') return new Response('User-agent: *\nAllow: /', { headers: { 'Content-Type': 'text/plain' } });
       if (pathname === '/sitemap.xml') return new Response(createSitemap(), { headers: { 'Content-Type': 'application/xml' } });
-      if (['/campus/map.html', '/DNTU_Web_Asset_Kit/examples/picture-srcset-example.html', '/DNTU-UniFind-campus-integration/public/campus/index.html', '/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit/index.html'].includes(pathname)) return new Response('<!doctype html><title>Standalone asset</title>', { headers: { 'Content-Type': 'text/html' } });
+      if (['/campus/map.html', '/campus/map'].includes(pathname)) return new Response('<!doctype html><title>Standalone campus map</title>', { headers: { 'Content-Type': 'text/html' } });
       return fallback ? new Response(template, { headers: { 'Content-Type': 'text/html' } }) : new Response('Not found', { status: 404 });
     } } },
     async next() { nextCalls++; return nextResponse; },
@@ -142,14 +143,39 @@ test('Cloudflare API bypass preserves original gateway response and never reads 
   }
 });
 
-test('Cloudflare serves real assets and noindexes standalone demo/map HTML', async () => {
-  for (const path of ['/campus/map.html?embed=true', '/DNTU_Web_Asset_Kit/examples/picture-srcset-example.html', '/DNTU-UniFind-campus-integration/public/campus/index.html', '/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit/index.html']) {
+test('Cloudflare applies the document policy without breaking Firebase popup or the embedded map', async () => {
+  const shell = await edge('/login').run();
+  const shellPolicy = shell.headers.get('Content-Security-Policy');
+  assert.match(shellPolicy, /(?:^|; )object-src 'none'/);
+  assert.match(shellPolicy, /script-src[^;]*https:\/\/apis\.google\.com/);
+  assert.doesNotMatch(shellPolicy, /script-src[^;]*'unsafe-inline'/);
+  assert.match(shellPolicy, /connect-src[^;]*https:\/\/identitytoolkit\.googleapis\.com/);
+  assert.equal(shell.headers.get('Cross-Origin-Opener-Policy'), 'same-origin-allow-popups');
+  const html = (await readFile(resolve(PROJECT_ROOT, 'public/campus/map.html'), 'utf8')).replace(/\r\n?/g, '\n');
+  const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.equal(inline.length, 1);
+  const sha = createHash('sha256').update(inline[0][1]).digest('base64');
+  const map = await edge('/campus/map.html').run();
+  assert.ok(map.headers.get('Content-Security-Policy').includes(`'sha256-${sha}'`));
+  assert.equal(map.headers.get('X-Frame-Options'), 'SAMEORIGIN');
+});
+
+test('Cloudflare serves real assets and noindexes the standalone campus map', async () => {
+  for (const path of ['/campus/map.html?embed=true', '/campus/map']) {
     const response = await edge(path).run();
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('X-Robots-Tag'), NOINDEX_ROBOTS);
-    assert.match(await response.text(), /Standalone asset/);
+    assert.match(await response.text(), /Standalone campus map/);
   }
   for (const path of ['/assets/app.js', '/robots.txt', '/sitemap.xml']) assert.equal((await edge(path).run()).status, 200);
+});
+
+test('Cloudflare does not serve demo pages absent from the release', async () => {
+  for (const path of ['/DNTU_Web_Asset_Kit/examples/picture-srcset-example.html', '/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit/index.html']) {
+    const response = await edge(path, { fallback: false }).run();
+    assert.equal(response.status, 404, path);
+    assert.equal(response.headers.get('X-Robots-Tag'), NOINDEX_ROBOTS);
+  }
 });
 
 test('Cloudflare preview hosts are noindex in both HTTP and HTML', async () => {

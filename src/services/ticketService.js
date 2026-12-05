@@ -1,4 +1,5 @@
 import apiClient from './apiClient';
+import { withPendingOperation } from './pendingOperation';
 
 const SYNC_KEY = 'unifind:ticket-sync';
 const notify = (ticketId, action) => {
@@ -19,13 +20,14 @@ const ticketService = {
     const tickets = await this.getTickets();
     return tickets.find(t => String(t.userId) === String(userId) && ['OPEN', 'IN_PROGRESS'].includes(t.status)) || null;
   },
-  async createTicket({ topic, initialMessage }) {
-    const ticket = await apiClient.post('/tickets', { topic, initialMessage });
+  async createTicket({ topic, initialMessage, client_request_id }) {
+    const payload = { topic, initialMessage };
+    const ticket = await withPendingOperation('ticket:create', payload, key => apiClient.post('/tickets', { ...payload, client_request_id: key }), client_request_id);
     notify(ticket.id, 'create');
     return ticket;
   },
-  async addMessage(id, { text }) {
-    const ticket = await apiClient.post(`${path(id)}/messages`, { text });
+  async addMessage(id, { text, client_request_id }) {
+    const ticket = await withPendingOperation(`ticket:message:${id}`, { text }, key => apiClient.post(`${path(id)}/messages`, { text, client_request_id: key }), client_request_id);
     notify(id, 'new_message');
     return ticket;
   },

@@ -5,6 +5,7 @@ import Button from '../../components/common/Button';
 import Input from '../../components/common/Input';
 import DNTULogo from '../../components/common/DNTULogo';
 import passwordResetService from '../../services/passwordResetService';
+import { isFirebaseAuth } from '../../services/firebaseConfig';
 
 const GENERIC_REQUEST_MESSAGE = 'Nếu tài khoản đủ điều kiện, hướng dẫn đặt lại mật khẩu sẽ được gửi đến email của bạn. Vui lòng kiểm tra cả thư rác. Tài khoản Google tiếp tục sử dụng đăng nhập Google.';
 const UNAVAILABLE_MESSAGE = 'Dịch vụ khôi phục mật khẩu hiện chưa sẵn sàng. Vui lòng thử lại sau hoặc liên hệ cán bộ quản trị. Không có mật khẩu tạm nào được cấp.';
@@ -31,7 +32,9 @@ export default function PasswordResetPage() {
     const fragment = window.location.hash;
     const secret = new URLSearchParams(fragment.slice(1)).get('token');
     if (fragment) window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
-    if (secret && /^[A-Za-z0-9_-]{43}$/.test(secret)) {
+    // Firebase reset/verification use Firebase-hosted action links. Old Go
+    // reset links are not sent to Firebase or to the Worker after cutover.
+    if (!isFirebaseAuth && secret && /^[A-Za-z0-9_-]{43}$/.test(secret)) {
       // Intentional one-time synchronization with the external URL, guarded for StrictMode.
       // oxlint-disable-next-line react/set-state-in-effect
       setToken(secret);

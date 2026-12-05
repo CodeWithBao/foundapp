@@ -1,3 +1,7 @@
 # No catch-all rewrite. functions/_middleware.js handles exact app routes,
 # initial per-route metadata, noindex and real 404 responses.
 # The Vite SEO hook also generates static /guide, /campus and 404.html.
+# These exact paths bypass Functions via _routes.json so Pages handles the redirects.
+/DNTU-UniFind-campus-integration/public/campus /campus/map.html 308
+/DNTU-UniFind-campus-integration/public/campus/ /campus/map.html 308
+/DNTU-UniFind-campus-integration/public/campus/index.html /campus/map.html 308

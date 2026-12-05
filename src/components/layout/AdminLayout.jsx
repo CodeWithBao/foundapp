@@ -3,7 +3,7 @@ import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, FileText, Users, ShieldCheck, FolderTree,
   MapPin, BarChart2, ScrollText, Settings, X, LogOut,
-  ChevronDown, UserRound, Bell, CheckCheck, Home, Flag
+  ChevronDown, UserRound, Bell, CheckCheck, Home, Flag, Server
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useRealtime } from '../../context/RealtimeContext';
@@ -21,6 +21,7 @@ const menuItems = [
   { to: '/admin/locations', label: 'Địa điểm', icon: MapPin, permission: PERMISSIONS.SYSTEM_CONFIGURE },
   { to: '/admin/statistics', label: 'Thống kê', icon: BarChart2, permission: PERMISSIONS.STATS_READ },
   { to: '/admin/audit-logs', label: 'Audit Log', icon: ScrollText, permission: PERMISSIONS.AUDIT_READ },
+  { to: '/admin/server-status', label: 'Trạng thái máy chủ', icon: Server, permission: PERMISSIONS.SYSTEM_CONFIGURE },
   { to: '/admin/settings', label: 'Cài đặt', icon: Settings, permission: PERMISSIONS.SYSTEM_CONFIGURE },
 ];
 
@@ -135,7 +136,7 @@ function SidebarContent({ onClose, user, handleLogout }) {
 
 export default function AdminLayout() {
   const { user, logout } = useAuth();
-  const { unreadNotifications, unreadNotificationsLabel } = useRealtime();
+  const { notifications, unreadNotifications, unreadNotificationsLabel } = useRealtime();
   const navigate = useNavigate();
 
   // Desktop sidebar state open by default
@@ -146,35 +147,12 @@ export default function AdminLayout() {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const [notifDropdownOpen, setNotifDropdownOpen] = useState(false);
-  const [notifications, setNotifications] = useState([]);
   const userMenuRef = useRef(null);
   const notifMenuRef = useRef(null);
 
   useEffect(() => {
     localStorage.setItem('dntu_admin_sidebar_open', sidebarOpen ? 'true' : 'false');
   }, [sidebarOpen]);
-
-  useEffect(() => {
-    let active = true;
-    const loadNotifications = () => {
-      if (!user?.id || document.visibilityState === 'hidden') return;
-      notificationService.getByUser(user.id).then((data) => {
-        if (active) setNotifications(data || []);
-      }).catch(() => {});
-    };
-
-    setNotifications([]);
-    loadNotifications();
-    const timer = window.setInterval(loadNotifications, 3000);
-    window.addEventListener('online', loadNotifications);
-    window.addEventListener('unifind:data-changed', loadNotifications);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-      window.removeEventListener('online', loadNotifications);
-      window.removeEventListener('unifind:data-changed', loadNotifications);
-    };
-  }, [user?.id]);
 
   const unreadCount = unreadNotifications;
 
@@ -206,9 +184,6 @@ export default function AdminLayout() {
     try {
       if (!notif.read) {
         await notificationService.markAsRead(notif.id);
-        setNotifications((prev) =>
-          prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
-        );
       }
       if (notif.type?.includes('claim') || notif.type?.includes('handover') || notif.type?.includes('ticket')) {
         // Operational notifications cannot open a staff operation as ADMIN.
@@ -227,7 +202,6 @@ export default function AdminLayout() {
     if (!user?.id) return;
     try {
       await notificationService.markAllAsRead(user.id);
-      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
       toast.success('Đã đánh dấu tất cả thông báo là đã đọc');
     } catch {
       toast.error('Có lỗi xảy ra khi cập nhật thông báo');

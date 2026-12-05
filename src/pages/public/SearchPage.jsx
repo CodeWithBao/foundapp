@@ -1,165 +1,150 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useSearchParams, useNavigate, useNavigationType } from 'react-router-dom';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { useSearchParams, useNavigate, useNavigationType, useLocation } from 'react-router-dom';
 import {
   Search, SlidersHorizontal, PackageSearch, LayoutGrid, List,
   RotateCcw, ChevronLeft, ChevronRight, X, Loader2
 } from 'lucide-react';
 import itemService from '../../services/itemService';
 import adminService from '../../services/adminService';
+import { useAuth } from '../../context/AuthContext';
+import { isFirebaseAuth } from '../../services/firebaseConfig';
 import { mockLocations, resolveLocationMapKey } from '../../data/locations';
 import scrollRestorationService from '../../services/scrollRestorationService';
 import ItemCard from '../../components/common/ItemCard';
 import CategoryIcon from '../../components/common/CategoryIcon';
 import EmptyState from '../../components/common/EmptyState';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
-import { useDebounce } from '../../hooks';
 
 const POPULAR_SEARCH_TAGS = [
   'iPhone', 'Ví', 'Thẻ sinh viên', 'AirPods', 'Balo', 'Chìa khóa', 'Laptop', 'Mũ bảo hiểm', 'Sổ tay'
 ];
 
 const SIDEBAR_CATEGORIES = [
-  { name: 'Điện thoại', alias: ['Điện thoại', 'iPhone', 'Samsung'] },
-  { name: 'Ví, bóp', alias: ['Ví / Bóp', 'Ví da', 'Bóp'] },
-  { name: 'Thẻ sinh viên', alias: ['Thẻ sinh viên', 'Thẻ'] },
-  { name: 'Chìa khóa', alias: ['Chìa khóa', 'Chìa khóa xe'] },
-  { name: 'Tai nghe', alias: ['Tai nghe', 'AirPods', 'Headphone'] },
-  { name: 'Laptop', alias: ['Laptop', 'Máy tính'] },
-  { name: 'Balo, túi xách', alias: ['Balo / Túi xách', 'Balo', 'Túi xách'] },
-  { name: 'Đồng hồ, trang sức', alias: ['Đồng hồ', 'Trang sức'] },
-  { name: 'Sách vở, giấy tờ', alias: ['Sách / Tài liệu', 'Sách vở', 'Tài liệu'] },
-  { name: 'Khác', alias: ['Khác', 'Bình nước', 'Kính', 'Quần áo', 'Thiết bị điện tử'] }
+  { name: 'Điện thoại' },
+  { name: 'Ví, bóp', value: 'Ví / Bóp' },
+  { name: 'Thẻ sinh viên' },
+  { name: 'Chìa khóa' },
+  { name: 'Tai nghe' },
+  { name: 'Laptop' },
+  { name: 'Balo, túi xách', value: 'Balo / Túi xách' },
+  { name: 'Đồng hồ, trang sức', value: 'Đồng hồ' },
+  { name: 'Sách vở, giấy tờ', value: 'Sách / Tài liệu' },
+  { name: 'Khác' },
 ];
+const PAGE_SIZES = [12, 24, 48];
+const ADVANCED_FILTERS = isFirebaseAuth;
+
+function parseSearchPage(value) {
+  const page = Number(value);
+  return /^\d+$/.test(value ?? '') && Number.isSafeInteger(page) && page > 0
+    ? Math.min(page, 1000000) : 1;
+}
 
 export default function SearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const route = useLocation();
   const navType = useNavigationType();
-
-  // Khôi phục snapshot khi quay lại từ nút Back / POP
-  const initialSnapshot = useMemo(() => {
-    return navType === 'POP' ? scrollRestorationService.getSnapshot('/search') : null;
-  }, [navType]);
-  
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loadError, setLoadError] = useState('');
-  const [viewMode, setViewMode] = useState(initialSnapshot?.extra?.viewMode || 'grid'); // 'grid' | 'list'
-  
-  const initialPage = initialSnapshot?.extra?.page || parseInt(searchParams.get('page')) || 1;
-  const [page, setPage] = useState(initialPage);
-  const [perPage, setPerPage] = useState(initialSnapshot?.extra?.perPage || 12);
-  const [showMobileFilters, setShowMobileFilters] = useState(false);
-
-  const [filters, setFilters] = useState(() => {
-    if (initialSnapshot?.extra?.filters) {
-      return initialSnapshot.extra.filters;
-    }
-    return {
-      search: searchParams.get('q') || '',
-      type: searchParams.get('type') || 'all',
-      category: searchParams.get('category') || 'all',
-      location: searchParams.get('location') || 'all',
-      timeRange: searchParams.get('time') || 'all',
-      sort: searchParams.get('sort') || 'newest',
-    };
+  const { user } = useAuth();
+  const [snapshot] = useState(() => {
+    if (navType !== 'POP') return null;
+    const saved = scrollRestorationService.getSnapshot('/search');
+    return saved?.fullPath === route.pathname + route.search ? saved : null;
   });
-
-  const debouncedSearch = useDebounce(filters.search, 300);
-
+  const restoreRef = useRef(snapshot);
+  const [viewMode, setViewMode] = useState(snapshot?.extra?.viewMode || 'grid');
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [locations, setLocations] = useState(mockLocations);
-  const requestSequenceRef = useRef(0);
-  const hasLoadedRef = useRef(false);
+  const [draft, setDraft] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState(null);
+
+  const keyword = (searchParams.get('q') ?? searchParams.get('search') ?? '').trim();
+  const search = draft?.routeKey === route.key ? draft.value : keyword;
+  const typeParam = searchParams.get('type');
+  const type = ['FOUND', 'LOST'].includes(typeParam) ? typeParam : 'all';
+  const categoryParam = searchParams.get('category') || 'all';
+  const category = SIDEBAR_CATEGORIES.find(cat => cat.name === categoryParam)?.value || categoryParam;
+  const location = searchParams.get('location') || 'all';
+  const mapKey = location === 'all' ? null : resolveLocationMapKey(location);
+  const matchedLocation = locations.find(loc => loc.name === location)
+    ?? (mapKey ? locations.find(loc => resolveLocationMapKey(loc) === mapKey) : null);
+  const locationId = Number(matchedLocation?.id) || undefined;
+  const timeParam = searchParams.get('time');
+  const timeRange = ADVANCED_FILTERS && ['24h', '7d', '30d'].includes(timeParam) ? timeParam : 'all';
+  const sortParam = searchParams.get('sort');
+  const sort = ADVANCED_FILTERS && ['oldest', 'views'].includes(sortParam) ? sortParam : 'newest';
+  const filters = { type, category, location, timeRange, sort, search };
+  const page = parseSearchPage(searchParams.get('page'));
+  const sizeParam = Number(searchParams.get('limit'));
+  const perPage = PAGE_SIZES.includes(sizeParam) ? sizeParam : 12;
+  const request = useMemo(() => ({
+    query: { page, limit: perPage, type, category, location: locationId ? undefined : location, location_id: locationId,
+      search: keyword, timeRange, sort: sort === 'newest' ? undefined : sort },
+    attempt, actor: user?.id, role: user?.role,
+  }), [page, perPage, type, category, location, locationId, keyword, timeRange, sort, attempt, user?.id, user?.role]);
+  const current = result?.request === request ? result : null;
+  const items = current?.data?.items || [];
+  const total = current?.data?.total;
+  const totalPages = Math.max(1, Math.min(1000000, Math.ceil((total ?? 0) / perPage)));
+  const loading = !current || (total !== undefined && page > totalPages);
+  const refreshing = Boolean(result && loading);
+  const loadError = current?.error;
 
   useEffect(() => {
     let live = true;
     adminService.getLocations()
-      .then(rows => {
-        if (live) setLocations(rows);
-      })
+      .then(rows => { if (live) setLocations(rows); })
       .catch(() => {});
     return () => { live = false; };
   }, []);
 
-  const fetchItems = useCallback(async () => {
-    const requestSequence = ++requestSequenceRef.current;
-    if (hasLoadedRef.current) setRefreshing(true);
-    else setLoading(true);
-    setLoadError('');
-    try {
-      const data = await itemService.getItems({
-        ...filters,
-        search: debouncedSearch,
+  useEffect(() => {
+    const controller = new AbortController();
+    itemService.getItemsPage(request.query, { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) setResult({ request, data }); })
+      .catch(err => {
+        if (!controller.signal.aborted) setResult({ request, error: err.message || 'Không thể tải kết quả tìm kiếm.' });
       });
-      if (requestSequence !== requestSequenceRef.current) return;
-      setItems(data);
-    } catch (err) {
-      if (requestSequence !== requestSequenceRef.current) return;
-      console.error(err);
-      setLoadError(err.message || 'Không thể tải kết quả tìm kiếm.');
-    } finally {
-      if (requestSequence !== requestSequenceRef.current) return;
-      hasLoadedRef.current = true;
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [debouncedSearch, filters.type, filters.category, filters.location, filters.sort]);
+    return () => controller.abort();
+  }, [request]);
 
   useEffect(() => {
-    fetchItems();
-  }, [fetchItems]);
-
-  // Sync to URL query parameters
-  useEffect(() => {
-    const params = {};
-    if (debouncedSearch) params.q = debouncedSearch;
-    if (filters.type !== 'all') params.type = filters.type;
-    if (filters.category !== 'all') params.category = filters.category;
-    if (filters.location !== 'all') params.location = filters.location;
-    if (filters.timeRange !== 'all') params.time = filters.timeRange;
-    if (filters.sort !== 'newest') params.sort = filters.sort;
-    if (page > 1) params.page = page.toString();
-    setSearchParams(params, { replace: true });
-  }, [debouncedSearch, filters.type, filters.category, filters.location, filters.timeRange, filters.sort, page, setSearchParams]);
-
-  // Ngăn reset trang về 1 khi trang vừa mount (giữ đúng trang phân trang khi quay lại)
-  const isFirstFilterRun = useRef(true);
-  useEffect(() => {
-    if (isFirstFilterRun.current) {
-      isFirstFilterRun.current = false;
-      return;
-    }
-    setPage(1);
-  }, [debouncedSearch, filters.type, filters.category, filters.location, filters.timeRange, filters.sort]);
-
-  const shouldRestoreRef = useRef(navType === 'POP');
+    if (total === undefined || page <= totalPages) return;
+    const next = new URLSearchParams(searchParams);
+    if (totalPages > 1) next.set('page', totalPages);
+    else next.delete('page');
+    setSearchParams(next, { replace: true });
+  }, [page, totalPages, total, searchParams, setSearchParams]);
 
   useEffect(() => {
-    // Chỉ xét loại điều hướng lúc mount. Các lần đồng bộ query bằng REPLACE
-    // không được xóa snapshot đang chờ khôi phục sau nút Back.
-    if (!shouldRestoreRef.current) scrollRestorationService.clearSnapshot();
-  }, []);
+    if (search.trim() === keyword) return;
+    const timer = setTimeout(() => {
+      const next = new URLSearchParams(searchParams);
+      next.delete('search');
+      next.delete('page');
+      if (search.trim()) next.set('q', search.trim());
+      else next.delete('q');
+      setSearchParams(next, { replace: true });
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search, keyword, searchParams, setSearchParams]);
 
-  // Yêu cầu 1, 2, 4: Sau khi dữ liệu tải xong, đưa bài vừa xem trở lại đúng vị trí trên màn hình
   useEffect(() => {
-    if (!loading && shouldRestoreRef.current) {
-      const snapshot = scrollRestorationService.getSnapshot('/search');
-      if (snapshot) {
-        scrollRestorationService.restorePosition({
-          itemId: snapshot.itemId,
-          cardTop: snapshot.cardTop,
-          scrollY: snapshot.scrollY,
-          onComplete: () => {
-            scrollRestorationService.consumeSnapshot();
-            shouldRestoreRef.current = false;
-          }
-        });
-      } else {
-        shouldRestoreRef.current = false;
-      }
-    }
-  }, [loading]);
+    if (!snapshot) scrollRestorationService.clearSnapshot();
+  }, [snapshot]);
+
+  useEffect(() => {
+    if (loading || loadError || !restoreRef.current) return;
+    const saved = restoreRef.current;
+    restoreRef.current = null;
+    scrollRestorationService.restorePosition({
+      itemId: saved.itemId,
+      cardTop: saved.cardTop,
+      scrollY: saved.scrollY,
+      onComplete: () => scrollRestorationService.consumeSnapshot(),
+    });
+  }, [loading, loadError]);
 
   // Lưu vị trí cuộn và ID bài viết trước khi mở trang chi tiết
   const handleItemClick = (item, e, navigationState = {}) => {
@@ -171,12 +156,7 @@ export default function SearchPage() {
       scrollY: window.scrollY || document.documentElement.scrollTop || 0,
       itemId: item.id,
       cardTop,
-      extra: {
-        page,
-        perPage,
-        viewMode,
-        filters,
-      }
+      extra: { viewMode }
     });
     navigate(`/items/${item.id}`, {
       state: {
@@ -188,88 +168,39 @@ export default function SearchPage() {
     });
   };
 
+  const updateQuery = (key, value) => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('search');
+    if (search.trim()) next.set('q', search.trim());
+    else next.delete('q');
+    if ((key && key !== 'page') || search.trim() !== keyword) next.delete('page');
+    if (key && !(key === 'page' && search.trim() !== keyword)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
+    else if (!key) setAttempt(previous => previous + 1);
+  };
+
   const updateFilter = (key, value) => {
-    setFilters(prev => ({ ...prev, [key]: value }));
+    if (key === 'search') {
+      setDraft({ routeKey: route.key, value });
+    } else {
+      updateQuery(key === 'timeRange' ? 'time' : key, value === 'all' || value === 'newest' ? null : value);
+    }
   };
-
+  const fetchItems = () => updateQuery();
   const clearFilters = () => {
-    setFilters({
-      search: '',
-      type: 'all',
-      category: 'all',
-      location: 'all',
-      timeRange: 'all',
-      sort: 'newest'
-    });
-    setPage(1);
+    setDraft(null);
+    setSearchParams(perPage === 12 ? {} : { limit: String(perPage) }, { replace: true });
+  };
+  const goToPage = next => {
+    updateQuery('page', next === 1 ? null : next);
+    window.scrollTo({ top: 400, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   };
 
-  // Filter items in frontend to ensure quick filtering
-  const filteredItems = useMemo(() => {
-    return items.filter(item => {
-      // Type filter
-      if (filters.type !== 'all') {
-        const itemType = item.type || item.status;
-        if (filters.type === 'FOUND' && itemType !== 'FOUND') return false;
-        if (filters.type === 'LOST' && itemType !== 'LOST') return false;
-      }
-
-      // Category filter
-      if (filters.category !== 'all') {
-        const matchCat = SIDEBAR_CATEGORIES.find(c => c.name === filters.category);
-        const itemCat = typeof item.category === 'object' ? item.category?.name : (item.categoryName || item.category || '');
-        if (matchCat) {
-          const matched = matchCat.alias.some(a => itemCat.toLowerCase().includes(a.toLowerCase())) ||
-                          itemCat.toLowerCase().includes(matchCat.name.toLowerCase());
-          if (!matched) return false;
-        } else if (!itemCat.toLowerCase().includes(filters.category.toLowerCase())) {
-          return false;
-        }
-      }
-
-      // Location filter
-      if (filters.location !== 'all') {
-        const itemLoc = typeof item.location === 'object' ? item.location?.name : (item.locationName || item.location || '');
-        const sameMapLocation = resolveLocationMapKey(itemLoc) && resolveLocationMapKey(itemLoc) === resolveLocationMapKey(filters.location);
-        if (!sameMapLocation && !itemLoc.toLowerCase().includes(filters.location.toLowerCase())) {
-          return false;
-        }
-      }
-
-      // Time range filter
-      if (filters.timeRange !== 'all') {
-        const itemDate = new Date(item.date || item.createdAt);
-        const now = new Date();
-        const diffHours = (now - itemDate) / (1000 * 60 * 60);
-        if (filters.timeRange === '24h' && diffHours > 24) return false;
-        if (filters.timeRange === '7d' && diffHours > 24 * 7) return false;
-        if (filters.timeRange === '30d' && diffHours > 24 * 30) return false;
-      }
-
-      // Fast in-memory search filter
-      if (filters.search && filters.search.trim()) {
-        const q = filters.search.trim().toLowerCase();
-        const title = (item.title || '').toLowerCase();
-        const desc = (item.description || '').toLowerCase();
-        const cat = (typeof item.category === 'object' ? item.category?.name : (item.categoryName || item.category || '')).toLowerCase();
-        const loc = (typeof item.location === 'object' ? item.location?.name : (item.locationName || item.location || '')).toLowerCase();
-        if (!title.includes(q) && !desc.includes(q) && !cat.includes(q) && !loc.includes(q)) {
-          return false;
-        }
-      }
-
-      return true;
-    });
-  }, [items, filters]);
-
-  // Statistics for Status checkboxes
-  const totalCount = items.length;
-  const foundCount = items.filter(i => (i.type || i.status) === 'FOUND').length;
-  const lostCount = items.filter(i => (i.type || i.status) === 'LOST').length;
-
-  // Pagination calculation
-  const totalPages = Math.max(1, Math.ceil(filteredItems.length / perPage));
-  const paginatedItems = filteredItems.slice((page - 1) * perPage, page * perPage);
+  const pages = [...new Set([1, page - 1, page, page + 1, totalPages])].filter(p => p > 0 && p <= totalPages);
+  const offset = (page - 1) * perPage;
 
   return (
     <div className="min-h-screen bg-[#F8F6F3] pb-16 font-sans">
@@ -371,7 +302,7 @@ export default function SearchPage() {
             <span>Bộ lọc tìm kiếm</span>
           </button>
           <span className="text-xs text-gray-500 font-mono">
-            {filteredItems.length} kết quả
+            {!loading && total !== undefined ? `${total} kết quả` : ''}
           </span>
         </div>
 
@@ -402,20 +333,25 @@ export default function SearchPage() {
                 className="w-full text-xs sm:text-sm bg-[#FAF8F5] border border-gray-200 rounded-xl px-3 py-2 text-gray-800 focus:outline-none focus:ring-1 focus:ring-[#741216] mb-3"
               >
                 <option value="all">Tất cả danh mục</option>
+                {category !== 'all' && !SIDEBAR_CATEGORIES.some(cat => (cat.value || cat.name) === category) && (
+                  <option value={category}>{category}</option>
+                )}
                 {SIDEBAR_CATEGORIES.map(cat => (
-                  <option key={cat.name} value={cat.name}>{cat.name}</option>
+                  <option key={cat.name} value={cat.value || cat.name}>{cat.name}</option>
                 ))}
               </select>
 
               {/* Vertical Category clickable list with icons matching mockup */}
               <div className="space-y-1">
                 {SIDEBAR_CATEGORIES.map(cat => {
-                  const isActive = filters.category === cat.name;
+                  const value = cat.value || cat.name;
+                  const isActive = filters.category === value;
                   return (
                     <button
                       key={cat.name}
                       type="button"
-                      onClick={() => updateFilter('category', isActive ? 'all' : cat.name)}
+                      onClick={() => updateFilter('category', isActive ? 'all' : value)}
+                      aria-pressed={isActive}
                       className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs transition-colors text-left ${
                         isActive 
                           ? 'bg-red-50 text-[#741216] font-bold border-l-2 border-[#741216]' 
@@ -445,7 +381,6 @@ export default function SearchPage() {
                     />
                     <span>Tất cả</span>
                   </div>
-                  <span className="text-[11px] text-gray-400 font-mono">{totalCount}</span>
                 </label>
 
                 <label className="flex items-center justify-between text-xs text-gray-700 cursor-pointer hover:text-gray-900">
@@ -459,7 +394,6 @@ export default function SearchPage() {
                     />
                     <span>Đã nhặt được</span>
                   </div>
-                  <span className="text-[11px] text-gray-400 font-mono">{foundCount}</span>
                 </label>
 
                 <label className="flex items-center justify-between text-xs text-gray-700 cursor-pointer hover:text-gray-900">
@@ -473,7 +407,6 @@ export default function SearchPage() {
                     />
                     <span>Đã đánh mất</span>
                   </div>
-                  <span className="text-[11px] text-gray-400 font-mono">{lostCount}</span>
                 </label>
               </div>
             </div>
@@ -482,21 +415,24 @@ export default function SearchPage() {
             <div className="pt-2 border-t border-gray-100">
               <h4 className="font-bold text-sm text-gray-800 mb-2.5">Địa điểm</h4>
               <select
-                value={filters.location}
+                aria-label="Địa điểm"
+                value={matchedLocation?.name || location}
                 onChange={e => updateFilter('location', e.target.value)}
                 className="w-full text-xs sm:text-sm bg-[#FAF8F5] border border-gray-200 rounded-xl px-3 py-2 text-gray-800 focus:outline-none focus:ring-1 focus:ring-[#741216]"
               >
                 <option value="all">Tất cả địa điểm</option>
-                {locations.map((loc, idx) => (
-                  <option key={idx} value={loc.name}>{loc.name}</option>
+                {location !== 'all' && !matchedLocation && <option value={location}>{location}</option>}
+                {locations.map(loc => (
+                  <option key={loc.id} value={loc.name}>{loc.name}</option>
                 ))}
               </select>
             </div>
 
-            {/* Section 4: Thời gian */}
-            <div className="pt-2 border-t border-gray-100">
+            {/* Time filtering is supported by the Worker item-read route. */}
+            {ADVANCED_FILTERS && <div className="pt-2 border-t border-gray-100">
               <h4 className="font-bold text-sm text-gray-800 mb-2.5">Thời gian</h4>
               <select
+                aria-label="Thời gian"
                 value={filters.timeRange}
                 onChange={e => updateFilter('timeRange', e.target.value)}
                 className="w-full text-xs sm:text-sm bg-[#FAF8F5] border border-gray-200 rounded-xl px-3 py-2 text-gray-800 focus:outline-none focus:ring-1 focus:ring-[#741216]"
@@ -506,7 +442,7 @@ export default function SearchPage() {
                 <option value="7d">7 ngày qua</option>
                 <option value="30d">30 ngày qua</option>
               </select>
-            </div>
+            </div>}
 
             {/* Apply Button */}
             <button
@@ -530,15 +466,16 @@ export default function SearchPage() {
                   Kết quả tìm kiếm
                   {refreshing && <Loader2 className="h-4 w-4 animate-spin text-[#741216] motion-reduce:animate-none" aria-label="Đang cập nhật kết quả" />}
                 </h2>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Hiển thị {filteredItems.length === 0 ? 0 : (page - 1) * perPage + 1} - {Math.min(page * perPage, filteredItems.length)} trong {filteredItems.length} kết quả
+                <p className="text-xs text-gray-500 mt-0.5" aria-live="polite">
+                  {!loading && total !== undefined && `Hiển thị ${items.length ? offset + 1 : 0} - ${items.length ? offset + items.length : 0} trong ${total} kết quả`}
                 </p>
               </div>
 
               <div className="flex items-center gap-3 self-end sm:self-auto">
-                <div className="flex items-center gap-2 text-xs text-gray-600">
+                {ADVANCED_FILTERS && <div className="flex items-center gap-2 text-xs text-gray-600">
                   <span>Sắp xếp theo:</span>
                   <select
+                    aria-label="Sắp xếp theo"
                     value={filters.sort}
                     onChange={e => updateFilter('sort', e.target.value)}
                     className="bg-white border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-[#741216]"
@@ -547,7 +484,7 @@ export default function SearchPage() {
                     <option value="oldest">Cũ nhất</option>
                     <option value="views">Xem nhiều nhất</option>
                   </select>
-                </div>
+                </div>}
 
                 {/* View switcher buttons */}
                 <div className="flex items-center border border-gray-200 rounded-lg p-0.5 bg-white">
@@ -590,7 +527,7 @@ export default function SearchPage() {
                 count={8}
                 className={viewMode === 'list' ? '' : 'xl:grid-cols-3 2xl:grid-cols-4 gap-5'}
               />
-            ) : loadError && items.length === 0 ? null : filteredItems.length === 0 ? (
+            ) : loadError ? null : items.length === 0 ? (
               <EmptyState
                 icon={PackageSearch}
                 title="Không tìm thấy vật phẩm phù hợp"
@@ -600,7 +537,7 @@ export default function SearchPage() {
               />
             ) : (
               <div className={viewMode === 'list' ? 'space-y-4' : 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5'}>
-                {paginatedItems.map(item => (
+                {items.map(item => (
                   <ItemCard
                     key={item.id}
                     item={item}
@@ -611,65 +548,56 @@ export default function SearchPage() {
             )}
 
             {/* Pagination Controls */}
-            {filteredItems.length > 0 && (
+            {!loading && total > 0 && (
               <div className="pt-6 border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-4">
-                {/* Page Number Buttons */}
-                <div className="flex items-center gap-1.5">
+                <nav aria-label="Phân trang kết quả" className="flex items-center gap-1.5 flex-wrap justify-center">
                   <button
                     type="button"
+                    aria-label="Trang trước"
                     disabled={page <= 1}
-                    onClick={() => {
-                      setPage(p => Math.max(1, p - 1));
-                      window.scrollTo({ top: 400, behavior: 'smooth' });
-                    }}
-                    className="w-8 h-8 rounded-lg border border-gray-200 bg-white text-gray-600 flex items-center justify-center hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed text-sm"
+                    onClick={() => goToPage(page - 1)}
+                    className="min-w-8 h-9 rounded-lg border border-gray-200 bg-white text-gray-600 flex items-center justify-center hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed text-sm"
                   >
-                    <ChevronLeft className="w-4 h-4" />
+                    <ChevronLeft className="w-4 h-4" aria-hidden="true" />
                   </button>
 
-                  {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => {
-                    const isActive = p === page;
-                    return (
+                  {pages.map((p, index) => (
+                    <span key={p} className="flex items-center gap-1.5">
+                      {p - pages[index - 1] > 1 && <span aria-hidden="true">…</span>}
                       <button
-                        key={p}
                         type="button"
-                        onClick={() => {
-                          setPage(p);
-                          window.scrollTo({ top: 400, behavior: 'smooth' });
-                        }}
-                        className={`w-8 h-8 rounded-lg text-xs font-semibold transition-colors ${
-                          isActive
+                        aria-label={`Trang ${p}`}
+                        aria-current={p === page ? 'page' : undefined}
+                        onClick={() => { if (p !== page) goToPage(p); }}
+                        className={`min-w-8 px-1 h-9 rounded-lg text-xs font-semibold transition-colors ${
+                          p === page
                             ? 'bg-[#741216] text-white shadow-xs'
                             : 'border border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
                         }`}
                       >
                         {p}
                       </button>
-                    );
-                  })}
+                    </span>
+                  ))}
 
                   <button
                     type="button"
+                    aria-label="Trang tiếp theo"
                     disabled={page >= totalPages}
-                    onClick={() => {
-                      setPage(p => Math.min(totalPages, p + 1));
-                      window.scrollTo({ top: 400, behavior: 'smooth' });
-                    }}
-                    className="w-8 h-8 rounded-lg border border-gray-200 bg-white text-gray-600 flex items-center justify-center hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed text-sm"
+                    onClick={() => goToPage(page + 1)}
+                    className="min-w-8 h-9 rounded-lg border border-gray-200 bg-white text-gray-600 flex items-center justify-center hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed text-sm"
                   >
-                    <ChevronRight className="w-4 h-4" />
+                    <ChevronRight className="w-4 h-4" aria-hidden="true" />
                   </button>
-                </div>
+                </nav>
 
                 {/* Per Page selector */}
                 <div className="flex items-center gap-2 text-xs text-gray-600">
                   <span>Hiển thị</span>
                   <select
+                    aria-label="Kết quả mỗi trang"
                     value={perPage}
-                    onChange={e => {
-                      setPerPage(Number(e.target.value));
-                      setPage(1);
-                    }}
+                    onChange={e => updateQuery('limit', Number(e.target.value) === 12 ? null : e.target.value)}
                     className="bg-white border border-gray-200 rounded-lg px-2 py-1 text-xs text-gray-800 focus:outline-none"
                   >
                     <option value={12}>12</option>

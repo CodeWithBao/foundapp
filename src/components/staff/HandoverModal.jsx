@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Camera, Upload, Video, X, Trash2, ChevronLeft, Ellipsis, SwitchCamera, Check, ImagePlus } from 'lucide-react';
 import apiClient from '../../services/apiClient';
-import { createSelectedImage, prepareImageFile, validateImageFile, MAX_IMAGES, IMAGE_ACCEPT } from '../../utils/selectedImages';
+import { createSelectedImage, prepareImageFile, previewEvidenceFile, validateImageFile, MAX_IMAGES, IMAGE_ACCEPT } from '../../utils/selectedImages';
+import { isFirebaseAuth } from '../../services/firebaseConfig.js';
 import './HandoverModal.css';
 
 // FRONTEND UI ONLY: media selection and accessible dialog lifecycle.
@@ -182,9 +183,13 @@ function HandoverDialog({ onClose, onSubmit, recipientName, recipientCode, staff
       for (const [index, image] of imagesRef.current.entries()) {
         setProgress(`Đang tải ảnh ${index + 1}/${imagesRef.current.length}…`);
         if (!image.uploadedUrl) {
-          const file = await prepareImageFile(image);
+          const file = isFirebaseAuth ? previewEvidenceFile(image.file) : await prepareImageFile(image);
           const body = new FormData();
           body.append('image', file, file.name);
+          if (isFirebaseAuth) {
+            body.set('purpose', 'evidence');
+            body.set('client_request_id', image.id);
+          }
           const result = await apiClient.upload('/uploads', body);
           if (!/^\/api\/v1\/uploads\/[a-f0-9]{32}$/i.test(result?.url || '')) throw new Error('Máy chủ không trả về ảnh bằng chứng hợp lệ.');
           image.uploadedUrl = result.url;

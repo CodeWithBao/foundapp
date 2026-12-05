@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getAuthToken } from '../../services/apiClient';
+import { captureAuthRequest } from '../../services/apiClient';
 
 function EvidenceImage({ url, index }) {
   const [state, setState] = useState({ url: '', error: '' });
@@ -11,10 +11,14 @@ function EvidenceImage({ url, index }) {
       try {
         // Only send credentials to the known same-origin private upload route.
         if (!/^\/api\/v1\/uploads\/[a-f0-9]{32}$/i.test(url)) throw new Error('Ảnh cũ không phải tệp riêng tư được hỗ trợ.');
-        const token = getAuthToken();
+        const request = captureAuthRequest();
+        const token = await request.token();
+        request.assertCurrent();
+        if (cancelled) return;
         const response = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: controller.signal, cache: 'no-store' });
         if (!response.ok) throw new Error(`Không thể tải ảnh bằng chứng (${response.status}).`);
         const blob = await response.blob();
+        request.assertCurrent();
         if (!blob.type.startsWith('image/')) throw new Error('Dữ liệu ảnh không hợp lệ.');
         if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);

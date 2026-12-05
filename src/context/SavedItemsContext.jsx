@@ -1,13 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
-import { getAuthToken } from '../services/apiClient';
+import { getAuthSessionKey } from '../services/apiClient';
 import savedItemService from '../services/savedItemService';
 
 const SavedItemsContext = createContext(null);
 
 export function SavedItemsProvider({ children }) {
   const { user, loading } = useAuth();
-  const identity = !loading && user?.id ? `${user.id}:${getAuthToken() || ''}` : '';
+  const identity = !loading && user?.id ? `${user.id}:${getAuthSessionKey() || ''}` : '';
   return <SavedItemsSession key={identity} identity={identity} uid={user?.id}>{children}</SavedItemsSession>;
 }
 
@@ -22,7 +22,7 @@ function SavedItemsSession({ children, identity, uid }) {
   const queue = useRef(new Set());
   const timer = useRef(null);
   const channel = useRef(null);
-  const valid = useCallback(() => active.current && identity && identity === `${uid}:${getAuthToken() || ''}`, [identity, uid]);
+  const valid = useCallback(() => active.current && identity && identity === `${uid}:${getAuthSessionKey() || ''}`, [identity, uid]);
   const publish = useCallback(() => setEntries({ ...cache.current }), []);
   const invalidate = useCallback(() => {
     epoch.current++;

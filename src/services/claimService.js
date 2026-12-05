@@ -1,7 +1,11 @@
 import { STORAGE_KEYS, CLAIM_STATUS } from '../constants';
 import storageService from './storageService';
-import apiClient from './apiClient';
+import apiClient, { getAuthSessionKey } from './apiClient';
+import { operationDigest, withPendingOperation } from './pendingOperation';
+import { sessionChanged } from './firebaseSession';
 import { normalizeItem } from './itemService';
+import { prepareImageFile, previewEvidenceFile, validateImageFile } from '../utils/selectedImages';
+import { isFirebaseAuth } from './firebaseConfig.js';
 
 // These flows require persisted API data, including in development.
 const withFallback = api => api();
@@ -86,15 +90,45 @@ const claimService = {
     );
   },
 
+  async uploadClaimEvidence(file) {
+    const session = getAuthSessionKey();
+    if (!session) throw new Error('Vui lòng đăng nhập để tải ảnh minh chứng.');
+    const validationError = validateImageFile(file);
+    if (validationError) throw new Error(validationError);
+
+    const prepared = isFirebaseAuth ? previewEvidenceFile(file) : await prepareImageFile({ file });
+    const digest = await operationDigest(await prepared.arrayBuffer());
+    if (session !== getAuthSessionKey()) throw sessionChanged();
+
+    return withPendingOperation('claim:evidence-upload', { digest, mime: prepared.type }, async key => {
+      const body = new FormData();
+      body.append('image', prepared, prepared.name);
+      if (isFirebaseAuth) body.set('purpose', 'evidence');
+      body.set('client_request_id', key);
+      const result = await apiClient.upload('/uploads', body);
+      if (typeof result?.url !== 'string' || !/^\/api\/v1\/uploads\/[a-f0-9]{32}$/.test(result.url) || /\s/.test(result.url)) {
+        throw Object.assign(new Error('Máy chủ không trả về đường dẫn ảnh minh chứng hợp lệ.'), { isUncertain: true });
+      }
+      return result.url;
+    });
+  },
+
   async createClaim(data) {
     return withFallback(
       async () => {
-        return await apiClient.post('/claims', {
+        const payload = {
           item_id: data.itemId,
           reason: data.reason,
           secret_details: data.secretDetails,
           evidences: data.evidences || (data.evidenceImage ? [data.evidenceImage] : []),
-        });
+        };
+        return withPendingOperation('claim:create', payload, async key => {
+          const created = await apiClient.post('/claims', { ...payload, client_request_id: key });
+          if (!Number.isSafeInteger(created?.id) || created.id < 1) {
+            throw Object.assign(new Error('Máy chủ không xác nhận yêu cầu nhận đồ.'), { isUncertain: true });
+          }
+          return created;
+        }, data.clientRequestId || data.client_request_id);
       },
       async () => {
         await delay(400);
@@ -236,14 +270,15 @@ const claimService = {
 
   async completeHandover(claimId, handoverData) {
     const images = handoverData.evidenceImages?.length ? handoverData.evidenceImages : [handoverData.evidenceImage || handoverData.handoverImage].filter(Boolean);
-    return normalizeHandover(await apiClient.post(`/claims/${claimId}/handover`, {
+    const payload = {
       recipient_name: handoverData.recipientName || '',
       recipient_student_id: handoverData.recipientStudentId || '',
       location: handoverData.location || '',
       notes: handoverData.notes || '',
       evidence_images: images,
       evidence_image: images[0] || '',
-    }));
+    };
+    return normalizeHandover(await withPendingOperation(`claim:handover:${claimId}`, payload, key => apiClient.post(`/claims/${claimId}/handover`, { ...payload, client_request_id: key }), handoverData.clientRequestId || handoverData.client_request_id));
   },
 
   async getHandovers() {

@@ -49,6 +49,7 @@ import AdminAuditLogs from './pages/admin/AdminAuditLogs';
 import AdminStatistics from './pages/admin/AdminStatistics';
 import AdminReports from './pages/admin/AdminReports';
 import AdminSettings from './pages/admin/AdminSettings';
+import AdminServerStatus from './pages/admin/AdminServerStatus';
 
 // Error Pages
 import ForbiddenPage from './pages/error/ForbiddenPage';
@@ -106,6 +107,7 @@ export default function App() {
         <Route path="reports" element={<RoleRoute permission={PERMISSIONS.CONTENT_MODERATE}><AdminReports /></RoleRoute>} />
         <Route path="audit-logs" element={<RoleRoute permission={PERMISSIONS.AUDIT_READ}><AdminAuditLogs /></RoleRoute>} />
         <Route path="statistics" element={<RoleRoute permission={PERMISSIONS.STATS_READ}><AdminStatistics /></RoleRoute>} />
+        <Route path="server-status" element={<RoleRoute permission={PERMISSIONS.SYSTEM_CONFIGURE}><AdminServerStatus /></RoleRoute>} />
         <Route path="settings" element={<RoleRoute permission={PERMISSIONS.SYSTEM_CONFIGURE}><AdminSettings /></RoleRoute>} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>

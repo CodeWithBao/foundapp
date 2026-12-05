@@ -23,13 +23,12 @@ import {
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import notificationService from '../../services/notificationService';
+import { useRealtime } from '../../context/RealtimeContext';
 import itemService from '../../services/itemService';
 import ticketService from '../../services/ticketService';
 import chatbotService from '../../services/chatbotService';
 import useBodyScrollLock from '../../hooks/useBodyScrollLock';
 
-const POLL_INTERVAL = 30000;
 const SLEEP_AFTER = 60000;
 
 const CATEGORIES = [
@@ -90,7 +89,8 @@ export default function DNTUOwlAssistant({ open = false, onOpenChange, isMobile 
   const [isTyping, setIsTyping] = useState(false);
   const [activeTab, setActiveTab] = useState('chat'); // 'chat' | 'categories' | 'support'
   const [feedback, setFeedback] = useState({});
-  const [matches, setMatches] = useState([]);
+  const { notifications } = useRealtime();
+  const matches = notifications.filter(item => item.type === 'ITEM_MATCHED' && !item.read);
   const [activeTicket, setActiveTicket] = useState(null);
   const [position, setPosition] = useState(() => {
     try {
@@ -229,7 +229,7 @@ export default function DNTUOwlAssistant({ open = false, onOpenChange, isMobile 
     onOpenChange?.(next);
   }, [onOpenChange]);
 
-  useBodyScrollLock(open && isMobile);
+  useBodyScrollLock(open);
 
   const scrollToBottom = (behavior = 'smooth') => {
     const viewport = messagesViewportRef.current;
@@ -256,7 +256,7 @@ export default function DNTUOwlAssistant({ open = false, onOpenChange, isMobile 
         else setOpen(false);
         return;
       }
-      if (event.key !== 'Tab' || !isMobile || qrModalItemRef.current) return;
+      if (event.key !== 'Tab' || qrModalItemRef.current) return;
 
       const focusable = Array.from(panelRef.current?.querySelectorAll(
         'button:not([disabled]), textarea:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
@@ -301,7 +301,6 @@ export default function DNTUOwlAssistant({ open = false, onOpenChange, isMobile 
     handleResetConversation();
     const generation = sessionGeneration.current;
     setActiveTicket(null);
-    setMatches([]);
     if (user?.id) ticketService.getUserActiveTicket(user.id)
       .then(existing => {
         if (cancelled || generation !== sessionGeneration.current) return;
@@ -366,32 +365,12 @@ export default function DNTUOwlAssistant({ open = false, onOpenChange, isMobile 
     finally { if (generation === sessionGeneration.current) { endingRef.current = false; setEndingSession(false); } }
   };
 
-  const loadMatches = useCallback(async () => {
-    if (!user?.id) return setMatches([]);
-    const generation = sessionGeneration.current;
-    try {
-      const notifications = await notificationService.getByUser(user.id);
-      if (generation !== sessionGeneration.current) return;
-      const incoming = notifications.filter((item) => item.type === 'ITEM_MATCHED' && !item.read);
-      setMatches(incoming);
-      if (incoming.length) {
-        setSleeping(false);
-        setMascotState('found');
-        const latestId = String(incoming[0].id);
-        if (localStorage.getItem('dntu_owl_last_match') !== latestId) {
-          localStorage.setItem('dntu_owl_last_match', latestId);
-        }
-      }
-    } catch (error) {
-      console.warn('Không thể tải thông báo cho Cú DNTU:', error.message);
-    }
-  }, [user?.id]);
-
+  const latestMatchId = matches[0]?.id;
   useEffect(() => {
-    loadMatches();
-    const interval = setInterval(loadMatches, POLL_INTERVAL);
-    return () => clearInterval(interval);
-  }, [loadMatches]);
+    if (latestMatchId == null) return;
+    setSleeping(false);
+    setMascotState('found');
+  }, [latestMatchId]);
 
   useEffect(() => {
     resetSleepTimer();
@@ -759,15 +738,13 @@ export default function DNTUOwlAssistant({ open = false, onOpenChange, isMobile 
   const isCampusMap = location.pathname === '/campus' || location.pathname.startsWith('/campus/');
   const isCompactWorkRoute = ['/report-lost', '/report-found', '/my-posts'].includes(location.pathname);
   const style = !isCampusMap && position ? { left: position.left, top: position.top, right: 'auto', bottom: 'auto' } : undefined;
-  const panelStyle = !isCampusMap && position && position.left < 360 ? { left: 0, right: 'auto' } : undefined;
 
   const assistantPanel = open ? (
     <section
       ref={panelRef}
       className="dntu-owl-panel animate-scaleIn flex flex-col"
-      style={isMobile ? undefined : panelStyle}
       role="dialog"
-      aria-modal={isMobile ? 'true' : undefined}
+      aria-modal="true"
       aria-label="Trợ lý Cú DNTU"
     >
           {/* HEADER */}
@@ -1369,9 +1346,12 @@ export default function DNTUOwlAssistant({ open = false, onOpenChange, isMobile 
 
   return (
     <aside className={`dntu-owl-widget dntu-owl-${stateIcon} ${isCampusMap ? 'dntu-owl-widget--campus' : ''} ${isCompactWorkRoute ? 'dntu-owl-widget--work-route' : ''} ${isMessagesPage ? 'dntu-owl-widget--messages' : ''}`} style={style} aria-live="polite">
-      {open && (isMobile
-        ? createPortal(<div className="dntu-assistant-overlay">{assistantPanel}</div>, document.body)
-        : assistantPanel)}
+      {open && createPortal(
+        <div className={`dntu-assistant-overlay${isMobile ? '' : ' dntu-assistant-overlay--desktop'}`}>
+          {assistantPanel}
+        </div>,
+        document.body,
+      )}
 
       {/* MATCH NOTIFICATION BADGE */}
       {!open && matches.length > 0 && (

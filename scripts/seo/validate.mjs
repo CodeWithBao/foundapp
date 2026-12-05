@@ -7,6 +7,23 @@ import { escapeHtml } from '../../src/seo/html.js';
 
 export const PROJECT_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
+const legacyCampus = '/DNTU-UniFind-campus-integration/public/campus';
+const legacyCampusPaths = [legacyCampus, `${legacyCampus}/`, `${legacyCampus}/index.html`];
+
+async function validateCloudflareFiles(read) {
+  const redirects = (await read('_redirects')).split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+  assert.deepEqual(redirects.map(line => line.split(/\s+/)), legacyCampusPaths.map(path => [path, '/campus/map.html', '308']),
+    'Only exact legacy campus redirects; no catch-all SPA fallback');
+  assert.deepEqual(JSON.parse(await read('_routes.json')), { version: 1, include: ['/*'], exclude: legacyCampusPaths },
+    'Legacy campus redirects bypass Functions; current SEO and API routes do not');
+  const headers = (await read('_headers')).split(/\r?\n/);
+  for (const path of ['/campus/*', '/404.html']) {
+    const index = headers.indexOf(path);
+    assert.ok(index !== -1, `Static header rule for ${path}`);
+    assert.match(headers[index + 1], /^\s+X-Robots-Tag:\s*noindex, follow\s*$/, `Static noindex headers for ${path}`);
+  }
+}
+
 function count(html, pattern) { return [...html.matchAll(pattern)].length; }
 
 export function validateHtml(html, input, { built = false } = {}) {
@@ -67,10 +84,7 @@ export async function validateSource(root = PROJECT_ROOT) {
   assert.match(robots, /^Allow: \/$/m);
   assert.doesNotMatch(robots, /^Disallow:\s*\//m, 'Crawlers must see noindex on private routes');
   assert.match(robots, new RegExp(`^Sitemap: ${SITE_ORIGIN.replaceAll('.', '\\.')}\\/sitemap\\.xml$`, 'm'));
-  const redirects = await read('public/_redirects');
-  assert.doesNotMatch(redirects, /^\/\*\s+\/index\.html\s+200/m, 'Catch-all would override the edge 404/noindex policy');
-  const headers = await read('public/_headers');
-  for (const path of ['/campus/*', '/DNTU-UniFind-campus-integration/*', '/DNTU_Chatbot_Asset_Kit/*', '/DNTU_Web_Asset_Kit/examples/*']) assert.ok(headers.includes(path), `Noindex duplicate static HTML: ${path}`);
+  await validateCloudflareFiles(path => read(`public/${path}`));
   const imagePath = resolve(root, 'public', `.${SHARE_IMAGE_PATH}`);
   assert.ok((await stat(imagePath)).size > 0);
   assert.deepEqual(jpegDimensions(await readFile(imagePath)), { width: SHARE_IMAGE_WIDTH, height: SHARE_IMAGE_HEIGHT });
@@ -84,8 +98,9 @@ export async function validateBuild(outDir, root = PROJECT_ROOT) {
     validateHtml(await readFile(resolve(outDir, file), 'utf8'), `${SITE_ORIGIN}${path}`, { built: true });
   }
   validateHtml(await readFile(resolve(outDir, '404.html'), 'utf8'), `${SITE_ORIGIN}/__not_found__`, { built: true });
-  assert.equal(await readFile(resolve(outDir, 'sitemap.xml'), 'utf8'), createSitemap());
-  assert.ok((await stat(resolve(outDir, `.${SHARE_IMAGE_PATH}`))).size > 0, 'OG asset exists in actual build output');
+  for (const path of ['_headers', '_redirects', '_routes.json', 'robots.txt', 'sitemap.xml', `.${SHARE_IMAGE_PATH}`]) {
+    assert.deepEqual(await readFile(resolve(outDir, path)), await readFile(resolve(root, 'public', path)), `SEO release asset parity: ${path}`);
+  }
   return true;
 }
 

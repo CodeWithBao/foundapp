@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useState, useLayoutEffect, useMemo, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   LayoutGrid,
@@ -19,6 +19,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useRealtime } from '../../context/RealtimeContext';
 import notificationService from '../../services/notificationService';
 import EmptyState from '../../components/common/EmptyState';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
@@ -26,104 +27,73 @@ import { formatRelative } from '../../utils';
 import { toast } from 'sonner';
 
 export default function NotificationsPage() {
-  const navigate = useNavigate();
   const { user } = useAuth();
+  return <AccountNotifications key={user?.id ?? 'guest'} user={user} />;
+}
+
+function AccountNotifications({ user }) {
+  const navigate = useNavigate();
+  const { notifications: rows, notificationsLoading: loading, notificationsError,
+    refreshNotifications } = useRealtime();
+  const loadError = notificationsError?.message || (notificationsError && 'Không thể tải thông báo.');
   const [activeTab, setActiveTab] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [notifications, setNotifications] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
   const [markingIds, setMarkingIds] = useState(() => new Set());
   const [markingAll, setMarkingAll] = useState(false);
-  const activeUserIdRef = useRef(user?.id);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
-  const loadUserNotifications = useCallback(async ({ silent = false } = {}) => {
-    const requestUserId = user?.id;
-    if (!requestUserId) return;
-    try {
-      if (!silent) setLoading(true);
-      if (!silent) setLoadError('');
-      const userNotifs = await notificationService.getByUser(requestUserId);
-      if (String(activeUserIdRef.current) === String(requestUserId) && userNotifs) {
-        // Map user notifications to match UI presentation
-        const mappedUserNotifs = userNotifs.map((n) => {
-          let badge = 'Xem chi tiết';
-          let badgeType = 'detail';
-          let isImportant = false;
-          let isSystem = false;
-          let type = 'item';
+  const notifications = useMemo(() => rows.map((n) => {
+    let badge = 'Xem chi tiết';
+    let badgeType = 'detail';
+    let isImportant = false;
+    let isSystem = false;
+    let type = 'item';
 
-          if (n.type?.includes('match')) {
-            badge = '★ Trùng khớp';
-            badgeType = 'important';
-            isImportant = true;
-            type = 'item';
-          } else if (n.type?.includes('claim')) {
-            badge = 'Xác minh';
-            badgeType = 'detail';
-            type = 'security';
-          } else if (n.type?.includes('handover')) {
-            badge = 'Bàn giao';
-            badgeType = 'community';
-            type = 'thanks';
-          } else if (n.type?.includes('chat_message')) {
-            badge = 'Xem tin nhắn';
-            badgeType = 'message';
-            isImportant = true;
-            type = 'message';
-          } else {
-            badge = 'Hệ thống';
-            badgeType = 'system';
-            isSystem = true;
-          }
-
-          return {
-            id: n.id,
-            title: n.title,
-            message: n.message,
-            type,
-            badge,
-            badgeType,
-            isImportant,
-            isSystem,
-            timeText: formatRelative(n.createdAt) || 'Gần đây',
-            read: n.read,
-            relatedId: n.relatedId,
-            link: n.type?.includes('chat_message')
-              ? '/messages'
-              : (n.relatedId ? `/items/${n.relatedId}` : null),
-          };
-        });
-
-        setNotifications(mappedUserNotifs);
-      }
-    } catch (err) {
-      console.warn('Lỗi khi tải thông báo cá nhân:', err);
-      if (!silent) setLoadError(err.message || 'Không thể tải thông báo.');
-    } finally {
-      if (!silent) setLoading(false);
+    if (n.type?.includes('match')) {
+      badge = '★ Trùng khớp';
+      badgeType = 'important';
+      isImportant = true;
+      type = 'item';
+    } else if (n.type?.includes('claim')) {
+      badge = 'Xác minh';
+      badgeType = 'detail';
+      type = 'security';
+    } else if (n.type?.includes('handover')) {
+      badge = 'Bàn giao';
+      badgeType = 'community';
+      type = 'thanks';
+    } else if (n.type?.includes('chat_message')) {
+      badge = 'Xem tin nhắn';
+      badgeType = 'message';
+      isImportant = true;
+      type = 'message';
+    } else {
+      badge = 'Hệ thống';
+      badgeType = 'system';
+      isSystem = true;
     }
-  }, [user?.id]);
 
-  useEffect(() => {
-    activeUserIdRef.current = user?.id;
-    setNotifications([]);
-    if (!user?.id) {
-      return undefined;
-    }
-    loadUserNotifications();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') loadUserNotifications({ silent: true });
-    }, 3000);
-    const handleRefresh = () => loadUserNotifications({ silent: true });
-    window.addEventListener('online', handleRefresh);
-    window.addEventListener('unifind:data-changed', handleRefresh);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('online', handleRefresh);
-      window.removeEventListener('unifind:data-changed', handleRefresh);
+    return {
+      id: n.id,
+      title: n.title,
+      message: n.message,
+      type,
+      badge,
+      badgeType,
+      isImportant,
+      isSystem,
+      timeText: formatRelative(n.createdAt) || 'Gần đây',
+      read: n.read,
+      relatedId: n.relatedId,
+      link: n.type?.includes('chat_message')
+        ? '/messages'
+        : (n.relatedId ? `/items/${n.relatedId}` : null),
     };
-  }, [loadUserNotifications, user?.id]);
+  }), [rows]);
 
   const handleNotificationClick = async (item) => {
     if (markingIds.has(item.id) || markingAll) return;
@@ -133,20 +103,17 @@ export default function NotificationsPage() {
         if (user?.id) {
           await notificationService.markAsRead(item.id);
         }
-        setNotifications((prev) =>
-          prev.map((n) => (n.id === item.id ? { ...n, read: true } : n))
-        );
+        if (!mounted.current) return;
       }
 
       if (item.link) {
         navigate(item.link);
       }
     } catch (err) {
-      console.error(err);
+      if (!mounted.current) return;
       toast.error(err.message || 'Không thể đồng bộ trạng thái thông báo.');
-      loadUserNotifications({ silent: true });
     } finally {
-      setMarkingIds(previous => {
+      if (mounted.current) setMarkingIds(previous => {
         const next = new Set(previous);
         next.delete(item.id);
         return next;
@@ -161,13 +128,12 @@ export default function NotificationsPage() {
       if (user?.id) {
         await notificationService.markAllAsRead(user.id);
       }
-      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+      if (!mounted.current) return;
       toast.success('Đã đánh dấu tất cả thông báo là đã đọc');
     } catch {
-      toast.error('Lỗi khi cập nhật trạng thái');
-      loadUserNotifications({ silent: true });
+      if (mounted.current) toast.error('Lỗi khi cập nhật trạng thái');
     } finally {
-      setMarkingAll(false);
+      if (mounted.current) setMarkingAll(false);
     }
   };
 
@@ -462,7 +428,7 @@ export default function NotificationsPage() {
           {loadError && (
             <div role="alert" className="flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 sm:flex-row sm:items-center sm:justify-between">
               <span>{loadError}</span>
-              <button type="button" onClick={() => loadUserNotifications()} className="min-h-10 rounded-lg border border-red-300 bg-white px-3 font-semibold hover:bg-red-100">Thử lại</button>
+              <button type="button" onClick={refreshNotifications} className="min-h-10 rounded-lg border border-red-300 bg-white px-3 font-semibold hover:bg-red-100">Thử lại</button>
             </div>
           )}
           {loading ? (

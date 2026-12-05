@@ -54,6 +54,7 @@ export const NOINDEX_PAGES = Object.freeze({
   '/admin/audit-logs': 'Nhật ký hệ thống',
   '/admin/statistics': 'Thống kê',
   '/admin/settings': 'Cài đặt',
+  '/admin/server-status': 'Trạng thái máy chủ',
   '/403': 'Không có quyền truy cập',
 });
 

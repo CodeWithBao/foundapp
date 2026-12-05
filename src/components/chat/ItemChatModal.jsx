@@ -10,6 +10,9 @@ import Avatar from '../common/Avatar';
 import CategoryIcon from '../common/CategoryIcon';
 import LoadingSkeleton from '../common/LoadingSkeleton';
 import chatService from '../../services/chatService';
+import { useChatImage } from '../../hooks/useChatImage';
+import { CHAT_IMAGE_ACCEPT } from '../../utils/chatImage';
+import { useConversationReadIntent, useRealtime, useRealtimeConversation } from '../../context/RealtimeContext';
 import apiClient from '../../services/apiClient';
 import { formatDate, getItemOwnerId, isSameEntityId } from '../../utils';
 
@@ -31,7 +34,7 @@ function mergeMessages(serverMessages = [], localMessages = []) {
   const serverIds = new Set(serverMessages.map(message => String(message.id)));
   const matchedServerIndexes = new Set();
   const transient = localMessages.filter(message => {
-    if (!['sending', 'failed', 'uncertain'].includes(message.deliveryStatus)) return false;
+    if (!['sending', 'failed', 'uncertain', 'sent'].includes(message.deliveryStatus)) return false;
     if (serverIds.has(String(message.id))) return false;
     if (message.clientId && serverMessages.some(row => row.clientId === message.clientId)) return false;
     if (message.deliveryStatus === 'failed') return true;
@@ -60,25 +63,29 @@ function mergeMessages(serverMessages = [], localMessages = []) {
     new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 }
 
-export default function ItemChatModal({ 
-  isOpen, 
-  onClose, 
-  item, 
-  currentUser, 
-  recipientUser,
-  targetUser,
-  onOpenClaim = null 
-}) {
-  const [conversation, setConversation] = useState(null);
+export default function ItemChatModal({ isOpen, item, currentUser, recipientUser, targetUser, ...props }) {
+  const { accountId } = useRealtime();
+  if (!isOpen || !item || !currentUser?.id || accountId !== String(currentUser.id)) return null;
+  const isFound = item.type === 'FOUND' || item.status === 'FOUND';
+  const recipient = recipientUser || targetUser || {
+    id: getItemOwnerId(item),
+    name: item.contactName || 'Người giữ đồ DNTU',
+    role: isFound ? 'Người nhặt được' : 'Người đăng bài',
+    avatar: item.contactAvatar || null,
+  };
+  return <OpenItemChat key={`${accountId}:${item.id}:${recipient.id}`}
+    item={item} currentUser={currentUser} recipient={recipient} isFound={isFound} {...props} />;
+}
+
+function OpenItemChat({ onClose, item, currentUser, recipient, isFound, onOpenClaim = null }) {
+  const { conversations, conversationsReady, conversationsError, refreshConversations, session } = useRealtime();
+  const [conversationId, setConversationId] = useState(null);
+  const { image: selectedImage, preparingImage, clearImage, handleImagePick } = useChatImage(conversationId);
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
-  const [selectedImage, setSelectedImage] = useState(null);
-  const [initialLoading, setInitialLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
-  const [connectionState, setConnectionState] = useState('connected');
-  const [reloadKey, setReloadKey] = useState(0);
-  const [isBlocked, setIsBlocked] = useState(false);
-  const [isBlockedByMe, setIsBlockedByMe] = useState(false);
+  const [creationError, setCreationError] = useState(null);
+  const [sendUncertain, setSendUncertain] = useState(false);
+  const [blockOverride, setBlockOverride] = useState(null);
   const [showMenu, setShowMenu] = useState(false);
   const [showReportModal, setShowReportModal] = useState(false);
   const [reportReason, setReportReason] = useState('Lừa đảo / Đòi tiền chuộc trái phép');
@@ -89,35 +96,42 @@ export default function ItemChatModal({
   const messagesEndRef = useRef(null);
   const messagesViewportRef = useRef(null);
   const nearBottomRef = useRef(true);
+  const scrollIntentRef = useRef(0);
   const previousMessageIdsRef = useRef(new Set());
   const fileInputRef = useRef(null);
   const menuRef = useRef(null);
-  const loadedSessionRef = useRef('');
-  const activeSessionRef = useRef('');
-  const messageRevisionRef = useRef(0);
+  const openRef = useRef(false);
   const lastScrollMessageRef = useRef('');
-  useBodyScrollLock(isOpen);
+  useBodyScrollLock(true);
 
-  const itemId = item?.id;
-  const isReturned = item?.status === 'RETURNED' || conversation?.itemStatus === 'RETURNED';
-  const isFound = item?.type === 'FOUND' || item?.status === 'FOUND';
-
-  // Fallback target user if not explicitly provided
-  const recipient = recipientUser || targetUser || {
-    id: getItemOwnerId(item),
-    name: item?.contactName || 'Người giữ đồ DNTU',
-    role: isFound ? 'Người nhặt được' : 'Người đăng bài',
-    avatar: item?.contactAvatar || null
-  };
-  const isSelfChat = isSameEntityId(currentUser?.id, recipient?.id);
-  const sessionKey = `${itemId}:${currentUser?.id}:${recipient?.id}`;
+  const itemId = item.id;
+  const currentUserId = currentUser.id;
+  const recipientId = recipient.id;
+  const isSelfChat = isSameEntityId(currentUserId, recipientId);
+  const matchedId = conversations.find(row =>
+    isSameEntityId(row.itemId, itemId) && isSameEntityId(row.recipient?.id, recipientId))?.id;
+  const { data: conversation, error: historyError } = useRealtimeConversation(conversationId);
+  const markConversationRead = useConversationReadIntent(conversationId, conversation);
+  const failure = historyError || creationError || (!conversationId && !matchedId && conversationsError);
+  const loadError = failure ? failure.message || 'Không thể mở cuộc trò chuyện.' : '';
+  const initialLoading = !conversation && !failure;
+  const connectionState = historyError || sendUncertain ? 'reconnecting' : 'connected';
+  const isBlockedByMe = blockOverride ?? Boolean(conversation?.blockedByMe);
+  const isBlocked = blockOverride ?? Boolean(conversation?.blocked);
+  const isReturned = item.status === 'RETURNED' || ['RETURNED', 'CLOSED'].includes(conversation?.itemStatus);
   useLayoutEffect(() => {
-    activeSessionRef.current = isOpen ? sessionKey : '';
-    return () => { activeSessionRef.current = ''; };
-  }, [isOpen, sessionKey]);
+    openRef.current = true;
+    return () => { openRef.current = false; };
+  }, []);
 
   useEffect(() => {
-    if (!isOpen) return undefined;
+    if (isSelfChat) {
+      toast.error('Bạn không thể tạo cuộc trò chuyện với chính mình.');
+      onClose();
+    }
+  }, [isSelfChat, onClose]);
+
+  useEffect(() => {
     const onKeyDown = event => {
       if (event.key !== 'Escape') return;
       event.stopPropagation();
@@ -127,7 +141,7 @@ export default function ItemChatModal({
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, showReportModal, showMenu, onClose]);
+  }, [showReportModal, showMenu, onClose]);
 
   // Close menu on click outside
   useEffect(() => {
@@ -153,112 +167,64 @@ export default function ItemChatModal({
     const viewport = messagesViewportRef.current;
     if (!viewport) return;
     const distance = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+    const wasNearBottom = nearBottomRef.current;
     nearBottomRef.current = distance < 96;
-    if (nearBottomRef.current) setShowNewMessages(false);
+    if (nearBottomRef.current) {
+      if (!wasNearBottom && Date.now() < scrollIntentRef.current) markConversationRead();
+      setShowNewMessages(false);
+    }
   };
 
-  // Load or initialize conversation
+  const handleScrollIntent = () => {
+    scrollIntentRef.current = Date.now() + 500;
+    if (nearBottomRef.current) markConversationRead();
+  };
+
+  // An explicit open may prepare a draft. Its returned history seeds the
+  // shared feed, so there is no immediate duplicate history request.
+  const canCreate = conversationsReady && !conversationsError;
   useEffect(() => {
-    if (!isOpen || !itemId || !currentUser || !recipient?.id) return;
-    if (isSelfChat) {
-      toast.error('Bạn không thể tạo cuộc trò chuyện với chính mình.');
-      onClose();
-      return;
+    if (!itemId || !recipientId || isSelfChat || conversationId) return undefined;
+    if (matchedId) { setConversationId(matchedId); return undefined; }
+    if (!canCreate || creationError) return undefined;
+    let subscribed = true;
+    session.openConversation(`${itemId}:${recipientId}`, () =>
+      chatService.getConversation(itemId, currentUserId, recipientId)).then(result => {
+      if (!subscribed || !openRef.current) return;
+      if (!result.id) throw new Error('Không thể mở cuộc trò chuyện.');
+      session.seedConversation(result);
+      setConversationId(result.id);
+    }).catch(error => {
+      if (subscribed && openRef.current) setCreationError(error);
+    });
+    return () => { subscribed = false; };
+  }, [itemId, recipientId, isSelfChat, conversationId, matchedId, canCreate, creationError, session, currentUserId]);
+
+  useEffect(() => {
+    if (!conversation) return;
+    const nextMessages = conversation.messages || [];
+    if (!nearBottomRef.current && nextMessages.some(message =>
+      !previousMessageIdsRef.current.has(String(message.id)) && String(message.senderId) !== String(currentUserId))) {
+      setShowNewMessages(true);
     }
-
-    let isMounted = true;
-    let requestRunning = false;
-    const isNewSession = loadedSessionRef.current !== sessionKey;
-    if (isNewSession) {
-      setInitialLoading(true);
-      setLoadError('');
-      setConversation(null);
-      setMessages([]);
-      previousMessageIdsRef.current = new Set();
-      nearBottomRef.current = true;
-      setShowNewMessages(false);
-      setInputText('');
-      setSelectedImage(null);
-      lastScrollMessageRef.current = '';
-    }
-
-    const loadChat = async ({ silent = false } = {}) => {
-      if (requestRunning) return;
-      requestRunning = true;
-      const revision = messageRevisionRef.current;
-      try {
-        const conv = await chatService.getConversation(
-          itemId, 
-          currentUser.id, 
-          recipient.id, 
-          item
-        );
-        if (isMounted && activeSessionRef.current === sessionKey && revision === messageRevisionRef.current) {
-          setConversation(conv);
-          const nextMessages = conv.messages || [];
-          const incomingNewMessage = nextMessages.some(message =>
-            !previousMessageIdsRef.current.has(String(message.id)) &&
-            String(message.senderId) !== String(currentUser.id));
-          setMessages(previous => mergeMessages(nextMessages, previous));
-          loadedSessionRef.current = sessionKey;
-          previousMessageIdsRef.current = new Set(nextMessages.map(message => String(message.id)));
-          setIsBlocked(Boolean(conv.blocked));
-          setIsBlockedByMe(Boolean(conv.blockedByMe));
-          setInitialLoading(false);
-          setLoadError('');
-          setConnectionState('connected');
-
-          if (document.visibilityState === 'visible' && nearBottomRef.current) {
-            chatService.markAsRead(conv.id, currentUser.id).catch(() => {});
-          } else if (incomingNewMessage) {
-            setShowNewMessages(true);
-          }
-        }
-      } catch (err) {
-        if (isMounted) {
-          if (!silent && loadedSessionRef.current !== sessionKey) {
-            setInitialLoading(false);
-            setLoadError(err.message || 'Không thể mở cuộc trò chuyện.');
-          } else {
-            setConnectionState('reconnecting');
-          }
-        }
-      } finally {
-        requestRunning = false;
-      }
-    };
-
-    loadChat();
-    const timer = window.setInterval(() => loadChat({ silent: true }), 3000);
-
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') loadChat({ silent: true });
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-
-    return () => {
-      isMounted = false;
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, [isOpen, itemId, currentUser, recipient?.id, item, onClose, isSelfChat, reloadKey, sessionKey]);
+    previousMessageIdsRef.current = new Set(nextMessages.map(message => String(message.id)));
+    setMessages(previous => mergeMessages(nextMessages, previous));
+    setBlockOverride(null);
+    setSendUncertain(false);
+  }, [conversation, currentUserId]);
 
   // FRONTEND UI ONLY: unchanged polling snapshots must not move the viewport.
   useLayoutEffect(() => {
     const latest = messages.at(-1);
     const key = latest ? String(latest.clientId || latest.id) : '';
-    if (isOpen && key && key !== lastScrollMessageRef.current && nearBottomRef.current) {
+    if (key && key !== lastScrollMessageRef.current && nearBottomRef.current) {
       scrollToLatest(lastScrollMessageRef.current ? 'smooth' : 'auto');
     }
     lastScrollMessageRef.current = key;
-  }, [messages, isOpen, scrollToLatest]);
-
-  if (!isOpen || !item) return null;
+  }, [messages, scrollToLatest]);
 
   const deliverMessage = async pendingMessage => {
     if (!conversation?.id) return;
-    const requestSession = sessionKey;
-    const conversationId = conversation.id;
     try {
       const { message } = await chatService.sendMessage({
         conversationId: conversation.id,
@@ -271,8 +237,7 @@ export default function ItemChatModal({
         clientMessageId: pendingMessage.clientId,
       });
 
-      if (activeSessionRef.current !== requestSession) return;
-      messageRevisionRef.current += 1;
+      if (!openRef.current) return;
       setMessages(previous => {
         const withoutPendingOrDuplicate = previous.filter(current =>
           current.clientId !== pendingMessage.clientId
@@ -283,22 +248,21 @@ export default function ItemChatModal({
           deliveryStatus: 'sent',
         }].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
       });
-      setConversation(previous => String(previous?.id) === String(conversationId) ? { ...previous, updatedAt: message.createdAt } : previous);
-      setConnectionState('connected');
+      setSendUncertain(false);
     } catch (err) {
-      if (activeSessionRef.current !== requestSession) return;
+      if (!openRef.current) return;
       const deliveryStatus = err.isUncertain ? 'uncertain' : 'failed';
       setMessages(previous => previous.map(current =>
         current.clientId === pendingMessage.clientId
           ? { ...current, deliveryStatus, deliveryError: err.message || 'Không thể gửi tin nhắn.' }
           : current));
-      if (err.isUncertain) setConnectionState('reconnecting');
+      if (err.isUncertain) setSendUncertain(true);
     }
   };
 
   const handleSend = (e) => {
     e?.preventDefault();
-    if (!inputText.trim() && !selectedImage) return;
+    if (preparingImage || (!inputText.trim() && !selectedImage)) return;
     if (!currentUser?.id || !recipient?.id) {
       toast.error('Không xác định được người gửi hoặc người nhận. Vui lòng tải lại trang.');
       return;
@@ -334,7 +298,7 @@ export default function ItemChatModal({
     nearBottomRef.current = true;
     setMessages(previous => [...previous, pendingMessage]);
     setInputText('');
-    setSelectedImage(null);
+    clearImage();
     deliverMessage(pendingMessage);
   };
 
@@ -346,38 +310,14 @@ export default function ItemChatModal({
     deliverMessage({ ...message, deliveryStatus: 'sending', deliveryError: '' });
   };
 
-  const handleImagePick = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (!file.type.startsWith('image/')) {
-      toast.error('Chỉ hỗ trợ tệp hình ảnh.');
-      e.target.value = '';
-      return;
-    }
-
-    if (file.size > 3 * 1024 * 1024) {
-      toast.error('Kích thước ảnh tối đa 3MB.');
-      e.target.value = '';
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      setSelectedImage(reader.result);
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
-
   const handleToggleBlock = async () => {
     setShowMenu(false);
     if (!conversation?.id) return;
     try {
       const nextBlocked = !isBlockedByMe;
       await chatService.setBlocked(conversation.id, nextBlocked);
-      setIsBlockedByMe(nextBlocked);
-      setIsBlocked(nextBlocked);
+      if (!openRef.current) return;
+      setBlockOverride(nextBlocked);
       toast.success(nextBlocked
         ? `Đã chặn ${recipient.name}. Bạn sẽ không nhận tin nhắn từ người này.`
         : `Đã bỏ chặn ${recipient.name}.`);
@@ -590,12 +530,12 @@ export default function ItemChatModal({
         {/* Chat Messages Body */}
         <div
           ref={messagesViewportRef}
-          onScroll={handleMessagesScroll}
+          onScroll={handleMessagesScroll} onWheel={handleScrollIntent} onTouchMove={handleScrollIntent}
           className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-3 bg-[#FAF9F6]"
         >
           {initialLoading ? (
             <LoadingSkeleton type="messages" count={5} className="h-full" />
-          ) : loadError && messages.length === 0 ? (
+          ) : loadError && !conversation ? (
             <div className="h-full flex flex-col items-center justify-center text-center p-6" role="alert">
               <AlertCircle className="h-8 w-8 text-red-500" aria-hidden="true" />
               <p className="mt-3 text-sm font-semibold text-gray-800">Không thể tải cuộc trò chuyện</p>
@@ -603,9 +543,9 @@ export default function ItemChatModal({
               <button
                 type="button"
                 onClick={() => {
-                  setInitialLoading(true);
-                  setLoadError('');
-                  setReloadKey(value => value + 1);
+                  if (conversationId) session.retryConversation(conversationId);
+                  else if (conversationsError) refreshConversations();
+                  else setCreationError(null);
                 }}
                 className="mt-4 rounded-xl bg-[#741216] px-4 py-2 text-xs font-semibold text-white hover:bg-[#8b161b]"
               >
@@ -741,7 +681,7 @@ export default function ItemChatModal({
           {showNewMessages && (
             <button
               type="button"
-              onClick={() => scrollToLatest('smooth')}
+              onClick={() => { scrollToLatest('smooth'); markConversationRead(); }}
               className="sticky bottom-2 left-1/2 -translate-x-1/2 inline-flex items-center gap-2 rounded-full bg-[#741216] px-3.5 py-2 text-xs font-semibold text-white shadow-lg focus:outline-none focus:ring-2 focus:ring-[#741216]/30 focus:ring-offset-2"
             >
               <ArrowDown className="h-4 w-4" />
@@ -751,6 +691,7 @@ export default function ItemChatModal({
         </div>
 
         {/* Selected image preview chip before sending */}
+        {preparingImage && <p role="status" className="px-3 py-2 text-xs text-gray-500">Đang xử lý ảnh…</p>}
         {selectedImage && (
           <div className="px-4 py-2 bg-gray-100 border-t border-gray-200 flex items-center justify-between shrink-0 animate-fadeIn">
             <div className="flex items-center gap-2">
@@ -759,7 +700,7 @@ export default function ItemChatModal({
             </div>
             <button
               type="button"
-              onClick={() => setSelectedImage(null)}
+              onClick={() => clearImage()}
               className="p-1 rounded-full text-gray-400 hover:text-red-600 transition"
               aria-label="Hủy ảnh"
             >
@@ -799,7 +740,7 @@ export default function ItemChatModal({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*"
+                accept={CHAT_IMAGE_ACCEPT}
                 className="hidden"
                 onChange={handleImagePick}
               />
@@ -815,7 +756,7 @@ export default function ItemChatModal({
 
               <input
                 type="text"
-                value={inputText}
+                value={inputText} onFocus={markConversationRead}
                 onChange={(e) => setInputText(e.target.value)}
                 placeholder="Nhập tin nhắn trao đổi về đồ vật..."
                 className="min-w-0 flex-1 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs sm:px-3.5 sm:text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#741216]/20 focus:border-[#741216] transition"
@@ -824,7 +765,7 @@ export default function ItemChatModal({
 
               <button
                 type="submit"
-                disabled={initialLoading || !conversation?.id || !currentUser?.id || !recipient?.id || (!inputText.trim() && !selectedImage)}
+                disabled={preparingImage || initialLoading || !conversation?.id || !currentUser?.id || !recipient?.id || (!inputText.trim() && !selectedImage)}
                 className="w-11 h-11 shrink-0 rounded-xl bg-[#741216] text-white hover:bg-[#8b161b] disabled:opacity-40 disabled:hover:bg-[#741216] transition flex items-center justify-center shadow-xs"
                 aria-label="Gửi tin nhắn"
               >

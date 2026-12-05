@@ -1,5 +1,5 @@
 import SaveItemButton from '../../components/common/SaveItemButton';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate, Link, useLocation, useNavigationType } from 'react-router-dom';
 import {
   Home, ArrowLeft, MapPin, Calendar, Eye, Phone, Mail,
@@ -9,6 +9,8 @@ import {
 } from 'lucide-react';
 import itemService from '../../services/itemService';
 import claimService from '../../services/claimService';
+import { getAuthSessionKey } from '../../services/apiClient';
+import { IMAGE_ACCEPT } from '../../utils/selectedImages';
 import { useAuth } from '../../context/AuthContext';
 import Button from '../../components/common/Button';
 import Modal from '../../components/common/Modal';
@@ -27,77 +29,94 @@ import scrollRestorationService from '../../services/scrollRestorationService';
 import { toast } from 'sonner';
 import { getCampusLocationUrl, getCanonicalLocation } from '../../data/locations';
 
+function ItemDetailLoading() {
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 bg-[#F8F6F3] min-h-screen">
+      <LoadingSkeleton type="detail" count={4} />
+    </div>
+  );
+}
+
 export default function ItemDetailPage() {
   const { id } = useParams();
+  const { user, loading, verificationError } = useAuth();
+  if (loading) return <ItemDetailLoading />;
+
+  // Contact data, dialogs and drafts belong to this item and verified actor only.
+  return <ItemDetail key={JSON.stringify([id, user?.id ?? null])} id={id} user={user} verificationError={verificationError} />;
+}
+
+function ItemDetail({ id, user, verificationError }) {
   const navigate = useNavigate();
   const location = useLocation();
   const navType = useNavigationType();
-  const { user, loading: authLoading } = useAuth();
-  
+
   const [item, setItem] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [similarItems, setSimilarItems] = useState([]);
+  const [similarItems, setSimilarItems] = useState(null);
   const [showContact, setShowContact] = useState(false);
   const [contactLoading, setContactLoading] = useState(false);
   const [fullContact, setFullContact] = useState(null);
   const [contactError, setContactError] = useState('');
   const [showReportModal, setShowReportModal] = useState(false);
   const [showChatModal, setShowChatModal] = useState(false);
-  
-
-
-  // Claim Modal states
   const [showClaimModal, setShowClaimModal] = useState(false);
   const [claimReason, setClaimReason] = useState('');
   const [claimEvidence, setClaimEvidence] = useState('');
-  const [claimImage, setClaimImage] = useState('');
+  const [claimImage, setClaimImage] = useState(null);
+  const [claimError, setClaimError] = useState('');
   const [submittingClaim, setSubmittingClaim] = useState(false);
-
-  // Found Report Modal states (for LOST items)
   const [showFoundModal, setShowFoundModal] = useState(false);
-  const [foundNote, setFoundNote] = useState('');
+  const claimPending = useRef(false);
+  const contactPending = useRef(false);
+  const mounted = useRef(false);
+  const handledResume = useRef(null);
 
-  const loadItemData = useCallback(async () => {
-    setLoading(true);
-    setShowContact(false);
-    setFullContact(null);
-    setContactError('');
-    setContactLoading(false);
-    try {
-      const data = await itemService.getItemById(id);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    async function loadItem() {
+      let data;
+      try {
+        data = await itemService.getItemById(id);
+        if (!data?.id) throw new Error('Không thể tải thông tin vật phẩm');
+      } catch (error) {
+        if (active && mounted.current) {
+          toast.error(error.message || 'Không thể tải thông tin vật phẩm');
+          navigate('/search');
+        }
+        return;
+      }
+      if (!active || !mounted.current) return;
       setItem(data);
 
-      // Load similar items in same category
-      const allItems = await itemService.getItems({ category: data.category });
-      const filtered = allItems.filter(i => i.id !== data.id).slice(0, 4);
-      setSimilarItems(filtered);
-    } catch (err) {
-      toast.error(err.message || 'Không thể tải thông tin vật phẩm');
-      navigate('/search');
-    } finally {
-      setLoading(false);
+      // Recommendations are optional. Never block or redirect the primary detail for them.
+      try {
+        const related = await itemService.getItems({ category: data.category });
+        if (active && mounted.current) setSimilarItems(related.filter(i => !isSameEntityId(i.id, data.id)).slice(0, 4));
+      } catch {
+        if (active && mounted.current) setSimilarItems([]);
+      }
     }
+    void loadItem();
+    return () => { active = false; };
   }, [id, navigate]);
 
   useEffect(() => {
-    loadItemData();
-  }, [loadItemData, navType]);
-
-  useEffect(() => {
-    if (!loading && navType === 'POP') {
-      const snap = scrollRestorationService.getSnapshot(`/items/${id}`);
-      if (snap) {
-        scrollRestorationService.restorePosition({
-          itemId: snap.itemId,
-          cardTop: snap.cardTop,
-          scrollY: snap.scrollY,
-          onComplete: () => {
-            scrollRestorationService.consumeSnapshot();
-          }
-        });
-      }
+    if (!item || similarItems === null || navType !== 'POP') return;
+    const snap = scrollRestorationService.getSnapshot(`/items/${id}`);
+    if (snap) {
+      return scrollRestorationService.restorePosition({
+        itemId: snap.itemId,
+        cardTop: snap.cardTop,
+        scrollY: snap.scrollY,
+        onComplete: () => scrollRestorationService.consumeSnapshot(),
+      });
     }
-  }, [loading, id, navType]);
+  }, [item, similarItems, id, navType]);
 
   const getReporterInfo = () => {
     if (!item) return null;
@@ -124,51 +143,93 @@ export default function ItemDetailPage() {
     };
   };
 
-  const handleClaimSubmit = async () => {
+  const ownerId = getItemOwnerId(item);
+  const isMyPost = isSameEntityId(user?.id, ownerId);
+  const isReturned = item?.status === 'RETURNED';
+  const isFound = item?.type === 'FOUND' || item?.status === 'FOUND';
+  const itemAvailable = Boolean(item && !isReturned && item.status !== 'CLOSED' && !item.is_locked && !item.isLocked);
+  const canClaim = itemAvailable && isFound && !isMyPost;
+  const isOfficeKept = Boolean(
+    item && (item.keepingItem === false || item.storageLocation || item.holderType === 'STAFF' || item.status === 'HANDED_OVER')
+  );
+
+  const signInFor = useCallback((resumeAction, message) => {
+    if (verificationError) {
+      toast.error(verificationError);
+      return;
+    }
+    if (message) toast.error(message);
+    navigate('/login', {
+      state: {
+        from: {
+          pathname: location.pathname,
+          search: location.search,
+          hash: location.hash,
+          state: { ...location.state, resumeAction },
+        },
+        resumeAction,
+      },
+    });
+  }, [location, navigate, verificationError]);
+
+  const handleOpenClaim = () => {
+    if (!canClaim) return;
     if (!user) {
-      toast.error('Vui lòng đăng nhập để gửi yêu cầu nhận đồ.');
-      navigate('/login', { state: { from: { pathname: `/items/${id}` } } });
+      signInFor('claim', 'Vui lòng đăng nhập để gửi yêu cầu nhận đồ.');
       return;
     }
-    if (!claimReason.trim()) {
-      toast.error('Vui lòng nhập lý do nhận đồ.');
+    setShowClaimModal(true);
+  };
+
+  const handleClaimSubmit = async event => {
+    event.preventDefault();
+    if (!user || !canClaim || claimPending.current) return;
+    const session = getAuthSessionKey();
+    if (!session) {
+      setClaimError('Phiên đăng nhập đã thay đổi. Vui lòng đăng nhập lại để gửi yêu cầu.');
       return;
     }
-    if (!claimEvidence.trim()) {
-      toast.error('Vui lòng cung cấp đặc điểm nhận dạng / bằng chứng xác minh.');
+    const reason = claimReason.trim();
+    const secretDetails = claimEvidence.trim();
+    if (!reason || !secretDetails) {
+      setClaimError('Vui lòng nhập lý do nhận đồ và đặc điểm nhận dạng để xác minh.');
       return;
     }
 
+    const isCurrent = () => mounted.current && session === getAuthSessionKey();
+    claimPending.current = true;
     setSubmittingClaim(true);
+    setClaimError('');
+    let evidenceUrl = claimImage?.url;
+    let sendingClaim = false;
     try {
+      if (claimImage && !evidenceUrl) {
+        evidenceUrl = await claimService.uploadClaimEvidence(claimImage.file);
+        if (!isCurrent()) return;
+        setClaimImage({ ...claimImage, url: evidenceUrl });
+      }
+      sendingClaim = true;
       await claimService.createClaim({
         itemId: item.id,
-        claimantId: user.id,
-        claimantName: user.name,
-        reason: claimReason,
-        evidence: claimEvidence,
-        evidenceImages: claimImage ? [claimImage] : [],
+        reason,
+        secretDetails,
+        evidences: evidenceUrl ? [evidenceUrl] : [],
       });
+      if (!isCurrent()) return;
       toast.success('Yêu cầu nhận đồ đã được gửi! Cán bộ quản lý DNTU sẽ liên hệ xác minh.');
       setShowClaimModal(false);
       setClaimReason('');
       setClaimEvidence('');
-      setClaimImage('');
-    } catch (err) {
-      toast.error(err.message || 'Không thể gửi yêu cầu');
+      setClaimImage(null);
+    } catch (error) {
+      if (!isCurrent()) return;
+      setClaimError(sendingClaim && error.isUncertain
+        ? 'Chưa xác nhận được yêu cầu đã gửi hay chưa. Bạn có thể thử lại với nội dung không đổi để tránh gửi trùng.'
+        : error.message || 'Không thể gửi yêu cầu.');
     } finally {
-      setSubmittingClaim(false);
+      claimPending.current = false;
+      if (mounted.current) setSubmittingClaim(false);
     }
-  };
-
-  const handleReportFoundSubmit = () => {
-    if (!foundNote.trim()) {
-      toast.error('Vui lòng nhập thông tin liên hệ hoặc vị trí bạn đã tìm thấy.');
-      return;
-    }
-    toast.success('Thông tin đã được ghi nhận. Đội ngũ quản lý sẽ kết nối với bạn và chủ sở hữu!');
-    setShowFoundModal(false);
-    setFoundNote('');
   };
 
   const handleShare = () => {
@@ -208,115 +269,73 @@ export default function ItemDetailPage() {
     });
   };
 
-  const ownerId = getItemOwnerId(item);
-  const isMyPost = !authLoading && isSameEntityId(user?.id, ownerId);
-
   const handleToggleContact = useCallback(async () => {
+    if (isMyPost || isOfficeKept || contactPending.current) return;
+    if (!user) {
+      signInFor('revealContact', 'Vui lòng đăng nhập để xem thông tin liên hệ.');
+      return;
+    }
     if (showContact) {
       setShowContact(false);
       setContactError('');
       return;
     }
-    if (authLoading || contactLoading) return;
-    if (!user) {
-      toast.error('Vui lòng đăng nhập để xem thông tin liên hệ.');
-      navigate('/login', {
-        state: {
-          from: {
-            pathname: location.pathname,
-            search: location.search,
-            hash: location.hash,
-            state: { ...location.state, resumeAction: 'revealContact' },
-          },
-          resumeAction: 'revealContact',
-        },
-      });
-      return;
-    }
+    const session = getAuthSessionKey();
+    if (!session) return;
+    const isCurrent = () => mounted.current && session === getAuthSessionKey();
 
+    contactPending.current = true;
     setContactLoading(true);
     setContactError('');
     try {
       const contact = await itemService.getItemContact(id);
+      if (!isCurrent()) return;
       const phone = String(contact?.phone || '').trim();
       const email = String(contact?.email || '').trim();
       if (!phone && !email) throw new Error('Người đăng chưa cung cấp thông tin liên hệ.');
       setFullContact({ phone, email });
       setShowContact(true);
     } catch (error) {
+      if (!isCurrent()) return;
       const message = error.message || 'Không thể tải thông tin liên hệ.';
       setFullContact(null);
       setShowContact(false);
       setContactError(message);
       toast.error(message);
     } finally {
-      setContactLoading(false);
+      contactPending.current = false;
+      if (mounted.current) setContactLoading(false);
     }
-  }, [authLoading, contactLoading, id, location, navigate, showContact, user]);
+  }, [id, isMyPost, isOfficeKept, showContact, signInFor, user]);
 
   useEffect(() => {
     const resumeAction = location.state?.resumeAction;
-    if (loading || authLoading || !['contact', 'revealContact'].includes(resumeAction)) return;
-
+    if (!item || !['contact', 'revealContact', 'claim'].includes(resumeAction) || handledResume.current === location.key) return;
     if (!user) {
-      navigate('/login', {
-        replace: true,
-        state: {
-          from: {
-            pathname: location.pathname,
-            search: location.search,
-            hash: location.hash,
-            state: { ...location.state, resumeAction },
-          },
-          resumeAction,
-        },
-      });
+      if (!verificationError) {
+        handledResume.current = location.key;
+        signInFor(resumeAction);
+      }
       return;
     }
 
+    handledResume.current = location.key;
     if (resumeAction === 'contact' && !isMyPost && ownerId) setShowChatModal(true);
     if (resumeAction === 'revealContact') void handleToggleContact();
+    if (resumeAction === 'claim' && canClaim) setShowClaimModal(true);
     navigate(`${location.pathname}${location.search}${location.hash}`, {
       replace: true,
       state: { ...location.state, resumeAction: null },
     });
-  }, [authLoading, handleToggleContact, isMyPost, loading, location, navigate, ownerId, user]);
+  }, [canClaim, handleToggleContact, isMyPost, item, location, navigate, ownerId, signInFor, user, verificationError]);
 
-  if (loading) {
-    return (
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 bg-[#F8F6F3] min-h-screen">
-        <LoadingSkeleton type="detail" count={4} />
-      </div>
-    );
-  }
-
-  if (!item) return null;
+  if (!item) return <ItemDetailLoading />;
 
   const reporter = getReporterInfo();
-  const isReturned = item.status === 'RETURNED';
-  const isFound = item.type === 'FOUND' || item.status === 'FOUND';
   const hasImages = item.images && item.images.length > 0;
-
-  // Phân quyền theo người giữ: Cá nhân giữ đồ (USER) vs Cán bộ quản lý giữ đồ (STAFF / Văn phòng Lost & Found)
-  const isOfficeKept = Boolean(
-    item.keepingItem === false ||
-    item.storageLocation ||
-    item.holderType === 'STAFF' ||
-    item.status === 'HANDED_OVER'
-  );
   const handleOpenChat = () => {
-    if (authLoading) return;
     if (!user) {
-      toast.error('Vui lòng đăng nhập để trao đổi tin nhắn riêng.');
-      navigate('/login', {
-        state: {
-          from: {
-            pathname: `/items/${id}`,
-            state: { resumeAction: 'contact' },
-          },
-          resumeAction: 'contact',
-        },
-      });
+      signInFor('contact', 'Vui lòng đăng nhập để trao đổi tin nhắn riêng.');
       return;
     }
     if (isMyPost) {
@@ -549,15 +568,7 @@ export default function ItemDetailPage() {
               {/* CTA Action Buttons */}
               <div className="space-y-2.5 pt-1">
                 {/* 1. Phân quyền theo người giữ: Cán bộ/Văn phòng vs Cá nhân */}
-                {authLoading ? (
-                  <button
-                    type="button"
-                    disabled
-                    className="w-full bg-gray-100 text-gray-500 py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 cursor-wait"
-                  >
-                    Đang xác định quyền...
-                  </button>
-                ) : isMyPost ? (
+                {isMyPost ? (
                   <button
                     type="button"
                     onClick={handleManagePost}
@@ -576,7 +587,7 @@ export default function ItemDetailPage() {
                       Vị trí: <strong className="text-gray-900">{item.storageLocation || 'Văn phòng Tiếp nhận Lost & Found DNTU'}</strong> (Phòng A102 - Tòa A).
                     </p>
                     <p className="text-gray-500 text-[11px]">
-                      Vui lòng mang Thẻ SV/CCCD và bấm <strong>Gửi yêu cầu nhận lại</strong> bên dưới để cán bộ phụ trách hỗ trợ đối chiếu và bàn giao.
+                      {canClaim ? <>Vui lòng mang Thẻ SV/CCCD và bấm <strong>Gửi yêu cầu nhận lại</strong> bên dưới để cán bộ phụ trách hỗ trợ đối chiếu và bàn giao.</> : 'Liên hệ Văn phòng Lost & Found để được hỗ trợ.'}
                     </p>
                   </div>
                 ) : (
@@ -598,7 +609,7 @@ export default function ItemDetailPage() {
                 )}
 
                 {/* 2. Nút xem thông tin liên hệ bảo mật (chỉ cho cá nhân) */}
-                {!authLoading && !isMyPost && !isOfficeKept && (
+                {!isMyPost && !isOfficeKept && (
                   <Button
                     type="button"
                     onClick={handleToggleContact}
@@ -641,16 +652,17 @@ export default function ItemDetailPage() {
                 )}
 
                 {/* 3. Claim Request Button (for FOUND) or Found Report (for LOST) */}
-                {!isMyPost && (isFound ? (
+                {canClaim && (
                   <button
                     type="button"
-                    onClick={() => setShowClaimModal(true)}
+                    onClick={handleOpenClaim}
                     className="w-full bg-[#FAF0F1] hover:bg-[#F5E2E4] text-[#741216] py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition"
                   >
                     <Send className="w-3.5 h-3.5" />
                     <span>Gửi yêu cầu nhận lại</span>
                   </button>
-                ) : (
+                )}
+                {!isMyPost && !isFound && itemAvailable && (
                   <button
                     type="button"
                     onClick={() => setShowFoundModal(true)}
@@ -658,7 +670,7 @@ export default function ItemDetailPage() {
                   >
                     <span>Tôi đã tìm thấy vật này</span>
                   </button>
-                ))}
+                )}
 
                 {/* 4. Bookmark button */}
                 <SaveItemButton itemId={item.id} variant="detail" />
@@ -753,7 +765,7 @@ export default function ItemDetailPage() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-5">
-            {similarItems.slice(0, 4).map(simItem => (
+            {similarItems?.map(simItem => (
               <ItemCard
                 key={simItem.id}
                 item={simItem}
@@ -792,11 +804,12 @@ export default function ItemDetailPage() {
 
       {/* CLAIM MODAL */}
       <Modal 
-        isOpen={showClaimModal} 
-        onClose={() => setShowClaimModal(false)} 
+        isOpen={showClaimModal}
+        onClose={() => setShowClaimModal(false)}
+        closeDisabled={submittingClaim}
         title="Gửi yêu cầu nhận lại vật phẩm"
       >
-        <div className="space-y-4 pt-1">
+        <form className="space-y-4 pt-1" onSubmit={handleClaimSubmit}>
           <div className="p-3 bg-red-50 border border-red-100 rounded-xl flex items-center gap-3">
             <div className="w-12 h-12 rounded-lg bg-red-100 shrink-0 overflow-hidden flex items-center justify-center">
               {hasImages ? (
@@ -819,44 +832,65 @@ export default function ItemDetailPage() {
             value={claimReason}
             onChange={e => setClaimReason(e.target.value)}
             rows={3}
+            disabled={submittingClaim}
             required
           />
 
           <Textarea
             label="Bằng chứng / Đặc điểm nhận dạng chỉ chủ sở hữu biết *"
-            placeholder="Ví dụ: Mật khẩu màn hình, vết xước ở góc dưới, nội dung tin nhắn trong máy, hình nền, số sê-ri..."
+            placeholder="Ví dụ: Vết xước ở góc dưới, hình nền hoặc số sê-ri. Không chia sẻ mật khẩu."
             value={claimEvidence}
             onChange={e => setClaimEvidence(e.target.value)}
             rows={3}
+            disabled={submittingClaim}
             required
           />
 
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">
-              Link ảnh minh chứng hoặc chứng minh sở hữu (không bắt buộc)
+            <label htmlFor="claim-image" className="block text-xs font-medium text-gray-700 mb-1">
+              Ảnh minh chứng quyền sở hữu (không bắt buộc)
             </label>
             <input
-              type="url"
-              placeholder="https://..."
-              value={claimImage}
-              onChange={e => setClaimImage(e.target.value)}
+              id="claim-image"
+              type="file"
+              accept={IMAGE_ACCEPT}
+              disabled={submittingClaim}
+              aria-describedby="claim-image-hint"
+              onChange={e => {
+                const file = e.target.files?.[0];
+                if (file) setClaimImage({ file });
+                setClaimError('');
+                e.target.value = '';
+              }}
               className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#741216]"
             />
+            <p id="claim-image-hint" className="mt-1 text-xs text-gray-500">Chọn một ảnh tối đa 10 MB để tải riêng tư lên UniFind. Không hỗ trợ liên kết ảnh bên ngoài.</p>
+            {claimImage && (
+              <div className="mt-1 flex items-center gap-2 text-xs">
+                <span className="min-w-0 break-all">{claimImage.file.name}</span>
+                <Button type="button" size="sm" variant="ghost" disabled={submittingClaim} onClick={() => {
+                  setClaimImage(null);
+                  setClaimError('');
+                }}>Bỏ ảnh</Button>
+              </div>
+            )}
           </div>
 
+          {claimError && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{claimError}</p>}
           <div className="flex flex-col-reverse gap-2 pt-3 border-t border-gray-100 min-[360px]:flex-row min-[360px]:justify-end min-[360px]:gap-3">
-            <Button variant="ghost" className="min-h-11 w-full min-[360px]:w-auto" onClick={() => setShowClaimModal(false)}>
+            <Button type="button" variant="ghost" disabled={submittingClaim} className="min-h-11 w-full min-[360px]:w-auto" onClick={() => setShowClaimModal(false)}>
               Hủy bỏ
             </Button>
-            <Button 
-              onClick={handleClaimSubmit} 
+            <Button
+              type="submit"
               loading={submittingClaim}
+              loadingText="Đang gửi…"
               className="min-h-11 w-full bg-[#741216] hover:bg-[#8e171c] text-white min-[360px]:w-auto"
             >
               Gửi yêu cầu
             </Button>
           </div>
-        </div>
+        </form>
       </Modal>
 
       {/* REPORT FOUND MODAL (For LOST items) */}
@@ -867,24 +901,26 @@ export default function ItemDetailPage() {
       >
         <div className="space-y-4 pt-1">
           <p className="text-sm text-gray-600">
-            Cảm ơn tinh thần tốt đẹp của bạn! Hãy cung cấp thông tin vị trí hoặc cách thức liên hệ để hỗ trợ người đăng tìm lại tài sản.
+            UniFind chưa hỗ trợ gửi thông báo tìm thấy trực tiếp từ bài này. Bạn có thể nhắn riêng cho người đăng hoặc tạo một bài đăng nhặt được đồ riêng.
           </p>
-          <Textarea 
-            label="Thông tin liên hệ / Vị trí nhặt được *"
-            placeholder="Nhập vị trí bạn đang giữ vật phẩm hoặc số điện thoại để trao đổi..."
-            value={foundNote}
-            onChange={e => setFoundNote(e.target.value)}
-            rows={4}
-          />
-          <div className="flex flex-col-reverse gap-2 pt-3 border-t border-gray-100 min-[360px]:flex-row min-[360px]:justify-end min-[360px]:gap-3">
-            <Button variant="ghost" className="min-h-11 w-full min-[360px]:w-auto" onClick={() => setShowFoundModal(false)}>
+          <div className="flex flex-col-reverse flex-wrap gap-2 pt-3 border-t border-gray-100 min-[360px]:flex-row min-[360px]:justify-end min-[360px]:gap-3">
+            <Button type="button" variant="ghost" className="min-h-11 w-full min-[360px]:w-auto" onClick={() => setShowFoundModal(false)}>
               Hủy
             </Button>
-            <Button 
-              onClick={handleReportFoundSubmit}
+            {ownerId && (
+              <Button type="button" variant="outline" className="min-h-11 w-full min-[360px]:w-auto" onClick={() => {
+                setShowFoundModal(false);
+                handleOpenChat();
+              }}>
+                Nhắn người đăng
+              </Button>
+            )}
+            <Button
+              type="button"
+              onClick={() => navigate('/report-found')}
               className="min-h-11 w-full bg-amber-600 hover:bg-amber-700 text-white min-[360px]:w-auto"
             >
-              Gửi thông tin
+              Đăng tin nhặt được
             </Button>
           </div>
         </div>

@@ -1,0 +1,2 @@
+# The root rule excludes SQL dumps; version only the authored D1 migrations.
+!/[0-9][0-9][0-9][0-9]_*.sql

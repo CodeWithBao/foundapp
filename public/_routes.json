@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "include": ["/*"],
+  "exclude": [
+    "/DNTU-UniFind-campus-integration/public/campus",
+    "/DNTU-UniFind-campus-integration/public/campus/",
+    "/DNTU-UniFind-campus-integration/public/campus/index.html"
+  ]
+}

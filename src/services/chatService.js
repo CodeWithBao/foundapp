@@ -1,9 +1,16 @@
-import apiClient from './apiClient';
+import apiClient, { getAuthSessionKey } from './apiClient';
+import { withPendingOperation } from './pendingOperation';
 import { isSameEntityId } from '../utils';
+import { assertChatImageSize } from '../utils/chatImage';
 
 
-function notifyDataChanged() {
-  if (typeof window !== 'undefined') window.dispatchEvent(new Event('unifind:data-changed'));
+async function chatMutation(conversationId, operation, scope = 'chat') {
+  const account = getAuthSessionKey();
+  const result = await operation();
+  if (typeof window !== 'undefined' && account === getAuthSessionKey()) {
+    window.dispatchEvent(new CustomEvent('unifind:data-changed', { detail: { scope, conversationId } }));
+  }
+  return result;
 }
 
 function normalizeMessage(message = {}) {
@@ -61,13 +68,13 @@ export const chatService = {
     }));
   },
 
-  async getConversationById(conversationId) {
-    return normalizeConversation(await apiClient.get('/chats/' + conversationId));
+  async getConversationById(conversationId, options) {
+    return normalizeConversation(await apiClient.get('/chats/' + conversationId, options));
   },
 
-  async getConversationsForUser(userId) {
+  async getConversationsForUser(userId, options) {
     if (!userId) throw new Error('Bạn cần đăng nhập để xem trò chuyện.');
-    const rows = await apiClient.get('/chats');
+    const rows = await apiClient.get('/chats', options);
     return (Array.isArray(rows) ? rows : []).map(normalizeConversation);
   },
 
@@ -75,48 +82,45 @@ export const chatService = {
     if (!text?.trim() && !image) throw new Error('Nội dung tin nhắn hoặc hình ảnh không được để trống');
     if (!sender?.id || !recipientId) throw new Error('Không xác định được người gửi hoặc người nhận. Vui lòng tải lại trang.');
     if (isSameEntityId(sender.id, recipientId)) throw new Error('Bạn không thể gửi tin nhắn cho chính mình.');
+    assertChatImageSize(image);
+    const account = getAuthSessionKey();
     let activeConversationId = conversationId;
     if (!activeConversationId) {
       const conversation = await this.getConversation(itemId, sender.id, recipientId, itemData);
       activeConversationId = conversation.id;
     }
-    const message = normalizeMessage(await apiClient.post(`/chats/${activeConversationId}/messages`, {
+    if (account !== getAuthSessionKey()) throw new Error('Phiên đăng nhập đã thay đổi.');
+    const payload = {
       text: text?.trim() || '',
       image_url: image || '',
-      client_message_id: clientMessageId || '',
       reply_to_id: replyToId || null,
-    }, { timeout: 12000 }));
-    notifyDataChanged();
+    };
+    const message = normalizeMessage(await chatMutation(activeConversationId, () =>
+      withPendingOperation(`chat:message:${activeConversationId}`, payload, key => apiClient.post(`/chats/${activeConversationId}/messages`, { ...payload, client_message_id: key }, { timeout: 12000 }), clientMessageId)));
     return { message, conversationId: activeConversationId };
   },
 
   async markAsRead(conversationId) {
-    const result = await apiClient.put('/chats/' + conversationId + '/read', {});
-    notifyDataChanged();
-    return result;
+    return chatMutation(conversationId, () => apiClient.put(`/chats/${conversationId}/read`, {}));
   },
 
   async setPinned(conversationId, pinned) {
-    await apiClient.put(`/chats/${conversationId}/pin`, { pinned });
-    notifyDataChanged();
+    await chatMutation(conversationId, () => apiClient.put(`/chats/${conversationId}/pin`, { pinned }));
   },
 
   async setUnread(conversationId, unread) {
-    await apiClient.put(`/chats/${conversationId}/unread`, { unread });
-    notifyDataChanged();
+    await chatMutation(conversationId, () => apiClient.put(`/chats/${conversationId}/unread`, { unread }));
   },
 
   async recallMessage(conversationId, messageId) {
-    await apiClient.post(`/chats/${conversationId}/messages/${messageId}/recall`, {});
-    notifyDataChanged();
+    // A recall can also affect forwarded copies and notification previews.
+    await chatMutation(undefined, () => apiClient.post(`/chats/${conversationId}/messages/${messageId}/recall`, {}), 'all');
   },
 
   async forwardMessage(conversationId, sourceConversationId, messageId, clientMessageId) {
-    const message = normalizeMessage(await apiClient.post(`/chats/${conversationId}/forward`, {
+    return normalizeMessage(await chatMutation(conversationId, () => apiClient.post(`/chats/${conversationId}/forward`, {
       source_conversation_id: Number(sourceConversationId), message_id: Number(messageId), client_message_id: clientMessageId,
-    }));
-    notifyDataChanged();
-    return message;
+    })));
   },
 
   async reportConversation(conversationId, reason) {
@@ -124,19 +128,15 @@ export const chatService = {
   },
 
   async setArchived(conversationId, archived) {
-    await apiClient.put(`/chats/${conversationId}/archive`, { archived });
-    notifyDataChanged();
+    await chatMutation(conversationId, () => apiClient.put(`/chats/${conversationId}/archive`, { archived }));
   },
 
   async deleteConversation(conversationId) {
-    await apiClient.delete(`/chats/${conversationId}`);
-    notifyDataChanged();
+    await chatMutation(conversationId, () => apiClient.delete(`/chats/${conversationId}`));
   },
 
   async setBlocked(conversationId, blocked) {
-    const result = await apiClient.put('/chats/' + conversationId + '/block', { blocked });
-    notifyDataChanged();
-    return result;
+    return chatMutation(conversationId, () => apiClient.put('/chats/' + conversationId + '/block', { blocked }));
   },
 };
 

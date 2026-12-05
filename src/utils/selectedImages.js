@@ -29,6 +29,16 @@ export function validateImageFile(file) {
   return '';
 }
 
+export function previewEvidenceFile(file) {
+  const message = validateImageFile(file);
+  if (message) throw new Error(message);
+  if (HEIC_PATTERN.test(`${file.type}:${file.name}`)) {
+    throw new Error('Ảnh bằng chứng cần là bản JPG, PNG hoặc WebP. UniFind không tự chuyển đổi ảnh bằng chứng.');
+  }
+  if (file.size > 1_500_000) throw new Error('Ảnh bằng chứng vượt quá 1,5 MB. Hãy chọn một tệp khác; ảnh không được tự nén.');
+  return file;
+}
+
 export function normalizeImageOrder(images) {
   const sorted = [...images].sort((a, b) => a.order - b.order);
   const coverIndex = sorted.findIndex(image => image.isCover);
@@ -94,8 +104,10 @@ async function decodeImage(file) {
   }
 }
 
-export async function prepareImageFile(image) {
-  if (image.compressed) return image.file;
+export async function prepareImageFile(image, options = {}) {
+  const workerMode = import.meta.env?.VITE_AUTH_MODE === 'firebase';
+  const uploadCap = options.uploadCap ?? (workerMode ? 1024 * 1024 : MAX_IMAGE_BYTES);
+  if (image.compressed && image.file.size <= uploadCap) return image.file;
   const isHeic = HEIC_PATTERN.test(`${image.file.type}:${image.file.name}`);
   let decoded;
   try {
@@ -112,23 +124,31 @@ export async function prepareImageFile(image) {
     const height = decoded.height || decoded.naturalHeight;
     if (!width || !height) throw new Error(`${image.file.name}: không xác định được kích thước ảnh.`);
 
-    const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(width, height));
-    const outputWidth = Math.max(1, Math.round(width * scale));
-    const outputHeight = Math.max(1, Math.round(height * scale));
     const canvas = document.createElement('canvas');
-    canvas.width = outputWidth;
-    canvas.height = outputHeight;
     const context = canvas.getContext('2d');
-    context.drawImage(decoded, 0, 0, outputWidth, outputHeight);
-
+    if (!context) throw new Error('Không thể xử lý ảnh trên thiết bị này.');
     let outputType = 'image/webp';
-    let blob = await canvasToBlob(canvas, outputType, 0.85);
-    if (blob.type !== 'image/webp') {
-      outputType = 'image/jpeg';
-      blob = await canvasToBlob(canvas, outputType, 0.85);
+    let blob;
+    const settings = workerMode || options.uploadCap ? [[MAX_IMAGE_EDGE, 0.85], [MAX_IMAGE_EDGE, 0.73], [1600, 0.73], [1200, 0.68], [800, 0.62]]
+      : [[MAX_IMAGE_EDGE, 0.85]];
+    for (const [edge, quality] of settings) {
+      const scale = Math.min(1, edge / Math.max(width, height));
+      const outputWidth = Math.max(1, Math.round(width * scale));
+      const outputHeight = Math.max(1, Math.round(height * scale));
+      if (canvas.width !== outputWidth || canvas.height !== outputHeight || !blob) {
+        canvas.width = outputWidth;
+        canvas.height = outputHeight;
+        context.drawImage(decoded, 0, 0, outputWidth, outputHeight);
+      }
+      blob = await canvasToBlob(canvas, outputType, quality);
+      if (outputType === 'image/webp' && blob.type !== outputType) {
+        outputType = 'image/jpeg';
+        blob = await canvasToBlob(canvas, outputType, quality);
+      }
+      if (blob.type === outputType && blob.size > 0 && blob.size <= uploadCap) break;
     }
-    if (blob.size > MAX_IMAGE_BYTES) {
-      throw new Error(`${image.file.name}: ảnh vẫn vượt quá 10 MB sau khi xử lý.`);
+    if (!blob || blob.type !== outputType || blob.size <= 0 || blob.size > uploadCap) {
+      throw new Error(`${image.file.name}: không thể nén ảnh để tải lên. Vui lòng thử ảnh nhỏ hơn.`);
     }
     const extension = outputType === 'image/webp' ? 'webp' : 'jpg';
     const baseName = (image.file.name || 'item-image').replace(/\.[^.]+$/, '');
