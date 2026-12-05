@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"unifind-dntu/internal/idempotency"
 	"unifind-dntu/internal/middleware"
 	"unifind-dntu/internal/models"
 	"unifind-dntu/pkg/response"
@@ -106,8 +107,38 @@ func (h *Handler) Upload(c *gin.Context) {
 		Size:        int64(len(data)),
 		Data:        data,
 	}
-	if err := h.db.Create(&uploaded).Error; err != nil {
-		response.Error(c, http.StatusInternalServerError, "Không thể lưu ảnh")
+	key, err := idempotency.Key(c.GetHeader("Idempotency-Key"), c.PostForm("client_request_id"))
+	if err != nil {
+		response.Error(c, 400, err.Error())
+		return
+	}
+	uploaded.ClientRequestID = idempotency.Pointer(key)
+	uploaded.RequestDigest = idempotency.Digest(struct {
+		MIME  string
+		Bytes []byte
+	}{contentType, data})
+	err = h.db.Transaction(func(tx *gorm.DB) error {
+		if key != "" {
+			if err := idempotency.Actor(tx, uploaded.UserID); err != nil {
+				return err
+			}
+			var existing models.UploadedImage
+			err := tx.Where("user_id = ? AND client_request_id = ?", uploaded.UserID, key).First(&existing).Error
+			if err == nil {
+				if existing.RequestDigest != uploaded.RequestDigest {
+					return idempotency.ErrConflict
+				}
+				uploaded = existing
+				return nil
+			}
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
+		return tx.Create(&uploaded).Error
+	})
+	if err != nil {
+		response.Error(c, idempotency.Status(err, http.StatusInternalServerError), "Không thể lưu ảnh: "+err.Error())
 		return
 	}
 
@@ -222,6 +253,9 @@ func (h *Handler) Delete(c *gin.Context) {
 		response.Error(c, http.StatusConflict, "Ảnh minh chứng nhận đồ hoặc bàn giao phải được lưu giữ")
 		return
 	}
+    // Explicit successful deletion ends this resource's idempotency lifetime.
+    // A later POST reusing its former key may create a new image; ordinary
+    // uncertain POST retries before deletion still resolve to the original row.
 	if err := h.db.Delete(&image).Error; err != nil {
 		response.Error(c, http.StatusInternalServerError, "Không thể xóa ảnh")
 		return

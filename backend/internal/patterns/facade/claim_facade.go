@@ -25,7 +25,7 @@ func NewClaimFacade(db *gorm.DB, notifier *observer.Subject) *ClaimFacade {
 	}
 }
 
-func (cf *ClaimFacade) SubmitClaim(claimantID uint, itemID uint, reason string, secretDetails string, evidences []string) (*models.Claim, error) {
+func (cf *ClaimFacade) submitClaim(claimantID uint, itemID uint, reason string, secretDetails string, evidences []string) (*models.Claim, error) {
 	var item models.Item
 	if err := cf.db.First(&item, itemID).Error; err != nil {
 		return nil, errors.New("item not found")
@@ -43,9 +43,11 @@ func (cf *ClaimFacade) SubmitClaim(claimantID uint, itemID uint, reason string, 
 
 	// BR05: Duplicate claim check
 	var existingCount int64
-	cf.db.Model(&models.Claim{}).
+	if err := cf.db.Model(&models.Claim{}).
 		Where("item_id = ? AND claimant_id = ? AND status NOT IN (?)", itemID, claimantID, []models.ClaimStatus{models.ClaimStatusRejected}).
-		Count(&existingCount)
+		Count(&existingCount).Error; err != nil {
+		return nil, err
+	}
 	if existingCount > 0 {
 		return nil, errors.New("you already have an active claim for this item")
 	}
@@ -97,7 +99,7 @@ func (cf *ClaimFacade) ReadyClaim(claimID uint, staffID uint, note string) error
 	return cf.ProcessClaimReview(claimID, staffID, models.ClaimStatusReadyForHandover, note)
 }
 
-func (cf *ClaimFacade) ProcessClaimReview(claimID uint, staffID uint, newStatus models.ClaimStatus, note string) error {
+func (cf *ClaimFacade) processClaimReview(claimID uint, staffID uint, newStatus models.ClaimStatus, note string) error {
 	var claim models.Claim
 	err := cf.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.First(&claim, claimID).Error; err != nil {
@@ -109,11 +111,16 @@ func (cf *ClaimFacade) ProcessClaimReview(claimID uint, staffID uint, newStatus 
 		if newStatus == models.ClaimStatusReadyForHandover && claim.Status != models.ClaimStatusApproved {
 			return errors.New("claim must be approved before handover preparation")
 		}
+		previousStatus := claim.Status
 		claim.Status = newStatus
 		claim.ReviewedBy = &staffID
 		claim.ReviewNote = note
-		if err := tx.Save(&claim).Error; err != nil {
-			return err
+		result := tx.Model(&models.Claim{}).Where("id = ? AND status = ?", claim.ID, previousStatus).Updates(map[string]interface{}{"status": claim.Status, "reviewed_by": claim.ReviewedBy, "review_note": claim.ReviewNote})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return errors.New("claim state changed concurrently")
 		}
 		if newStatus == models.ClaimStatusApproved {
 			if err := tx.Model(&models.Item{}).Where("id = ?", claim.ItemID).Update("is_locked", true).Error; err != nil {
@@ -139,7 +146,7 @@ func (cf *ClaimFacade) ProcessClaimReview(claimID uint, staffID uint, newStatus 
 	return nil
 }
 
-func (cf *ClaimFacade) Handover(claimID uint, staffID uint, recipientName string, recipientStudentID string, location string, notes string, evidenceImages ...string) (*models.HandoverRecord, error) {
+func (cf *ClaimFacade) handover(claimID uint, staffID uint, recipientName string, recipientStudentID string, location string, notes string, evidenceImages ...string) (*models.HandoverRecord, error) {
 	var claim models.Claim
 	if err := cf.db.Preload("Item").First(&claim, claimID).Error; err != nil {
 		return nil, errors.New("claim not found")
@@ -178,10 +185,15 @@ func (cf *ClaimFacade) Handover(claimID uint, staffID uint, recipientName string
 				seen[imageURL] = true
 			}
 		}
+		previousStatus := claim.Status
 		claim.Status = models.ClaimStatusCompleted
 		claim.ReviewedBy = &staffID
-		if err := tx.Save(&claim).Error; err != nil {
-			return err
+		result := tx.Model(&models.Claim{}).Where("id = ? AND status = ?", claim.ID, previousStatus).Updates(map[string]interface{}{"status": claim.Status, "reviewed_by": claim.ReviewedBy})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return errors.New("claim state changed concurrently")
 		}
 
 		if err := tx.Model(&models.Item{}).Where("id = ?", claim.ItemID).Updates(map[string]interface{}{

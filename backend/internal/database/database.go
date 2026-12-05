@@ -8,17 +8,22 @@ import (
 	"strings"
 	"time"
 
+	"unifind-dntu/internal/idempotency"
 	"unifind-dntu/internal/models"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 var DB *gorm.DB
 
 func InitDB() *gorm.DB {
 	var err error
+	if err := ValidateRuntimeConfig(); err != nil {
+		log.Fatal(err)
+	}
 	driver := strings.ToLower(os.Getenv("DB_DRIVER"))
 	dbURL := os.Getenv("DATABASE_URL")
 
@@ -52,13 +57,13 @@ func InitDB() *gorm.DB {
 			}
 			dbURL = fmt.Sprintf("host=%s user=%s password=%s dbname=%s port=%s sslmode=disable", host, user, pass, name, port)
 		}
-		DB, err = gorm.Open(postgres.Open(dbURL), &gorm.Config{})
+		DB, err = gorm.Open(postgres.New(postgres.Config{DSN: dbURL, PreferSimpleProtocol: os.Getenv("DB_POOL_MODE") == "transaction"}), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 		if err != nil {
 			if os.Getenv("ALLOW_SQLITE_FALLBACK") == "true" {
-				log.Printf("[DB Warning] Failed to connect to Postgres (%v). Falling back to SQLite.", err)
+				log.Print("[DB Warning] PostgreSQL unavailable; explicit development fallback enabled")
 				driver = "sqlite"
 			} else {
-				log.Fatalf("[DB Fatal] Failed to connect to PostgreSQL: %v", err)
+				log.Fatal("[DB Fatal] PostgreSQL unavailable")
 			}
 		} else {
 			log.Println("[DB] Connected to PostgreSQL successfully")
@@ -72,14 +77,19 @@ func InitDB() *gorm.DB {
 		}
 		DB, err = gorm.Open(sqlite.Open(sqliteFile), &gorm.Config{})
 		if err != nil {
-			log.Fatalf("[DB Fatal] Failed to connect to SQLite: %v", err)
+			log.Fatal("[DB Fatal] SQLite unavailable")
 		}
-		log.Printf("[DB] Connected to SQLite successfully (%s)", sqliteFile)
+		log.Print("[DB] Connected to SQLite")
 	}
 
-	err = AutoMigrate(DB)
-	if err != nil {
-		log.Fatalf("[DB Fatal] Migration failed: %v", err)
+	if StartupEnabled("DB_AUTO_MIGRATE") {
+		err = AutoMigrate(DB)
+		if err != nil {
+			log.Fatal("[DB Fatal] Migration failed")
+		}
+	}
+	if err := ConfigurePool(DB); err != nil {
+		log.Fatal(err)
 	}
 
 	return DB
@@ -116,9 +126,37 @@ func AccountSchemaReady(ctx context.Context, db *gorm.DB) bool {
 		Limit(0).Find(&rows).Error == nil && accountReferencesReady(db.WithContext(ctx))
 }
 
+// StartupEnabled preserves legacy defaults. HA requires explicit startup choices.
+func StartupEnabled(name string) bool {
+	value := os.Getenv(name)
+	if value == "false" {
+		return false
+	}
+	if value == "true" || (value == "" && os.Getenv("HA_MODE") != "true") {
+		return true
+	}
+	log.Fatalf("[HA] %s must explicitly be true or false", name)
+	return false
+}
+
+// Ready is bounded, including pool acquisition, and never returns driver errors.
+func Ready(ctx context.Context, db *gorm.DB) bool {
+	ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	if db == nil {
+		return false
+	}
+	sqlDB, err := db.DB()
+	return err == nil && sqlDB.PingContext(ctx) == nil
+}
+
 func AutoMigrate(db *gorm.DB) error {
+	if err := idempotency.Preflight(db); err != nil {
+		return fmt.Errorf("schema preflight rejected; operator review required")
+	}
 	fmt.Println("[DB] Running AutoMigrate for models...")
 	if err := db.AutoMigrate(
+		&models.ServiceIdentity{},
 		&models.User{},
 		&models.PasswordResetToken{},
 		&models.Category{},

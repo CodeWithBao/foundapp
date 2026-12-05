@@ -62,6 +62,13 @@ func TestPostgresAccountReferencesProtectNewWrites(t *testing.T) {
 		if count != 1 {
 			return fmt.Errorf("migration lost existing orphan")
 		}
+		owner := models.User{Name: "Reference test owner", Email: "fk-owner@test.invalid", Role: models.RoleUser, Status: "ACTIVE"}
+		if err := tx.Create(&owner).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&models.SupportTicket{ID: "valid-reference-ticket", UserID: owner.ID, Status: "OPEN", Topic: "Reference test"}).Error; err != nil {
+			return err
+		}
 		for _, ref := range accountReferences {
 			// A savepoint keeps the test transaction usable after FK rejection.
 			if err := tx.SavePoint("reject_orphan").Error; err != nil {
@@ -73,6 +80,8 @@ func TestPostgresAccountReferencesProtectNewWrites(t *testing.T) {
 				statement = `INSERT INTO uploaded_images(id,user_id,content_type,data) VALUES ('new-orphan',999,'image/png','x')`
 			case "support_tickets":
 				statement = `INSERT INTO support_tickets(id,user_id,status) VALUES ('orphan-ticket',999,'OPEN')`
+			case "support_ticket_messages":
+				statement = `INSERT INTO support_ticket_messages(ticket_id,sender_id,text) VALUES ('valid-reference-ticket',999,'test')`
 			case "chat_reports":
 				statement = `INSERT INTO chat_reports(conversation_id,reporter_id,reason) VALUES (1,999,'test')`
 			case "password_reset_tokens":

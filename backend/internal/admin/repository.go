@@ -128,7 +128,7 @@ var retentionSpecs = []dependencySpec{
 	{"chat_messages", "sender_id = ? OR conversation_id IN (SELECT id FROM chat_conversations WHERE participant_a = ? OR participant_b = ?)", 3},
 	{"chat_reports", "reporter_id = ? OR conversation_id IN (SELECT id FROM chat_conversations WHERE participant_a = ? OR participant_b = ?)", 3},
 	{"support_tickets", "user_id = ?", 1},
-	{"support_ticket_messages", "ticket_id IN (SELECT id FROM support_tickets WHERE user_id = ?)", 1},
+	{"support_ticket_messages", "sender_id = ? OR ticket_id IN (SELECT id FROM support_tickets WHERE user_id = ?)", 2},
 	{"reports", "reporter_id = ? OR handled_by = ?", 2},
 	{"uploaded_images", "user_id = ?", 1},
 	{"notifications", "user_id = ?", 1},
@@ -144,13 +144,19 @@ func retentionInventory(tx *gorm.DB) ([]dependencySpec, error) {
 	var exists bool
 	switch tx.Dialector.Name() {
 	case "postgres":
-		if err := tx.Raw("SELECT to_regclass('password_reset_tokens') IS NOT NULL").Row().Scan(&exists); err != nil { return nil, err }
+		if err := tx.Raw("SELECT to_regclass('password_reset_tokens') IS NOT NULL").Row().Scan(&exists); err != nil {
+			return nil, err
+		}
 	case "sqlite":
-		if err := tx.Raw("SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'password_reset_tokens'").Row().Scan(&exists); err != nil { return nil, err }
+		if err := tx.Raw("SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'password_reset_tokens'").Row().Scan(&exists); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, fmt.Errorf("unsupported retention database")
 	}
-	if exists { specs = append(specs, dependencySpec{"password_reset_tokens", "user_id = ?", 1}) }
+	if exists {
+		specs = append(specs, dependencySpec{"password_reset_tokens", "user_id = ?", 1})
+	}
 	return specs, nil
 }
 func dependencies(tx *gorm.DB, id uint) (map[string]int64, error) {
@@ -272,7 +278,9 @@ func (r *adminRepository) Mutate(m mutation) ([]AdminUserDTO, error) {
 	var result []AdminUserDTO
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		if tx.Dialector.Name() == "postgres" {
-			if err := tx.Exec("SET LOCAL lock_timeout = '5s'").Error; err != nil { return err }
+			if err := tx.Exec("SET LOCAL lock_timeout = '5s'").Error; err != nil {
+				return err
+			}
 		}
 		actor, targets, err := lockAccounts(tx, m.Actor, m.IDs)
 		if err != nil {

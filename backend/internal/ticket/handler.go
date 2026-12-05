@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"gorm.io/gorm/clause"
+	"unifind-dntu/internal/idempotency"
 	"unifind-dntu/internal/models"
 	"unifind-dntu/pkg/response"
 
@@ -94,20 +96,48 @@ func (h *Handler) create(c *gin.Context) {
 		return
 	}
 	var dto struct {
-		Topic          string `json:"topic"`
-		InitialMessage string `json:"initialMessage"`
+		ClientRequestID string `json:"client_request_id"`
+		Topic           string `json:"topic"`
+		InitialMessage  string `json:"initialMessage"`
 	}
 	if c.ShouldBindJSON(&dto) != nil || len(strings.TrimSpace(dto.Topic)) == 0 || len(dto.Topic) > 200 || len(dto.InitialMessage) > 5000 {
 		response.Error(c, 400, "Invalid ticket content")
 		return
 	}
+	key, err := idempotency.Key(c.GetHeader("Idempotency-Key"), dto.ClientRequestID)
+	if err != nil {
+		response.Error(c, 400, err.Error())
+		return
+	}
 	now := time.Now()
 	t := models.SupportTicket{ID: "TK-" + uuid.NewString(), UserID: u.ID, UserName: u.Name, UserEmail: u.Email, UserRole: strings.ToLower(string(u.Role)), Topic: strings.TrimSpace(dto.Topic), Status: "OPEN", UnreadByStaff: true, UnreadByAdmin: true, CreatedAt: now, UpdatedAt: now, Messages: []models.SupportTicketMessage{}}
 	if text := strings.TrimSpace(dto.InitialMessage); text != "" {
-		t.Messages = append(t.Messages, models.SupportTicketMessage{Sender: "user", SenderName: u.Name, Text: text, Time: now})
+		t.Messages = append(t.Messages, models.SupportTicketMessage{SenderID: &u.ID, Sender: "user", SenderName: u.Name, Text: text, Time: now})
 	}
-	if h.db.Create(&t).Error != nil {
-		response.Error(c, 500, "Cannot create ticket")
+	t.ClientRequestID = idempotency.Pointer(key)
+	t.RequestDigest = idempotency.Digest([]string{strings.TrimSpace(dto.Topic), strings.TrimSpace(dto.InitialMessage)})
+	err = h.db.Transaction(func(tx *gorm.DB) error {
+		if key != "" {
+			if err := idempotency.Actor(tx, u.ID); err != nil {
+				return err
+			}
+			var old models.SupportTicket
+			err := tx.Preload("Messages").Where("user_id = ? AND client_request_id = ?", u.ID, key).First(&old).Error
+			if err == nil {
+				if old.RequestDigest != t.RequestDigest {
+					return idempotency.ErrConflict
+				}
+				t = old
+				return nil
+			}
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
+		return tx.Create(&t).Error
+	})
+	if err != nil {
+		response.Error(c, idempotency.Status(err, 500), "Cannot create ticket")
 		return
 	}
 	response.Success(c, http.StatusCreated, "Ticket created", t)
@@ -122,21 +152,23 @@ func (h *Handler) message(c *gin.Context) {
 		return
 	}
 	var dto struct {
-		Text string `json:"text"`
+		ClientRequestID string `json:"client_request_id"`
+		Text            string `json:"text"`
 	}
 	if c.ShouldBindJSON(&dto) != nil || strings.TrimSpace(dto.Text) == "" || len(dto.Text) > 5000 {
 		response.Error(c, 400, "Invalid message")
 		return
 	}
-	if t.Status == "CLOSED" || t.Status == "RESOLVED" {
-		response.Error(c, 409, "Ticket is closed")
+	key, err := idempotency.Key(c.GetHeader("Idempotency-Key"), dto.ClientRequestID)
+	if err != nil {
+		response.Error(c, 400, err.Error())
 		return
 	}
 	sender := "user"
 	if privileged(u) && u.ID != t.UserID {
 		sender = "staff"
 	}
-	m := models.SupportTicketMessage{TicketID: t.ID, Sender: sender, SenderName: u.Name, Text: strings.TrimSpace(dto.Text), Time: time.Now()}
+	m := models.SupportTicketMessage{SenderID: &u.ID, ClientRequestID: idempotency.Pointer(key), RequestDigest: idempotency.Digest([]string{t.ID, strings.TrimSpace(dto.Text)}), TicketID: t.ID, Sender: sender, SenderName: u.Name, Text: strings.TrimSpace(dto.Text), Time: time.Now()}
 	changes := map[string]interface{}{"updated_at": m.Time}
 	if privileged(u) && u.ID != t.UserID {
 		changes["unread_by_user"] = true
@@ -144,14 +176,36 @@ func (h *Handler) message(c *gin.Context) {
 		changes["unread_by_staff"] = true
 		changes["unread_by_admin"] = true
 	}
-	err := h.db.Transaction(func(tx *gorm.DB) error {
+	err = h.db.Transaction(func(tx *gorm.DB) error {
+		if key != "" {
+			if err := idempotency.Actor(tx, u.ID); err != nil {
+				return err
+			}
+			var old models.SupportTicketMessage
+			err := tx.Where("sender_id = ? AND client_request_id = ?", u.ID, key).First(&old).Error
+			if err == nil {
+				if old.RequestDigest != m.RequestDigest {
+					return idempotency.ErrConflict
+				}
+				return nil
+			}
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(t, "id = ?", t.ID).Error; err != nil {
+			return err
+		}
+		if t.Status == "CLOSED" || t.Status == "RESOLVED" {
+			return idempotency.ErrConflict
+		}
 		if err := tx.Create(&m).Error; err != nil {
 			return err
 		}
 		return tx.Model(t).Updates(changes).Error
 	})
 	if err != nil {
-		response.Error(c, 500, "Cannot save message")
+		response.Error(c, idempotency.Status(err, 500), "Cannot save message")
 		return
 	}
 	h.get(c)

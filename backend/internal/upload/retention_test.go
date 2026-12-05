@@ -69,7 +69,11 @@ func TestEvidencePrivacyAndRetention(t *testing.T) {
 			case "handover_legacy":
 				must(db.Create(&models.HandoverRecord{ItemID: item.ID, ClaimID: claim.ID, RecipientID: 2, StaffID: 4, EvidenceImage: url}).Error)
 			case "handover_multi":
-				must(db.Create(&models.HandoverRecord{ItemID: item.ID, ClaimID: claim.ID, RecipientID: 2, StaffID: 4, EvidenceImages: []string{url}}).Error)
+				otherItem := models.Item{Title: "Separate handover", UserID: 3, Status: models.ItemStatusReturned}
+				must(db.Create(&otherItem).Error)
+				otherClaim := models.Claim{ItemID: otherItem.ID, ClaimantID: 2, Status: models.ClaimStatusCompleted}
+				must(db.Create(&otherClaim).Error)
+				must(db.Create(&models.HandoverRecord{ItemID: otherItem.ID, ClaimID: otherClaim.ID, RecipientID: 2, StaffID: 4, EvidenceImages: []string{url}}).Error)
 			}
 			for _, tc := range []struct {
 				actor uint

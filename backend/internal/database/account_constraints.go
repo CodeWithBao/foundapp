@@ -13,6 +13,7 @@ import (
 var accountReferences = []struct{ table, column, name string }{
 	{"uploaded_images", "user_id", "fk_account_uploaded_images"},
 	{"support_tickets", "user_id", "fk_account_support_tickets"},
+	{"support_ticket_messages", "sender_id", "fk_account_support_ticket_messages"},
 	{"chat_reports", "reporter_id", "fk_account_chat_reports"},
 	{"password_reset_tokens", "user_id", "fk_account_password_reset_tokens"},
 	{"audit_logs", "user_id", "fk_account_audit_logs"},

@@ -11,6 +11,7 @@ import (
 	"unifind-dntu/internal/chatbot"
 	"unifind-dntu/internal/claim"
 	"unifind-dntu/internal/database"
+	"unifind-dntu/internal/health"
 	"unifind-dntu/internal/item"
 	"unifind-dntu/internal/location"
 	"unifind-dntu/internal/matching"
@@ -35,6 +36,10 @@ func main() {
 		log.Println("[INFO] No .env file found or error loading, using system environment variables")
 	}
 
+	if os.Getenv("HA_MODE") == "true" && len(os.Getenv("JWT_SECRET")) < 32 {
+		log.Fatal("[HA] Explicit shared JWT_SECRET of at least 32 bytes required")
+	}
+
 	// Fail-fast security validation
 	if os.Getenv("PROXY_SECURITY_ENABLED") == "true" || os.Getenv("PROXY_SECURITY_ENABLED") == "1" {
 		if os.Getenv("ORIGIN_PROXY_SECRET") == "" {
@@ -43,8 +48,13 @@ func main() {
 		log.Println("[SECURITY] Proxy security enabled with X-Origin-Secret validation")
 	}
 
+	if err := database.ValidateRuntimeConfig(); err != nil {
+		log.Fatal(err)
+	}
 	db := database.InitDB()
-	database.SeedData(db)
+	if database.StartupEnabled("DB_SEED") {
+		database.SeedData(db)
+	}
 
 	// Setup Observer Subject and Notification Observer
 	notifier := &observer.Subject{}
@@ -100,32 +110,15 @@ func main() {
 	chatService := chat.NewService(chatRepo)
 	chatHandler := chat.NewHandler(chatService)
 
-	r := gin.Default()
+	r := gin.New()
+	r.Use(middleware.SafeRequestLog(log.Writer()), middleware.SafeRecovery())
 	r.MaxMultipartMemory = 12 << 20
 	r.Use(middleware.CORSMiddleware())
 
-	healthHandler := func(c *gin.Context) {
-		dbStatus := "ok"
-		if sqlDB, err := db.DB(); err != nil || sqlDB.Ping() != nil {
-			dbStatus = "unavailable"
-		}
-		c.JSON(200, gin.H{
-			"status":  "ok",
-			"db":      dbStatus,
-			"service": "UniFind DNTU Backend",
-		})
+	r.SetTrustedProxies(nil)
+	for _, path := range []string{"/health", "/api/health", "/ready", "/api/ready"} {
+		r.GET(path, middleware.ProxySecretMiddleware(), health.Handler(db))
 	}
-	r.GET("/health", healthHandler)
-	r.GET("/api/health", healthHandler)
-	readyHandler := func(c *gin.Context) {
-		if !database.AccountSchemaReady(c.Request.Context(), db) {
-			c.JSON(503, gin.H{"status": "unavailable", "db": "unavailable"})
-			return
-		}
-		c.JSON(200, gin.H{"status": "ok", "db": "ok", "account_policy": "rbac-v1"})
-	}
-	r.GET("/ready", readyHandler)
-	r.GET("/api/ready", readyHandler)
 
 	apiV1 := r.Group("/api/v1")
 	apiV1.Use(middleware.ProxySecretMiddleware())
@@ -137,6 +130,10 @@ func main() {
 	defer statisticsHandler.Close()
 	statisticsHandler.RegisterRoutes(apiV1)
 	authMiddleware := middleware.AuthRequired(db)
+	apiV1.GET("/admin/failover/authorize", authMiddleware, middleware.RequirePermission(models.PermissionSystemConfigure), func(c *gin.Context) {
+		c.JSON(200, gin.H{"data": gin.H{"authorized": true, "permission": "system.configure", "user_id": c.GetUint("user_id")}})
+	})
+	apiV1.GET("/admin/server-status", authMiddleware, middleware.RequirePermission(models.PermissionSystemConfigure), func(c *gin.Context) { c.JSON(503, gin.H{"error": "Gateway registry unavailable"}) })
 	requireStaff := middleware.RequirePermission(models.PermissionClaimsReview)
 	requireDirectory := middleware.RequireRole(models.RoleStaff, models.RoleAdmin)
 	requireSystem := middleware.RequirePermission(models.PermissionSystemConfigure)
