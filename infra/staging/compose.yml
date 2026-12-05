@@ -1,0 +1,123 @@
+name: unifind-staging
+x-logs: &logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: unifind_staging
+      POSTGRES_DB: unifind_staging
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes: [staging_pgdata:/var/lib/postgresql/data]
+    networks: [database]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U unifind_staging -d unifind_staging']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: *logs
+  backend:
+    image: unifind-staging-backend:${STAGING_RELEASE:?Set immutable STAGING_RELEASE}
+    build:
+      context: ../../.staging-context
+      dockerfile: infra/staging/backend.Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: "8080"
+      DB_DRIVER: postgres
+      DATABASE_URL: ""
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: unifind_staging
+      DB_NAME: unifind_staging
+      ALLOW_SQLITE_FALLBACK: "false"
+      SEED_DEMO_DATA: "false"
+      PROXY_SECURITY_ENABLED: "true"
+      GIN_MODE: release
+      GOOGLE_CLIENT_ID: ""
+      GOOGLE_AUTH_MODE: any_google
+    secrets: [db_password, jwt_secret, proxy_secret]
+    networks: [database, app]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, /app/readiness.sh]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+    logging: *logs
+  frontend:
+    image: unifind-staging-frontend:${STAGING_RELEASE:?Set immutable STAGING_RELEASE}
+    build:
+      context: ../../.staging-context
+      dockerfile: infra/staging/frontend.Dockerfile
+    restart: unless-stopped
+    environment:
+      STAGING_ORIGIN: ${STAGING_ORIGIN:-http://127.0.0.1:5180}
+      NGINX_ENTRYPOINT_QUIET_LOGS: "1"
+    secrets: [proxy_secret]
+    ports: ["127.0.0.1:5180:80"]
+    networks: [app, edge]
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q -T 3 -O - http://127.0.0.1/api/health | grep -Eq ''"db"[[:space:]]*:[[:space:]]*"ok"''']
+      interval: 10s
+      timeout: 5s
+      retries: 15
+    logging: *logs
+  access-check:
+    profiles: [tunnel]
+    image: alpine:3.23
+    restart: "no"
+    environment:
+      STAGING_ORIGIN: ${STAGING_ORIGIN:-http://127.0.0.1:5180}
+      STAGING_TUNNEL_HOSTNAME: ${STAGING_TUNNEL_HOSTNAME:-}
+      STAGING_ACCESS_AUD: ${STAGING_ACCESS_AUD:-}
+      STAGING_ACCESS_POLICY_REFERENCE: ${STAGING_ACCESS_POLICY_REFERENCE:-}
+      STAGING_ACCESS_VERIFIED: ${STAGING_ACCESS_VERIFIED:-false}
+    command:
+      - /bin/sh
+      - -ec
+      - 'test "$$STAGING_ACCESS_VERIFIED" = true; test -n "$$STAGING_ACCESS_AUD"; test -n "$$STAGING_ACCESS_POLICY_REFERENCE"; test -n "$$STAGING_TUNNEL_HOSTNAME"; test "$$STAGING_ORIGIN" = "https://$$STAGING_TUNNEL_HOSTNAME"; test -s /run/secrets/tunnel_token'
+    secrets: [tunnel_token]
+    network_mode: none
+    logging: *logs
+  tunnel:
+    profiles: [tunnel]
+    image: cloudflare/cloudflared:2026.11.0
+    restart: unless-stopped
+    command: [tunnel, --no-autoupdate, run, --token-file, /run/secrets/tunnel_token]
+    secrets: [tunnel_token]
+    networks: [edge]
+    depends_on:
+      access-check:
+        condition: service_completed_successfully
+      frontend:
+        condition: service_healthy
+    logging: *logs
+networks:
+  database:
+    internal: true
+  app:
+    internal: true
+  edge: {}
+volumes:
+  staging_pgdata: {}
+secrets:
+  db_password:
+    file: ${STAGING_PRIVATE_DIR:?External staging private directory required}/db_password
+  jwt_secret:
+    file: ${STAGING_PRIVATE_DIR:?External staging private directory required}/jwt_secret
+  proxy_secret:
+    file: ${STAGING_PRIVATE_DIR:?External staging private directory required}/proxy_secret
+  tunnel_token:
+    file: ${STAGING_TUNNEL_TOKEN_FILE:-${STAGING_PRIVATE_DIR}/tunnel-disabled}

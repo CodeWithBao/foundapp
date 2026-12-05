@@ -1,0 +1,15 @@
+{
+  "$schema": "../../../node_modules/wrangler/config-schema.json",
+  "name": "unifind-failover-control-staging",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "durable_objects": {
+    "bindings": [{ "name": "FAILOVER_REGISTRY", "class_name": "FailoverRegistry" }]
+  },
+  "migrations": [{ "tag": "registry-v1", "new_sqlite_classes": ["FailoverRegistry"] }],
+  "vars": {
+    "FAILOVER_ENVIRONMENT": "staging",
+    "FAILOVER_ALLOW_QUICK": "true"
+  }
+}

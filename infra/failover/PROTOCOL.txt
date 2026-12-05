@@ -1,0 +1,121 @@
+UNIFIND HA PROTOCOL v1 (source contract, not proof of live deployment)
+
+Scope: STAGING first. No production deployment/migration or production write tests are authorized by this implementation step. Runtime HA backend must never migrate/seed. All application account data remains in the one configured PostgreSQL source.
+
+Constants
+  ha_protocol = unifind-ha-v1
+  api_contract = unifind-v1
+  account_policy = rbac-v1
+  schema_contract = unifind-schema-ha-v1
+  HEALTH/CONTROL strings are UTF-8; canonical messages use LF between fields, no trailing LF.
+  Hex digests are lowercase HMAC-SHA256. Nonce = 32 random lowercase hexadecimal chars.
+
+Backend metadata
+  BUILD_ID = source/image revision (7..64 hex chars; production requires reviewed release ID).
+  HA_DATABASE_ID = expected persistent source marker, never a new ID generated at runtime.
+  service_identities table: key=account-source -> database ID; key=schema-contract -> unifind-schema-ha-v1.
+  Marker/schema provisioning is an explicit reviewed migration command, never server startup.
+  HA_SSL_REQUIRED=true for live configuration; local isolated lab may explicitly permit loopback/private test PostgreSQL TLS exception.
+  ORIGIN_PROXY_SECRET and JWT_SECRET are shared correctly per role: primary/secondary may have distinct origin proxy keys but must share application JWT key/policy.
+
+Backend GET /api/ready (also health aliases): bounded DB + schema + marker checks. HTTP503 unless essential checks pass. Remote HA probes require X-Origin-Secret. Container loopback health helper may use the configured origin secret. No personal data or raw DSN in any response.
+  JSON fields: status, db, schema (each ok or unavailable), source_id, auth_fingerprint, build, account_policy, api_contract, schema_contract, ha_protocol.
+  auth_fingerprint = HMAC-SHA256(JWT_SECRET, "unifind-ha-auth-v1\n" + source_id + "\nHS256\nrbac-v1")
+  With valid X-Gateway-Challenge nonce and origin authentication, also return proof:
+    HMAC-SHA256(ORIGIN_PROXY_SECRET, canonicalReady)
+  canonicalReady fields, in order:
+    unifind-ready-v1
+    nonce
+    status
+    db
+    schema
+    source_id
+    auth_fingerprint
+    build
+    account_policy
+    api_contract
+    schema_contract
+  Unknown fields use empty string, not the literal null. No invented healthy metadata.
+  Gateway verifies all compatibility values and proof before routing.
+  API responses after successful proxy middleware validation carry X-UniFind-Origin-Verified: 1; do not stamp rejected origin/auth-proxy requests. Gateway strips this internal marker from browser responses.
+
+Backend GET /api/v1/admin/failover/authorize
+  Existing AuthRequired(shared DB) + RequirePermission(system.configure).
+  data = { authorized:true, permission:"system.configure", user_id:<current ID> }.
+  Never authorize from a decoded stale JWT role. Protected fallback GET /api/v1/admin/server-status can return503 if gateway registry is not installed.
+
+Registry bindings (server only, never VITE_)
+  FAILOVER_ENVIRONMENT: staging or production (separate namespaces; production activation separately approved).
+  PRIMARY_BACKEND, PRIMARY_ORIGIN_PROXY_SECRET, SECONDARY_ORIGIN_PROXY_SECRET.
+  FAILOVER_DATABASE_ID, FAILOVER_AUTH_FINGERPRINT, FAILOVER_EXPECTED_BUILD.
+  FAILOVER_DEVICE_ID, FAILOVER_DEVICE_TOKEN_HASH (SHA256), FAILOVER_DEVICE_TOKEN_EXPIRES_AT (ISO8601).
+  FAILOVER_NAMED_HOSTS: optional comma-separated exact DNS hostnames.
+  FAILOVER_ALLOW_QUICK: true explicitly; HTTPS exact single-label *.trycloudflare.com only.
+  FAILOVER_REGISTRY: DO namespace; ID derived from fixed environment string, not caller input.
+  FAILOVER_LOCAL_LAB=true permits HTTP loopback/private lab origins only in local test configuration, never remote live.
+
+Public control Worker exposes only /v1/device/challenge, /register, /renew, /revoke, /status.
+  All require Bearer enrollment token matching configured SHA256, unexpired and bound to device/environment. No account-wide Cloudflare API token on laptop.
+  Device is provisioned once. Token expiration requires explicit operator renewal, never silent bypass.
+
+POST /v1/device/challenge
+  {environment,device_id,instance_id,operation:register|renew|revoke}
+  -> {nonce,expires_at,server_time}; single-use, short lived, operation/instance bound.
+
+POST /v1/device/register
+  {environment,device_id,instance_id,nonce,origin,build,database_id,auth_fingerprint,account_policy,api_contract,schema_contract,proof}
+  canonicalRegistration fields in order:
+    unifind-register-v1
+    environment
+    device_id
+    instance_id
+    nonce
+    origin (canonical URL.origin; no trailing slash/path/query/userinfo/fragment)
+    build
+    database_id
+    auth_fingerprint
+    account_policy
+    api_contract
+    schema_contract
+  proof = HMAC-SHA256(SECONDARY_ORIGIN_PROXY_SECRET, canonicalRegistration).
+  MUST validate enrollment + this URL-bound HMAC BEFORE sending ANY origin secret to the dynamic destination. Do not leak origin credentials to a tunnel authenticated by enrollment token alone.
+  Then perform signed remote readiness probe from gateway infrastructure, check source/build/auth compatibility. Only then create lease and return READY.
+  -> {state:READY,lease_id,generation,expires_at,renew_after_seconds:20,server_time,...safe status}
+
+POST /v1/device/renew or /revoke
+  {environment,device_id,instance_id,nonce,lease_id,generation,origin,proof}
+  canonical fields:
+    unifind-renew-v1 OR unifind-revoke-v1
+    environment
+    device_id
+    instance_id
+    nonce
+    lease_id
+    generation (decimal integer)
+    origin
+  proof uses SECONDARY_ORIGIN_PROXY_SECRET. Old generation/instance cannot affect a new lease.
+  Renew probes remotely before extending; lease TTL90 seconds. Keeper should renew at20 seconds, bounded retry, no READY on failure.
+  Revoke invalidates routing immediately in DO; -> {state:DRAINING,revoked_at,drain_until,generation}. Drain65 seconds covers max55-second proxy/upload budget. No new backup selection after acknowledged revoke. Do not claim safe stopped without ACK or verified lease expiry plus bounded drain.
+
+GET /v1/device/status
+  Bearer device credential, read-only safe status. Does not grant application user privileges.
+
+DO-internal only /select, /report, /status are NOT forwarded publicly by the control Worker.
+  /select -> {selected:primary|secondary|none,origin,generation,reason,...} for Pages Function server-side consumption. Readiness/hysteresis coordinated here; never return credentials.
+  /report {backend,status,transport_error}; infra failures only, not business4xx. No bodies/tokens/query strings.
+  /status -> sanitized status DTO below.
+
+Pages GET /api/v1/admin/server-status
+  Gateway authorizes via selected healthy Go backend /admin/failover/authorize and live account. Only genuine application401 clears a user session; origin/Access/control config errors are503, never false invalid-login401.
+  DTO:
+    environment,observed_at,selected,last_transition:{at,from,to,reason}|null,
+    primary:{state:Online|Error|Unknown,db:Connected|Error|Unknown,latency_ms,last_checked_at,reason,build},
+    secondary:{state:Online|Offline|Starting|Unknown,db:Connected|Error|Unknown,tunnel:Connected|Disconnected|Unknown,registered,lease_expires_at,latency_ms,last_checked_at,reason,build},
+    database:{state:Connected|Error|Unknown,same_source:true|false|null},control:{state:Online|Unknown}.
+  No token, raw DSN, auth fingerprint, secret, or private origin URL in public/status responses. Unknown is preferable to inventing Sleeping.
+
+Routing
+  Primary preferred. Recovery: three successful probes over >=10 seconds, no flapping. Bounded backoff/circuit; business400/401/403/404/409/422/429 do not fail over.
+  No replay POST/PUT/PATCH/DELETE/upload, even with Idempotency-Key. Retry only explicit safe read allowlist, never item detail GET (view side effect). Unknown mutation -> MUTATION_RESULT_UNCERTAIN.
+  If registry unavailable, primary-only or503; no stale unverified backup. Both down ->503 + Retry-After; no mock success, no auth logout for503.
+  Stateful metadata is not a second account database. Free service quotas and Quick Tunnel limitations must be reported, not hidden.

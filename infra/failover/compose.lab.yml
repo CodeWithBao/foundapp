@@ -1,0 +1,59 @@
+name: failover-lab
+x-backend: &backend
+  build:
+    context: ${FAILOVER_CONTEXT:?external sanitized context required}
+    dockerfile: infra/failover/backend.Dockerfile
+  environment: &environment
+    HA_MODE: 'true'
+    DB_DRIVER: postgres
+    DB_AUTO_MIGRATE: 'false'
+    DB_SEED: 'false'
+    PROXY_SECURITY_ENABLED: 'true'
+    GIN_MODE: release
+  secrets: [database_url, jwt_secret, proxy_secret]
+  depends_on:
+    db:
+      condition: service_healthy
+  healthcheck:
+    test: [CMD-SHELL, 'wget -q -O - http://127.0.0.1:8080/api/ready | grep -q ''"db":"ok"''']
+    interval: 3s
+    timeout: 2s
+    retries: 20
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: failover_lab
+      POSTGRES_USER: failover_lab
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes: [lab-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U failover_lab -d failover_lab']
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  primary:
+    <<: *backend
+    environment:
+      <<: *environment
+      DB_AUTO_MIGRATE: 'true'
+      DB_SEED: 'true'
+    ports: ['127.0.0.1:5191:8080']
+  secondary:
+    <<: *backend
+    ports: ['127.0.0.1:5192:8080']
+    depends_on:
+      primary:
+        condition: service_healthy
+secrets:
+  database_url:
+    file: ${FAILOVER_PRIVATE_DIR:?external secrets required}/database_url
+  jwt_secret:
+    file: ${FAILOVER_PRIVATE_DIR}/jwt_secret
+  proxy_secret:
+    file: ${FAILOVER_PRIVATE_DIR}/proxy_secret
+  db_password:
+    file: ${FAILOVER_PRIVATE_DIR}/db_password
+volumes:
+  lab-db:
