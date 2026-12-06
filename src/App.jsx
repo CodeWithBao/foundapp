@@ -13,6 +13,7 @@ import AdminLayout from './components/layout/AdminLayout';
 // Public Pages
 import HomePage from './pages/public/HomePage';
 import LoginPage from './pages/public/LoginPage';
+import AdminLoginPage from './pages/public/AdminLoginPage';
 import PasswordResetPage from './pages/public/PasswordResetPage';
 import RegisterPage from './pages/public/RegisterPage';
 import SearchPage from './pages/public/SearchPage';
@@ -83,6 +84,7 @@ export default function App() {
 
           {/* Standalone Public Pages */}
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/admin/login" element={<AdminLoginPage />} />
           <Route path="/reset-password" element={<PasswordResetPage />} />
           <Route path="/register" element={<RegisterPage />} />
 

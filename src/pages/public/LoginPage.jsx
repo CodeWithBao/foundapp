@@ -84,10 +84,10 @@ export default function LoginPage() {
     }
   };
 
-  const isGoogleConfigured = !isFirebaseAuth && import.meta.env.VITE_GOOGLE_CLIENT_ID && import.meta.env.VITE_GOOGLE_CLIENT_ID !== '1081395892804-demo.apps.googleusercontent.com';
+  const isGoogleConfigured = !isFirebaseAuth && Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID);
 
   useEffect(() => {
-    const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '1081395892804-demo.apps.googleusercontent.com';
+    const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
     if (isGoogleConfigured && window.google?.accounts?.id && googleBtnRef.current) {
       try {
         window.google.accounts.id.disableAutoSelect();
@@ -339,8 +339,8 @@ export default function LoginPage() {
             ) : isGoogleConfigured ? (
               <div ref={googleBtnRef} className="w-full flex justify-center min-h-[44px]"></div>
             ) : (
-              <div className="w-full text-center p-3 border border-amber-300/80 bg-amber-50/70 text-amber-900 rounded-xl text-xs leading-relaxed font-mono">
-                <strong>Chưa cấu hình Google Client ID:</strong> Vui lòng điền <code>VITE_GOOGLE_CLIENT_ID</code> trong <code>.env</code>
+              <div className="w-full text-center p-3 border border-amber-300/80 bg-amber-50/70 text-amber-900 rounded-xl text-xs leading-relaxed">
+                Đăng nhập bằng Google hiện chưa sẵn sàng. Bạn có thể tiếp tục bằng Email/MSSV và mật khẩu.
               </div>
             )}
           </form>
