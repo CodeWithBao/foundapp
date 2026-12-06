@@ -1,4 +1,5 @@
 import { handlePostgresAuth } from './controllers/postgres-auth.ts';
+import { handlePostgresCatalog } from './controllers/postgres-catalog.ts';
 import { withPostgres, type HyperdriveBinding } from './repositories/postgres.ts';
 
 interface Env {
@@ -17,8 +18,10 @@ function response(body: unknown, status = 200) {
 export default {
   async fetch(request: Request, env: Env) {
     const url = new URL(request.url);
-    if (url.pathname.startsWith('/api/v1/auth/')) {
-      return (await withPostgres(env.HYPERDRIVE, db => handlePostgresAuth(request, url.pathname, db, env)))
+    if (url.pathname.startsWith('/api/v1/auth/') || url.pathname.startsWith('/api/v1/categories') || url.pathname.startsWith('/api/v1/locations')) {
+      return (await withPostgres(env.HYPERDRIVE, async db =>
+        await handlePostgresAuth(request, url.pathname, db, env)
+          ?? await handlePostgresCatalog(request, url.pathname, db, env)))
         ?? response({ error: 'NOT_FOUND' }, 404);
     }
     if (request.method !== 'GET') return response({ error: 'METHOD_NOT_ALLOWED' }, 405);
