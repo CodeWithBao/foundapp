@@ -141,10 +141,10 @@ function SidebarContent({ onClose, user, handleLogout }) {
           </div>
           <div className="min-w-0">
             <p className="text-[14px] font-semibold text-white truncate leading-tight">
-              {user?.fullName || user?.name || 'Trần Minh Tuấn'}
+              {user?.fullName || user?.name || 'Nhân viên'}
             </p>
             <p className="text-[12px] text-white/70 truncate leading-tight mt-[3px]">
-              {user?.email || 'staff@dntu.edu.vn'}
+              {user?.email || 'Chưa có email'}
             </p>
           </div>
         </div>
@@ -507,7 +507,7 @@ export default function StaffLayout() {
                   </div>
                   <div className="hidden sm:block text-left">
                     <p className="text-sm font-bold leading-tight text-[#18181B]">
-                      {user?.fullName || user?.name || 'Trần Minh Tuấn'}
+                      {user?.fullName || user?.name || 'Nhân viên'}
                     </p>
                     <p className="mt-0.5 text-[11px] leading-tight text-[#667085]">
                       Nhân viên

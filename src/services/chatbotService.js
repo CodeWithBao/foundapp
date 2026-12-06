@@ -126,13 +126,23 @@ export async function sendMessageToChatbot(message, history = []) {
         reply: res.reply,
         isGuardrail: res.is_guardrail || false,
         actionButtons: res.action_buttons || [],
+        degraded: Boolean(res.degraded),
+        degradationReason: res.degradation_reason || null,
       };
     }
   } catch (err) {
-    // Nếu backend chưa bật hoặc timeout, chuyển sang fallback tìm kiếm nghiệp vụ DNTU nội bộ
+    const reason = err.isTimeout ? 'timeout' : err.isNetworkError ? 'network' : err.status ? `http_${err.status}` : 'unknown';
+    return {
+      reply: 'Cú DNTU hiện không thể kết nối dịch vụ hỗ trợ. Tin nhắn của bạn chưa được ghi nhận thành yêu cầu. Vui lòng thử lại hoặc dùng chức năng tìm kiếm bên dưới.',
+      actionButtons: [{ label: 'Xem trang tìm kiếm', path: `/search?search=${encodeURIComponent(message)}` }],
+      degraded: true,
+      degradationReason: reason,
+      errorCategory: 'service_unavailable',
+      recorded: false,
+    };
   }
 
-  // LỚP 3: Fallback tìm kiếm đồ thực tế hoặc hướng dẫn DNTU khi không có AI backend
+  // LỚP 3: Fallback only applies to a successful but empty backend response.
   const lower = message.toLowerCase();
 
   if (lower.includes('ngày mấy') || lower.includes('năm mấy') || lower.includes('năm bao nhiêu') || lower.includes('mấy giờ') || lower.includes('thời gian') || lower.includes('hôm nay')) {
@@ -196,12 +206,15 @@ export async function sendMessageToChatbot(message, history = []) {
         state: 'found',
       };
     }
-  } catch (_) {
-    // ignore
+  } catch {
+    // No local search results are available.
   }
 
   return {
-    reply: `Cú DNTU đã ghi nhận thông tin "${message}". Hiện chưa có món đồ nào trùng khớp hoàn toàn. Bạn có thể mở rộng từ khóa tìm kiếm hoặc chọn danh mục để tra cứu thêm nhé!`,
+    reply: `Cú DNTU chưa tìm thấy món đồ nào trùng khớp hoàn toàn với "${message}". Đây chỉ là kết quả tra cứu, chưa tạo hoặc ghi nhận yêu cầu nhận đồ. Bạn có thể mở rộng từ khóa tìm kiếm nhé!`,
+    degraded: true,
+    degradationReason: 'empty_backend_response',
+    recorded: false,
     actionButtons: [
       { label: 'Chọn danh mục đồ', tab: 'categories' },
       { label: 'Xem trang tìm kiếm', path: `/search?search=${encodeURIComponent(message)}` },

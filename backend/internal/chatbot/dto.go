@@ -18,7 +18,9 @@ type ActionButtonDTO struct {
 }
 
 type ChatResponseDTO struct {
-	Reply         string            `json:"reply"`
-	IsGuardrail   bool              `json:"is_guardrail"`
-	ActionButtons []ActionButtonDTO `json:"action_buttons,omitempty"`
+	Reply             string            `json:"reply"`
+	IsGuardrail       bool              `json:"is_guardrail"`
+	ActionButtons     []ActionButtonDTO `json:"action_buttons,omitempty"`
+	Degraded          bool              `json:"degraded"`
+	DegradationReason string            `json:"degradation_reason,omitempty"`
 }

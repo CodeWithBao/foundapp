@@ -96,7 +96,13 @@ func (s *chatbotService) SendMessage(ctx context.Context, req ChatRequestDTO) (*
 	return s.callGemini(ctx, apiKey, req)
 }
 
-func (s *chatbotService) generateRuleBasedFallback(message string, clientTime string) *ChatResponseDTO {
+func (s *chatbotService) generateRuleBasedFallback(message string, clientTime string) (response *ChatResponseDTO) {
+	defer func() {
+		if response != nil {
+			response.Degraded = true
+			response.DegradationReason = "rule_based_fallback"
+		}
+	}()
 	lower := strings.ToLower(message)
 	loc := time.FixedZone("Asia/Ho_Chi_Minh", 7*3600)
 	now := time.Now().In(loc)

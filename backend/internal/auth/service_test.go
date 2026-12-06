@@ -2,6 +2,7 @@ package auth
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"unifind-dntu/internal/models"
@@ -37,6 +38,15 @@ func (m *mockUserRepo) FindByEmail(email string) (*models.User, error) {
 		return nil, errors.New("User not found")
 	}
 	return u, nil
+}
+
+func (m *mockUserRepo) FindByEmailOrStudentID(identifier string) (*models.User, error) {
+	for _, user := range m.users {
+		if strings.EqualFold(user.Email, identifier) || strings.EqualFold(user.StudentID, identifier) {
+			return user, nil
+		}
+	}
+	return nil, errors.New("User not found")
 }
 
 func (m *mockUserRepo) FindByGoogleSub(googleSub string) (*models.User, error) {
@@ -124,6 +134,37 @@ func TestAuthService_Login_Success(t *testing.T) {
 	}
 	if res.Token == "" {
 		t.Errorf("Expected valid token")
+	}
+}
+
+func TestAuthService_Login_StudentID_Success(t *testing.T) {
+	repo := newMockUserRepo()
+	service := NewAuthService(repo)
+	hashedPassword, _ := bcrypt.GenerateFromPassword([]byte("secret123"), bcrypt.DefaultCost)
+	_ = repo.Create(&models.User{
+		Email: "student@dntu.edu.vn", StudentID: "2310123456", PasswordHash: string(hashedPassword),
+		Role: models.RoleUser, Status: "ACTIVE",
+	})
+
+	res, err := service.Login(LoginDTO{Email: " 2310123456 ", Password: "secret123"})
+	if err != nil || res.User.Email != "student@dntu.edu.vn" {
+		t.Fatalf("expected MSSV login success, response=%v error=%v", res, err)
+	}
+}
+
+func TestAuthService_Login_EnumerationSafeErrors(t *testing.T) {
+	repo := newMockUserRepo()
+	service := NewAuthService(repo)
+	hashedPassword, _ := bcrypt.GenerateFromPassword([]byte("secret123"), bcrypt.DefaultCost)
+	_ = repo.Create(&models.User{Email: "local@dntu.edu.vn", PasswordHash: string(hashedPassword), Role: models.RoleUser, Status: "ACTIVE"})
+	_ = repo.Create(&models.User{Email: "google@dntu.edu.vn", AuthProvider: "GOOGLE", Role: models.RoleUser, Status: "ACTIVE"})
+	_ = repo.Create(&models.User{Email: "banned@dntu.edu.vn", PasswordHash: string(hashedPassword), Role: models.RoleUser, Status: "BANNED"})
+
+	for _, identifier := range []string{"missing@dntu.edu.vn", "local@dntu.edu.vn", "google@dntu.edu.vn", "banned@dntu.edu.vn"} {
+		_, err := service.Login(LoginDTO{Email: identifier, Password: "wrong"})
+		if !errors.Is(err, ErrInvalidCredentials) {
+			t.Errorf("identifier %q leaked a distinct error: %v", identifier, err)
+		}
 	}
 }
 

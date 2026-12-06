@@ -1,44 +1,51 @@
 import { STORAGE_KEYS } from '../constants';
 import storageService from './storageService';
 import apiClient, { withFallback } from './apiClient';
+import { beginAuthAttempt, clearSession, isLatestAuthAttempt, normalizeUser, persistSession, readSession } from './authSession';
 
 const delay = (ms = 300) => new Promise(r => setTimeout(r, ms));
 
+function normalizePayload(data = {}) {
+  const payload = { ...data };
+  if (payload.student_id === undefined && payload.studentId !== undefined) payload.student_id = payload.studentId;
+  delete payload.studentId;
+  return payload;
+}
+
 const authService = {
-  async login(email, password) {
+  async login(identifier, password, remember = false) {
+    const attempt = beginAuthAttempt();
     return withFallback(
       async () => {
-        const data = await apiClient.post('/auth/login', { email, password });
-        if (data.token) {
-          localStorage.setItem('token', data.token);
-        }
-        const user = data.user || data;
-        storageService.set(STORAGE_KEYS.CURRENT_USER, user);
-        return user;
+        const data = await apiClient.post('/auth/login', { email: identifier, password });
+        const user = normalizeUser(data.user || data);
+        persistSession({ token: data.token, user }, remember, attempt);
+        return isLatestAuthAttempt(attempt) ? user : null;
       },
       async () => {
         await delay();
         const users = storageService.get(STORAGE_KEYS.USERS) || [];
-        const user = users.find(u => u.email === email && u.password === password);
-        if (!user) throw new Error('Email hoặc mật khẩu không đúng');
-        if (user.status === 'blocked') throw new Error('Tài khoản đã bị khóa');
+        const normalizedIdentifier = identifier.trim().toLowerCase();
+        const user = users.find(u =>
+          (u.email?.toLowerCase() === normalizedIdentifier || u.studentId?.toLowerCase() === normalizedIdentifier) &&
+          u.password === password
+        );
+        if (!user || user.status === 'blocked') throw new Error('Email/MSSV hoặc mật khẩu không đúng');
         const { password: _, ...safeUser } = user;
-        storageService.set(STORAGE_KEYS.CURRENT_USER, safeUser);
-        return safeUser;
+        persistSession({ user: safeUser }, remember, attempt);
+        return isLatestAuthAttempt(attempt) ? normalizeUser(safeUser) : null;
       }
     );
   },
 
-  async googleLogin(idToken) {
+  async googleLogin(idToken, remember = false) {
+    const attempt = beginAuthAttempt();
     return withFallback(
       async () => {
-        const data = await apiClient.post('/auth/google', { credential: idToken, id_token: idToken });
-        if (data.token) {
-          localStorage.setItem('token', data.token);
-        }
-        const user = data.user || data;
-        storageService.set(STORAGE_KEYS.CURRENT_USER, user);
-        return user;
+        const data = await apiClient.post('/auth/google', { credential: idToken });
+        const user = normalizeUser(data.user || data);
+        persistSession({ token: data.token, user }, remember, attempt);
+        return isLatestAuthAttempt(attempt) ? user : null;
       },
       async () => {
         await delay();
@@ -50,11 +57,11 @@ const authService = {
   async register(data) {
     return withFallback(
       async () => {
-        const res = await apiClient.post('/auth/register', data);
+        const res = await apiClient.post('/auth/register', normalizePayload(data));
         if (res.token) {
           localStorage.setItem('token', res.token);
         }
-        const user = res.user || res;
+        const user = normalizeUser(res.user || res);
         storageService.set(STORAGE_KEYS.CURRENT_USER, user);
         return user;
       },
@@ -84,21 +91,20 @@ const authService = {
   },
 
   logout() {
-    localStorage.removeItem('token');
-    storageService.remove(STORAGE_KEYS.CURRENT_USER);
+    clearSession();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('unifind:data-changed'));
     }
   },
 
   getCurrentUser() {
-    return storageService.get(STORAGE_KEYS.CURRENT_USER);
+    return readSession();
   },
 
   async updateProfile(userId, data) {
     return withFallback(
       async () => {
-        const user = await apiClient.put('/users/profile', data);
+        const user = normalizeUser(await apiClient.put('/users/profile', normalizePayload(data)));
         storageService.set(STORAGE_KEYS.CURRENT_USER, user);
         return user;
       },

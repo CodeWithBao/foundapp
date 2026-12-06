@@ -3,8 +3,6 @@ import { Link } from 'react-router-dom';
 import { Package, CheckCircle2, XCircle, MapPin, Check, ExternalLink } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import claimService from '../../services/claimService';
-import { CLAIM_STATUS_CONFIG, STORAGE_KEYS } from '../../constants';
-import storageService from '../../services/storageService';
 import EmptyState from '../../components/common/EmptyState';
 import Tabs from '../../components/common/Tabs';
 import PageHeader from '../../components/common/PageHeader';
@@ -13,7 +11,6 @@ import { formatRelative } from '../../utils';
 import { toast } from 'sonner';
 import Button from '../../components/common/Button';
 
-// PENDING → UNDER_REVIEW → APPROVED → READY_FOR_HANDOVER → COMPLETED
 const TIMELINE_STEPS = [
   { id: 'PENDING', label: 'Tạo yêu cầu' },
   { id: 'UNDER_REVIEW', label: 'Đang xem xét' },
@@ -36,12 +33,8 @@ export default function MyClaimsPage() {
     setLoading(true);
     try {
       const data = await claimService.getClaims({ claimantId: user.id });
-      const items = storageService.get(STORAGE_KEYS.ITEMS) || [];
-      const enriched = data.map(c => ({
-        ...c,
-        item: items.find(i => i.id === c.itemId),
-      }));
-      setClaims(enriched);
+      // The API embeds the authoritative item snapshot; never overwrite it with browser demo data.
+      setClaims(data);
     } catch (err) {
       toast.error(err.message || 'Không thể tải danh sách yêu cầu');
     } finally {

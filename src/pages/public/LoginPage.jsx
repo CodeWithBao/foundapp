@@ -1,13 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { Eye, EyeOff, Lock, Mail, ShieldAlert, User, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail, ShieldAlert, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import Button from '../../components/common/Button';
 import Input from '../../components/common/Input';
 import DNTULogo from '../../components/common/DNTULogo';
 import { toast } from 'sonner';
-import { ROLES, STORAGE_KEYS } from '../../constants';
-import storageService from '../../services/storageService';
+import { ROLES } from '../../constants';
 
 export default function LoginPage() {
   const { login, googleLogin } = useAuth();
@@ -29,6 +28,11 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const googleBtnRef = useRef(null);
+  const rememberMeRef = useRef(false);
+
+  useEffect(() => {
+    rememberMeRef.current = rememberMe;
+  }, [rememberMe]);
 
   const handleAuthSuccess = (user) => {
     setSuccessMessage(`Đăng nhập thành công. Xin chào, ${user.name}!`);
@@ -53,8 +57,8 @@ export default function LoginPage() {
     setError('');
     setSuccessMessage('');
     try {
-      const user = await googleLogin(response.credential);
-      handleAuthSuccess(user);
+      const user = await googleLogin(response.credential, rememberMeRef.current);
+      if (user) handleAuthSuccess(user);
     } catch (err) {
       if (err.status === 409 || err.code === 'ACCOUNT_ALREADY_EXISTS' || err.message?.includes('ACCOUNT_ALREADY_EXISTS')) {
         const msg = 'Tài khoản email này đã được đăng ký bằng mật khẩu. Vui lòng đăng nhập bằng Email và Mật khẩu.';
@@ -103,17 +107,9 @@ export default function LoginPage() {
     setError('');
     setSuccessMessage('');
     try {
-      let targetEmail = emailToLogin.trim();
-      if (!targetEmail.includes('@')) {
-        const users = storageService.get(STORAGE_KEYS.USERS) || [];
-        const found = users.find(u => u.studentId?.toLowerCase() === targetEmail.toLowerCase());
-        if (found) {
-          targetEmail = found.email;
-        }
-      }
-
-      const user = await login(targetEmail, passwordToLogin);
-      handleAuthSuccess(user);
+      const identifier = emailToLogin.trim();
+      const user = await login(identifier, passwordToLogin, rememberMe);
+      if (user) handleAuthSuccess(user);
     } catch (err) {
       const msg = err.message || 'Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.';
       setError(msg);
@@ -130,26 +126,6 @@ export default function LoginPage() {
       return;
     }
     handleLoginSubmit(accountInput, password);
-  };
-
-  const handleQuickLogin = (email, roleName) => {
-    if (loading) return;
-    setAccountInput(email);
-    setPassword('123456');
-    toast.info(`Đang đăng nhập nhanh bằng tài khoản ${roleName}...`);
-    handleLoginSubmit(email, '123456');
-  };
-
-  const handleGoogleBtnClick = () => {
-    if (loading) return;
-    if (window.google?.accounts?.id) {
-      window.google.accounts.id.prompt();
-    } else {
-      const token = prompt('Nhập Google ID Token để thử nghiệm đăng nhập (hoặc bấm OK để tiếp tục):');
-      if (token) {
-        handleGoogleCallback({ credential: token });
-      }
-    }
   };
 
   return (
@@ -223,7 +199,7 @@ export default function LoginPage() {
               type="text" 
               value={accountInput} 
               onChange={e => setAccountInput(e.target.value)} 
-              placeholder="user@dntu.edu.vn hoặc SV20210001"
+              placeholder="email@dntu.edu.vn hoặc MSSV"
               icon={Mail}
               required
             />
@@ -284,41 +260,6 @@ export default function LoginPage() {
               </div>
             )}
           </form>
-
-          {/* Quick Login Chips (Demo accounts) */}
-          <div className="surface p-4 space-y-2.5">
-            <p className="label-micro text-[#8C95A3]">
-              Tài khoản trải nghiệm nhanh (Demo)
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              <button 
-                type="button"
-                onClick={() => handleQuickLogin('user@dntu.edu.vn', 'Sinh viên')}
-                className="p-2.5 bg-red-50/60 border border-red-200/70 hover:bg-red-100/70 rounded-xl text-xs font-medium text-[#AD222B] flex flex-col items-center justify-center gap-1 transition-all hover:-translate-y-0.5"
-              >
-                <User className="w-4 h-4 text-[#AD222B]" />
-                <span className="font-semibold">Sinh viên</span>
-              </button>
-
-              <button 
-                type="button"
-                onClick={() => handleQuickLogin('staff@dntu.edu.vn', 'Nhân viên')}
-                className="p-2.5 bg-amber-50/60 border border-amber-200/70 hover:bg-amber-100/70 rounded-xl text-xs font-medium text-amber-800 flex flex-col items-center justify-center gap-1 transition-all hover:-translate-y-0.5"
-              >
-                <ShieldCheck className="w-4 h-4 text-amber-700" />
-                <span className="font-semibold">Cán bộ</span>
-              </button>
-
-              <button 
-                type="button"
-                onClick={() => handleQuickLogin('admin@dntu.edu.vn', 'Admin')}
-                className="p-2.5 bg-purple-50/60 border border-purple-200/70 hover:bg-purple-100/70 rounded-xl text-xs font-medium text-purple-800 flex flex-col items-center justify-center gap-1 transition-all hover:-translate-y-0.5"
-              >
-                <ShieldAlert className="w-4 h-4 text-purple-700" />
-                <span className="font-semibold">Quản trị</span>
-              </button>
-            </div>
-          </div>
 
           <p className="text-center text-sm text-[#5B6574]">
             Chưa có tài khoản?{' '}

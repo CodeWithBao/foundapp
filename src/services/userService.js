@@ -26,7 +26,7 @@ const userService = {
           const s = filters.search.toLowerCase();
           users = users.filter(u => u.name.toLowerCase().includes(s) || u.email.toLowerCase().includes(s));
         }
-        return users.map(({ password, ...u }) => u);
+        return users.map(({ password: _password, ...u }) => u);
       }
     );
   },
@@ -41,7 +41,7 @@ const userService = {
         const users = storageService.get(STORAGE_KEYS.USERS) || [];
         const user = users.find(u => u.id === id);
         if (!user) throw new Error('User not found');
-        const { password, ...safeUser } = user;
+        const { password: _password, ...safeUser } = user;
         return safeUser;
       }
     );
@@ -100,21 +100,6 @@ const userService = {
         users[idx].role = newRole;
         storageService.set(STORAGE_KEYS.USERS, users);
         return users[idx];
-      }
-    );
-  },
-
-  async resetPassword(id) {
-    return withFallback(
-      async () => apiClient.put(`/admin/users/${id}/reset-password`),
-      async () => {
-        await delay();
-        const users = storageService.get(STORAGE_KEYS.USERS) || [];
-        const idx = users.findIndex(u => u.id === id);
-        if (idx === -1) throw new Error('User not found');
-        users[idx].password = '123456';
-        storageService.set(STORAGE_KEYS.USERS, users);
-        return { success: true };
       }
     );
   },
