@@ -82,6 +82,12 @@ async function fixture() {
 
 const base = '/api/v1/admin';
 
+test('Google-authenticated admin sessions are rejected by the backend', async () => {
+  const f = await fixture();
+  f.people.admin = { ...f.people.admin, provider: 'google.com' };
+  assert.equal((await f.call('GET', `${base}/users`, 'admin')).status, 403);
+});
+
 test('independent roles, private account projections, filters and audit history', async () => {
   const f = await fixture();
   assert.equal((await f.call('GET', `${base}/users`, 'staff')).status, 403);

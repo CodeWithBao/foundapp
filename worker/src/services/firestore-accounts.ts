@@ -14,6 +14,9 @@ function current(account: AccountRow, identity: Identity) {
       normalizeAccountEmail(account.email) !== normalizeAccountEmail(identity.email) || identity.authenticatedAt <= account.auth_revoked_at) {
     throw invalidSession();
   }
+  if (account.role === 'ADMIN' && identity.provider !== 'password') {
+    throw new HttpError(403, 'ADMIN_PASSWORD_REQUIRED', 'Tài khoản quản trị phải đăng nhập bằng email và mật khẩu.');
+  }
   return { ...account, role: account.role };
 }
 
