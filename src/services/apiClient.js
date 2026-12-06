@@ -3,16 +3,7 @@ const BASE_URL = (typeof rawBase === 'string' && rawBase.startsWith('http')) ? '
 const DEFAULT_TIMEOUT = 5000;
 
 export function getAuthToken() {
-  let token = localStorage.getItem('token');
-  if (!token) {
-    try {
-      const currentUser = JSON.parse(localStorage.getItem('unifind_current_user') || '{}');
-      token = currentUser?.token;
-    } catch {
-      token = null;
-    }
-  }
-  return token;
+  return sessionStorage.getItem('token') || localStorage.getItem('token');
 }
 
 export async function apiFetch(endpoint, options = {}) {

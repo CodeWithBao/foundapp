@@ -51,7 +51,7 @@ export const mockItems = [
     id: 'P001', title: 'Ví da màu đen', category: 'Ví / Bóp', type: 'LOST', status: 'LOST',
     location: 'Thư viện', date: '2026-09-12', description: 'Ví da màu đen, bên trong có thẻ sinh viên và một số giấy tờ cá nhân. Ví hiệu Montblanc, có khắc tên chủ sở hữu bên trong.',
     color: 'Đen', brand: 'Montblanc', distinguishing: 'Có khắc tên "Nguyễn Văn An" bên trong',
-    images: [IMG.wallet1], userId: 'U001', views: 45, contactPhone: '0901234567', contactEmail: 'user@dntu.edu.vn', showContact: true, createdAt: '2026-09-12T08:30:00Z',
+    images: [IMG.wallet1], userId: 'U001', views: 45, contactPhone: '0901234567', contactEmail: '', showContact: true, createdAt: '2026-09-12T08:30:00Z',
   },
   {
     id: 'P002', title: 'Tai nghe AirPods Pro', category: 'Tai nghe', type: 'FOUND', status: 'FOUND',

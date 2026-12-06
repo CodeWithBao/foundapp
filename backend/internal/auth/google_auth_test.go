@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"unifind-dntu/internal/auth"
@@ -47,6 +48,15 @@ func (m *MockUserRepository) Create(user *models.User) error {
 func (m *MockUserRepository) FindByEmail(email string) (*models.User, error) {
 	if u, ok := m.usersByEmail[email]; ok {
 		return u, nil
+	}
+	return nil, errors.New("user not found")
+}
+
+func (m *MockUserRepository) FindByEmailOrStudentID(identifier string) (*models.User, error) {
+	for _, user := range m.usersByEmail {
+		if strings.EqualFold(user.Email, identifier) || strings.EqualFold(user.StudentID, identifier) {
+			return user, nil
+		}
 	}
 	return nil, errors.New("user not found")
 }

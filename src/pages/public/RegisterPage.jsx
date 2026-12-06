@@ -149,7 +149,7 @@ export default function RegisterPage() {
               value={form.email} 
               onChange={e => setField('email', e.target.value)} 
               error={errors.email} 
-              placeholder="user@dntu.edu.vn" 
+              placeholder="email@dntu.edu.vn"
               icon={Mail}
             />
 

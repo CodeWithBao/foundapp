@@ -14,15 +14,15 @@ export function AuthProvider({ children }) {
     setLoading(false);
   }, []);
 
-  const login = useCallback(async (email, password) => {
-    const u = await authService.login(email, password);
-    setUser(u);
+  const login = useCallback(async (identifier, password, remember = false) => {
+    const u = await authService.login(identifier, password, remember);
+    if (u) setUser(u);
     return u;
   }, []);
 
-  const googleLogin = useCallback(async (idToken) => {
-    const u = await authService.googleLogin(idToken);
-    setUser(u);
+  const googleLogin = useCallback(async (idToken, remember = false) => {
+    const u = await authService.googleLogin(idToken, remember);
+    if (u) setUser(u);
     return u;
   }, []);
 

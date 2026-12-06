@@ -115,7 +115,7 @@ function SidebarContent({ onClose, user, handleLogout }) {
               {user?.fullName || user?.name || 'Administrator'}
             </p>
             <p className="text-[12px] text-white/70 truncate leading-tight mt-[3px]">
-              {user?.email || 'admin@dntu.edu.vn'}
+              {user?.email || 'Chưa có email'}
             </p>
           </div>
         </div>

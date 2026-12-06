@@ -1,5 +1,4 @@
 import { STORAGE_KEYS } from '../constants';
-import { mockUsers } from '../data/users';
 import { mockItems } from '../data/items';
 import { mockClaims } from '../data/claims';
 import { mockCategories } from '../data/categories';
@@ -31,7 +30,8 @@ const storageService = {
   },
 
   seed() {
-    this.set(STORAGE_KEYS.USERS, mockUsers);
+    // Demo users are intentionally not shipped; create accounts through the registration flow.
+    this.set(STORAGE_KEYS.USERS, []);
     this.set(STORAGE_KEYS.ITEMS, mockItems);
     this.set(STORAGE_KEYS.CLAIMS, mockClaims);
     this.set(STORAGE_KEYS.CATEGORIES, mockCategories);

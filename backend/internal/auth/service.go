@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 
 	"unifind-dntu/internal/models"
 	"unifind-dntu/pkg/googleauth"
@@ -12,7 +13,13 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-var ErrAccountAlreadyExists = errors.New("ACCOUNT_ALREADY_EXISTS")
+var (
+	ErrAccountAlreadyExists = errors.New("ACCOUNT_ALREADY_EXISTS")
+	ErrInvalidCredentials   = errors.New("Invalid email/student ID or password")
+)
+
+// A valid bcrypt hash is checked when no account exists to reduce identifier-enumeration timing signals.
+const dummyPasswordHash = "$2a$10$7EqJtq98hPqEX7fNZaFWoO5uR7W2Z6ZKzS5gYVYQ4n8KjV8jQbM1e"
 
 type AuthService interface {
 	Login(dto LoginDTO) (*AuthResponseDTO, error)
@@ -42,21 +49,20 @@ func NewAuthServiceWithVerifier(userRepo UserRepository, verifier googleauth.Tok
 }
 
 func (s *authService) Login(dto LoginDTO) (*AuthResponseDTO, error) {
-	user, err := s.userRepo.FindByEmail(dto.Email)
-	if err != nil {
-		return nil, errors.New("Invalid email or password")
+	identifier := strings.TrimSpace(dto.Email)
+	user, err := s.userRepo.FindByEmailOrStudentID(identifier)
+	if err != nil || user == nil {
+		_ = bcrypt.CompareHashAndPassword([]byte(dummyPasswordHash), []byte(dto.Password))
+		return nil, ErrInvalidCredentials
 	}
 
-	if user.PasswordHash == "" {
-		return nil, errors.New("This account is registered via Google sign-in. Please log in with Google.")
-	}
-
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(dto.Password)); err != nil {
-		return nil, errors.New("Invalid email or password")
+	// Keep account existence, provider and status private on the password endpoint.
+	if user.PasswordHash == "" || bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(dto.Password)) != nil {
+		return nil, ErrInvalidCredentials
 	}
 
 	if user.Status == "INACTIVE" || user.Status == "BANNED" {
-		return nil, errors.New("Account is deactivated or banned")
+		return nil, ErrInvalidCredentials
 	}
 
 	token, err := jwt.GenerateToken(user)
