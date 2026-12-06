@@ -13,8 +13,16 @@ function optionalBearer(request: Request) {
 }
 
 export async function handlePostgresItems(request: Request, path: string, db: PostgresDatabase, env: PostgresAuthEnv) {
-  if (path !== '/api/v1/items' && !/^\/api\/v1\/items\/\d+$/.test(path)) return undefined;
+  if (path !== '/api/v1/items' && path !== '/api/v1/items/user/me' && !/^\/api\/v1\/items\/\d+$/.test(path)) return undefined;
   try {
+    const bearer = optionalBearer(request);
+    const actor = bearer ? await verifyPostgresToken(db, bearer, env) : null;
+    if (path === '/api/v1/items/user/me') {
+      if (!actor) throw new HttpError(401, 'INVALID_SESSION', 'Thiếu phiên đăng nhập.');
+      if (request.method !== 'GET') throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'Phương thức không được hỗ trợ.');
+      const result = await db.query(`SELECT ${itemReturningColumns} FROM items WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC, id DESC`, [actor.account.id]);
+      return success(result.rows);
+    }
     const id = path === '/api/v1/items' ? null : identifier(path.split('/').pop()!);
     if (request.method === 'GET') {
       if (id !== null) {
@@ -39,15 +47,28 @@ export async function handlePostgresItems(request: Request, path: string, db: Po
       return success({ items: rows.rows, total: Number(count.rows[0]?.count ?? 0), page, limit });
     }
     if (request.method === 'POST' && id === null) {
-      const bearer = optionalBearer(request);
-      if (!bearer) throw new HttpError(401, 'INVALID_SESSION', 'Thiếu phiên đăng nhập.');
-      const actor = await verifyPostgresToken(db, bearer, env);
+      if (!actor) throw new HttpError(401, 'INVALID_SESSION', 'Thiếu phiên đăng nhập.');
       const body = await jsonObject(request);
       const title = field(body.title, 255, true);
       const type = field(body.type, 20, true);
       if (!['LOST', 'FOUND'].includes(type)) throw new HttpError(400, 'INVALID_REQUEST', 'Loại vật phẩm không hợp lệ.');
       const result = await db.query(`INSERT INTO items (client_request_id, title, type, category_id, location_id, date, time, description, color, brand, distinct_features, status, user_id, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $3, $12, NOW(), NOW()) RETURNING ${itemReturningColumns}`, [body.client_request_id ?? null, title, type, identifier(String(body.category_id)), identifier(String(body.location_id)), field(body.date, 20), field(body.time, 20), field(body.description, 5000), field(body.color, 50), field(body.brand, 100), field(body.distinct_features, 5000), actor.account.id]);
       return success(result.rows[0], 201);
+    }
+    if ((request.method === 'PUT' || request.method === 'DELETE') && id !== null) {
+      if (!actor) throw new HttpError(401, 'INVALID_SESSION', 'Thiếu phiên đăng nhập.');
+      const current = await db.query<{ user_id: number; is_locked: boolean }>('SELECT user_id, is_locked FROM items WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const row = current.rows[0];
+      if (!row) throw new HttpError(404, 'ITEM_NOT_FOUND', 'Vật phẩm không tồn tại.');
+      if (row.user_id !== actor.account.id && actor.account.role !== 'STAFF' && actor.account.role !== 'ADMIN') throw new HttpError(403, 'FORBIDDEN', 'Bạn không có quyền sửa vật phẩm này.');
+      if (row.is_locked) throw new HttpError(409, 'ITEM_LOCKED', 'Vật phẩm đang được xử lý và không thể thay đổi.');
+      if (request.method === 'DELETE') {
+        await db.query('UPDATE items SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL', [id]);
+        return success(null);
+      }
+      const body = await jsonObject(request);
+      const result = await db.query(`UPDATE items SET title = $1, category_id = $2, location_id = $3, date = $4, time = $5, description = $6, color = $7, brand = $8, distinct_features = $9, image_fingerprint = $10, current_storage_location = $11, custody_status = $12, status = COALESCE(NULLIF($13, ''), status), updated_at = NOW() WHERE id = $14 AND deleted_at IS NULL RETURNING ${itemReturningColumns}`, [field(body.title, 255, true), identifier(String(body.category_id)), identifier(String(body.location_id)), field(body.date, 20), field(body.time, 20), field(body.description, 5000), field(body.color, 50), field(body.brand, 100), field(body.distinct_features, 5000), field(body.image_fingerprint, 128), field(body.current_storage_location, 255), field(body.custody_status, 50), field(body.status, 30), id]);
+      return success(result.rows[0]);
     }
     throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'Phương thức không được hỗ trợ.');
   } catch (error) {
