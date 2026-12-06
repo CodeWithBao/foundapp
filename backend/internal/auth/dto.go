@@ -25,6 +25,15 @@ type ChangePasswordDTO struct {
 	NewPassword string `json:"new_password" binding:"required,min=6"`
 }
 
+type PasswordResetRequestDTO struct {
+	Email string `json:"email" binding:"required,email"`
+}
+
+type PasswordResetConfirmDTO struct {
+	Token       string `json:"token" binding:"required,len=43"`
+	NewPassword string `json:"new_password" binding:"required,min=12,max=72"`
+}
+
 type AuthResponseDTO struct {
 	Token string      `json:"token"`
 	User  models.User `json:"user"`

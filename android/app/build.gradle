@@ -2,6 +2,12 @@ plugins {
     id 'com.android.application'
 }
 
+// Public Web OAuth client ID for the Firebase project (not the Android client ID or a secret).
+def googleWebClientId = providers.gradleProperty('unifindGoogleWebClientId').orElse('').get()
+if (googleWebClientId && !(googleWebClientId ==~ /[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com/)) {
+    throw new GradleException('unifindGoogleWebClientId must be a public Google Web OAuth client ID')
+}
+
 android {
     namespace 'vn.edu.dntu.unifind'
     compileSdk 35
@@ -13,9 +19,17 @@ android {
         versionCode 1
         versionName '1.0.0'
         buildConfigField 'String', 'APP_URL', '"https://unifind-dntu.pages.dev"'
+        buildConfigField 'String', 'GOOGLE_WEB_CLIENT_ID', '"' + googleWebClientId + '"'
     }
 
     buildFeatures {
         buildConfig true
     }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.credentials:credentials:1.5.0'
+    implementation 'androidx.credentials:credentials-play-services-auth:1.5.0'
+    implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'
 }

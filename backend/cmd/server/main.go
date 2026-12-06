@@ -11,6 +11,7 @@ import (
 	"unifind-dntu/internal/chatbot"
 	"unifind-dntu/internal/claim"
 	"unifind-dntu/internal/database"
+	"unifind-dntu/internal/health"
 	"unifind-dntu/internal/item"
 	"unifind-dntu/internal/location"
 	"unifind-dntu/internal/matching"
@@ -20,16 +21,24 @@ import (
 	"unifind-dntu/internal/patterns/facade"
 	"unifind-dntu/internal/patterns/observer"
 	"unifind-dntu/internal/report"
+	"unifind-dntu/internal/saveditem"
+	"unifind-dntu/internal/statistics"
+	"unifind-dntu/internal/ticket"
 	"unifind-dntu/internal/upload"
 	"unifind-dntu/internal/user"
 
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
+	"gorm.io/gorm"
 )
 
 func main() {
 	if err := godotenv.Load(); err != nil {
 		log.Println("[INFO] No .env file found or error loading, using system environment variables")
+	}
+
+	if os.Getenv("HA_MODE") == "true" && len(os.Getenv("JWT_SECRET")) < 32 {
+		log.Fatal("[HA] Explicit shared JWT_SECRET of at least 32 bytes required")
 	}
 
 	// Fail-fast security validation
@@ -40,9 +49,28 @@ func main() {
 		log.Println("[SECURITY] Proxy security enabled with X-Origin-Secret validation")
 	}
 
+	if err := database.ValidateRuntimeConfig(); err != nil {
+		log.Fatal(err)
+	}
 	db := database.InitDB()
-	database.SeedData(db)
+	if database.StartupEnabled("DB_SEED") {
+		database.SeedData(db)
+	}
 
+	r, closeRouter := newRouter(db)
+	defer closeRouter()
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+
+	log.Printf("[SERVER] Starting UniFind DNTU Backend on port %s...", port)
+	if err := r.Run(":" + port); err != nil {
+		log.Fatalf("[SERVER Fatal] Failed to start server: %v", err)
+	}
+}
+
+func newRouter(db *gorm.DB) (*gin.Engine, func()) {
 	// Setup Observer Subject and Notification Observer
 	notifier := &observer.Subject{}
 	notifObserver := observer.NewNotificationObserver(db)
@@ -97,30 +125,34 @@ func main() {
 	chatService := chat.NewService(chatRepo)
 	chatHandler := chat.NewHandler(chatService)
 
-	r := gin.Default()
+	r := gin.New()
+	r.Use(middleware.SafeRequestLog(log.Writer()), middleware.SafeRecovery())
 	r.MaxMultipartMemory = 12 << 20
 	r.Use(middleware.CORSMiddleware())
 
-	healthHandler := func(c *gin.Context) {
-		dbStatus := "ok"
-		if sqlDB, err := db.DB(); err != nil || sqlDB.Ping() != nil {
-			dbStatus = "unavailable"
-		}
-		c.JSON(200, gin.H{
-			"status":  "ok",
-			"db":      dbStatus,
-			"service": "UniFind DNTU Backend",
-		})
+	r.SetTrustedProxies(nil)
+	for _, path := range []string{"/health", "/api/health", "/ready", "/api/ready"} {
+		r.GET(path, middleware.ProxySecretMiddleware(), health.Handler(db))
 	}
-	r.GET("/health", healthHandler)
-	r.GET("/api/health", healthHandler)
 
 	apiV1 := r.Group("/api/v1")
 	apiV1.Use(middleware.ProxySecretMiddleware())
-	authMiddleware := middleware.AuthRequired()
-	requireStaff := middleware.RequireRole(models.RoleStaff, models.RoleAdmin)
-	requireStaffOrAdmin := middleware.RequireRole(models.RoleStaff, models.RoleAdmin)
+	apiV1.Use(func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
+		c.Next()
+	})
+	statisticsHandler := statistics.NewHandler(db)
+	statisticsHandler.RegisterRoutes(apiV1)
+	authMiddleware := middleware.AuthRequired(db)
+	apiV1.GET("/admin/failover/authorize", authMiddleware, middleware.RequirePermission(models.PermissionSystemConfigure), func(c *gin.Context) {
+		c.JSON(200, gin.H{"data": gin.H{"authorized": true, "permission": "system.configure", "user_id": c.GetUint("user_id")}})
+	})
+	apiV1.GET("/admin/server-status", authMiddleware, middleware.RequirePermission(models.PermissionSystemConfigure), func(c *gin.Context) { c.JSON(503, gin.H{"error": "Gateway registry unavailable"}) })
+	requireStaff := middleware.RequirePermission(models.PermissionClaimsReview)
+	requireDirectory := middleware.RequireRole(models.RoleStaff, models.RoleAdmin)
+	requireSystem := middleware.RequirePermission(models.PermissionSystemConfigure)
 	requireAdmin := middleware.RequireRole(models.RoleAdmin)
+	requireModeration := middleware.RequirePermission(models.PermissionContentModerate)
 
 	// Rate limiters for security against brute-force & spam
 	authRateLimit := middleware.RateLimitMiddleware(10, 10)
@@ -129,26 +161,20 @@ func main() {
 	chatMessageRateLimit := middleware.RateLimitMiddleware(60, 60)
 
 	authHandler.RegisterRoutes(apiV1, authMiddleware, authRateLimit)
-	userHandler.RegisterRoutes(apiV1, authMiddleware, requireStaffOrAdmin)
-	itemHandler.RegisterRoutes(apiV1, authMiddleware, createItemRateLimit, middleware.OptionalAuth())
+	userHandler.RegisterRoutes(apiV1, authMiddleware, requireDirectory)
+	itemHandler.RegisterRoutes(apiV1, authMiddleware, createItemRateLimit, middleware.OptionalAuth(db))
 	uploadHandler.RegisterRoutes(apiV1, authMiddleware, uploadImageRateLimit)
 	claimHandler.RegisterRoutes(apiV1, authMiddleware, requireStaff)
 	matchingHandler.RegisterRoutes(apiV1, authMiddleware)
 	notifHandler.RegisterRoutes(apiV1, authMiddleware)
-	catHandler.RegisterRoutes(apiV1, authMiddleware, requireStaffOrAdmin)
-	locHandler.RegisterRoutes(apiV1, authMiddleware, requireStaffOrAdmin)
+	ticket.NewHandler(db).RegisterRoutes(apiV1, authMiddleware)
+	saveditem.NewHandler(db).RegisterRoutes(apiV1, authMiddleware)
+	catHandler.RegisterRoutes(apiV1, authMiddleware, requireSystem)
+	locHandler.RegisterRoutes(apiV1, authMiddleware, requireSystem)
 	adminHandler.RegisterRoutes(apiV1, authMiddleware, requireAdmin)
-	reportHandler.RegisterRoutes(apiV1, authMiddleware, requireAdmin)
+	reportHandler.RegisterRoutes(apiV1, authMiddleware, requireModeration)
 	chatHandler.RegisterRoutes(apiV1, authMiddleware, chatMessageRateLimit)
-	chatbotHandler.RegisterRoutes(apiV1, middleware.OptionalAuth())
+	chatbotHandler.RegisterRoutes(apiV1, middleware.OptionalAuth(db))
 
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
-	}
-
-	log.Printf("[SERVER] Starting UniFind DNTU Backend on port %s...", port)
-	if err := r.Run(":" + port); err != nil {
-		log.Fatalf("[SERVER Fatal] Failed to start server: %v", err)
-	}
+	return r, statisticsHandler.Close
 }

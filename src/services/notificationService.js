@@ -1,11 +1,15 @@
 import { STORAGE_KEYS } from '../constants';
 import storageService from './storageService';
-import apiClient, { withFallback } from './apiClient';
+import apiClient, { getAuthSessionKey } from './apiClient';
+// Persisted API only: never report browser demo data as a successful server operation.
+const withFallback = api => api();
 
 const delay = (ms = 300) => new Promise(r => setTimeout(r, ms));
 
-const notifyDataChanged = () => {
-  if (typeof window !== 'undefined') window.dispatchEvent(new Event('unifind:data-changed'));
+const notifyDataChanged = (account, detail) => {
+  if (typeof window !== 'undefined' && account === getAuthSessionKey()) {
+    window.dispatchEvent(new CustomEvent('unifind:data-changed', { detail: { scope: 'notifications', ...detail } }));
+  }
 };
 
 export const normalizeNotification = notification => ({
@@ -17,10 +21,10 @@ export const normalizeNotification = notification => ({
 });
 
 const notificationService = {
-  async getByUser(userId) {
+  async getByUser(userId, options) {
     return withFallback(
       async () => {
-        const res = await apiClient.get('/notifications');
+        const res = await apiClient.get('/notifications', options);
         const list = Array.isArray(res) ? res : res.notifications || [];
         return list.map(normalizeNotification);
       },
@@ -46,6 +50,7 @@ const notificationService = {
   },
 
   async markAsRead(notifId) {
+    const account = getAuthSessionKey();
     const result = await withFallback(
       async () => {
         return await apiClient.put(`/notifications/${notifId}/read`, {});
@@ -60,11 +65,12 @@ const notificationService = {
         }
       }
     );
-    notifyDataChanged();
+    notifyDataChanged(account, { readId: notifId });
     return result;
   },
 
   async markAllAsRead(userId) {
+    const account = getAuthSessionKey();
     const result = await withFallback(
       async () => {
         return await apiClient.put('/notifications/read-all', {});
@@ -76,7 +82,7 @@ const notificationService = {
         storageService.set(STORAGE_KEYS.NOTIFICATIONS, notifications);
       }
     );
-    notifyDataChanged();
+    notifyDataChanged(account, { readAll: true });
     return result;
   },
 

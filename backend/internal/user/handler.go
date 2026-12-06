@@ -3,6 +3,8 @@ package user
 import (
 	"net/http"
 
+	"unifind-dntu/internal/middleware"
+	"unifind-dntu/internal/models"
 	"unifind-dntu/pkg/response"
 
 	"github.com/gin-gonic/gin"
@@ -52,9 +54,9 @@ func (h *UserHandler) RegisterRoutes(r *gin.RouterGroup, authMiddleware gin.Hand
 	usersGroup := r.Group("/users")
 	{
 		if requireStaffOrAdmin != nil {
-			usersGroup.GET("", authMiddleware, requireStaffOrAdmin, h.GetAllUsers)
+			usersGroup.GET("", authMiddleware, middleware.RequirePermission(models.PermissionInventoryManage), requireStaffOrAdmin, h.GetAllUsers)
 		} else {
-			usersGroup.GET("", authMiddleware, h.GetAllUsers)
+			usersGroup.GET("", authMiddleware, middleware.RequirePermission(models.PermissionInventoryManage), h.GetAllUsers)
 		}
 		usersGroup.PUT("/profile", authMiddleware, h.UpdateProfile)
 	}

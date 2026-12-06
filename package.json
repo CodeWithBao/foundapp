@@ -11,19 +11,27 @@
     "build": "vite build",
     "lint": "oxlint",
     "verify": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/verify-dev.ps1",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "typecheck:worker": "tsc -p worker/tsconfig.json",
+    "test": "node --experimental-test-module-mocks --experimental-transform-types --test \"scripts/**/*.test.mjs\" \"worker/test/*.test.mjs\"",
+    "worker:dev": "wrangler dev --config worker/wrangler.jsonc --local",
+    "worker:db:local": "wrangler d1 migrations apply DB --config worker/wrangler.jsonc --local"
   },
   "dependencies": {
+    "@firebase/app": "^0.16.7",
+    "@firebase/auth": "^1.13.11",
     "date-fns": "^4.4.0",
+    "jose": "^6.2.19",
     "lucide-react": "^1.46.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-hook-form": "^7.88.0",
-    "react-router-dom": "^7.18.3",
+    "react-router-dom": "^7.18.7",
     "recharts": "^3.10.1",
     "sonner": "^2.0.8"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.1.1",
@@ -31,6 +39,13 @@
     "oxlint": "^1.81.0",
     "postcss": "^8.5.28",
     "tailwindcss": "^3.4.19",
-    "vite": "^8.3.0"
+    "typescript": "^5.9.3",
+    "vite": "^8.4.1",
+    "wrangler": "^4.170.0"
+  },
+  "overrides": {
+    "miniflare": {
+      "ws": "8.23.1"
+    }
   }
 }

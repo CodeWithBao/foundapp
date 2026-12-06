@@ -1,6 +1,7 @@
 package item
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -59,6 +60,10 @@ func (h *ItemHandler) GetItemByID(c *gin.Context) {
 		return
 	}
 
+	if !canViewItem(c, item) {
+		response.Error(c, http.StatusForbidden, "Access denied")
+		return
+	}
 	sanitizedItem := h.sanitizeItem(c, item)
 	response.Success(c, http.StatusOK, "Item retrieved successfully", sanitizedItem)
 }
@@ -91,6 +96,15 @@ func (h *ItemHandler) GetItemContact(c *gin.Context) {
 		return
 	}
 
+	item, err := h.itemService.GetItemByID(uint(id), false)
+	if err != nil {
+		response.Error(c, http.StatusNotFound, "Item not found")
+		return
+	}
+	if !canViewItem(c, item) {
+		response.Error(c, http.StatusForbidden, "Access denied")
+		return
+	}
 	contact, err := h.itemService.GetItemContact(uint(id))
 	if err != nil {
 		response.Error(c, http.StatusNotFound, err.Error())
@@ -115,7 +129,9 @@ func (h *ItemHandler) CreateItem(c *gin.Context) {
 
 	item, err := h.itemService.CreateItem(userIDVal.(uint), dto)
 	if err != nil {
-		if strings.Contains(err.Error(), "ảnh") || strings.Contains(err.Error(), "image") {
+		if errors.Is(err, ErrItemForbidden) {
+			response.Error(c, http.StatusForbidden, err.Error())
+		} else if strings.Contains(err.Error(), "ảnh") || strings.Contains(err.Error(), "image") || strings.Contains(err.Error(), "invalid item type") {
 			response.Error(c, http.StatusBadRequest, err.Error())
 		} else {
 			response.Error(c, http.StatusInternalServerError, err.Error())
@@ -153,7 +169,13 @@ func (h *ItemHandler) UpdateItem(c *gin.Context) {
 
 	item, err := h.itemService.UpdateItem(uint(id), userIDVal.(uint), userRole, dto)
 	if err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error())
+		status := http.StatusBadRequest
+		if errors.Is(err, ErrItemForbidden) {
+			status = http.StatusForbidden
+		} else if errors.Is(err, ErrItemConflict) {
+			status = http.StatusConflict
+		}
+		response.Error(c, status, err.Error())
 		return
 	}
 
@@ -180,7 +202,13 @@ func (h *ItemHandler) DeleteItem(c *gin.Context) {
 	}
 
 	if err := h.itemService.DeleteItem(uint(id), userIDVal.(uint), userRole); err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error())
+		status := http.StatusBadRequest
+		if errors.Is(err, ErrItemForbidden) {
+			status = http.StatusForbidden
+		} else if errors.Is(err, ErrItemConflict) {
+			status = http.StatusConflict
+		}
+		response.Error(c, status, err.Error())
 		return
 	}
 
@@ -201,6 +229,15 @@ func (h *ItemHandler) GetMyItems(c *gin.Context) {
 	}
 
 	response.Success(c, http.StatusOK, "User items retrieved successfully", items)
+}
+
+func canViewItem(c *gin.Context, item *models.Item) bool {
+	if !item.IsHidden {
+		return true
+	}
+	id, _ := c.Get("user_id")
+	role, _ := c.Get("role")
+	return id == item.UserID || role == models.RoleStaff || role == models.RoleAdmin
 }
 
 func maskPhone(phone string) string {

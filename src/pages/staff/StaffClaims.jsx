@@ -1,15 +1,13 @@
 import { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { CheckSquare, Search, Eye, Filter, CheckCircle, XCircle } from 'lucide-react';
+import { CheckSquare, Search, Eye } from 'lucide-react';
 import claimService from '../../services/claimService';
-import itemService from '../../services/itemService';
-import userService from '../../services/userService';
 import { CLAIM_STATUS } from '../../constants';
 import { StatusBadge } from '../../components/common/Badge';
 import EmptyState from '../../components/common/EmptyState';
 import Pagination from '../../components/common/Pagination';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
-import { formatRelative, formatDate } from '../../utils';
+import { formatDate } from '../../utils';
 import { toast } from 'sonner';
 
 const FILTER_TABS = [
@@ -47,18 +45,11 @@ export default function StaffClaims() {
   const loadClaims = async () => {
     setLoading(true);
     try {
-      const [claimsData, itemsData, usersData] = await Promise.all([
-        claimService.getClaims(),
-        itemService.getItems(),
-        userService.getUsers(),
-      ]);
-
-      const itemsMap = new Map(itemsData.map(i => [i.id, i]));
-      const usersMap = new Map(usersData.map(u => [u.id, u]));
+      const claimsData = await claimService.getClaims();
 
       const enriched = claimsData.map(c => {
-        const item = itemsMap.get(c.itemId);
-        const claimant = usersMap.get(c.claimantId);
+        const item = c.item;
+        const claimant = c.claimant;
         
         const idStr = String(c.id || '');
         const formattedId = idStr.startsWith('C') && !idStr.startsWith('CLM')
@@ -72,7 +63,7 @@ export default function StaffClaims() {
           itemTitle: item?.title || 'Vật phẩm thất lạc',
           itemImage: item?.images?.[0] || 'https://placehold.co/100x100?text=No+Image',
           claimantName: claimant?.fullName || claimant?.name || c.claimantName || 'Sinh viên',
-          claimantStudentId: claimant?.studentId || claimant?.employeeId || '',
+          claimantStudentId: claimant?.studentId || claimant?.student_id || claimant?.employeeId || '',
         };
       });
 

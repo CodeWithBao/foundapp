@@ -20,13 +20,13 @@ func NewAuthHandler(authService AuthService) *AuthHandler {
 func (h *AuthHandler) Login(c *gin.Context) {
 	var dto LoginDTO
 	if err := c.ShouldBindJSON(&dto); err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error())
+		writeAuthError(c, err, http.StatusBadRequest)
 		return
 	}
 
 	res, err := h.authService.Login(dto)
 	if err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error())
+		writeAuthError(c, err, http.StatusBadRequest)
 		return
 	}
 
@@ -36,13 +36,13 @@ func (h *AuthHandler) Login(c *gin.Context) {
 func (h *AuthHandler) Register(c *gin.Context) {
 	var dto RegisterDTO
 	if err := c.ShouldBindJSON(&dto); err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error())
+		writeAuthError(c, err, http.StatusBadRequest)
 		return
 	}
 
 	res, err := h.authService.Register(dto)
 	if err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error())
+		writeAuthError(c, err, http.StatusBadRequest)
 		return
 	}
 
@@ -76,6 +76,10 @@ func (h *AuthHandler) GoogleLogin(c *gin.Context) {
 			})
 			return
 		}
+		if errors.Is(err, ErrUnavailable) || errors.Is(err, ErrSessionRevoked) {
+			writeAuthError(c, err, http.StatusBadRequest)
+			return
+		}
 		// Token verification failures -> 401
 		msg := err.Error()
 		if msg == "invalid or expired Google token" || msg == "empty token" || msg == "email not verified" || msg == "invalid audience" {
@@ -99,7 +103,7 @@ func (h *AuthHandler) GetMe(c *gin.Context) {
 	userID := userIDVal.(uint)
 	user, err := h.authService.GetProfile(userID)
 	if err != nil {
-		response.Error(c, http.StatusNotFound, "User not found")
+		writeAuthError(c, err, http.StatusUnauthorized)
 		return
 	}
 
@@ -115,17 +119,55 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 
 	var dto ChangePasswordDTO
 	if err := c.ShouldBindJSON(&dto); err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error())
+		writeAuthError(c, err, http.StatusBadRequest)
 		return
 	}
 
 	userID := userIDVal.(uint)
 	if err := h.authService.ChangePassword(userID, dto); err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error())
+		writeAuthError(c, err, http.StatusBadRequest)
 		return
 	}
 
 	response.Success(c, http.StatusOK, "Password changed successfully", nil)
+}
+
+func writeAuthError(c *gin.Context, err error, fallback int) {
+	if errors.Is(err, ErrUnavailable) || errors.Is(err, ErrResetDeliveryUnavailable) {
+		response.Error(c, http.StatusServiceUnavailable, "Authentication temporarily unavailable")
+		return
+	}
+	if errors.Is(err, ErrSessionRevoked) {
+		response.Error(c, http.StatusUnauthorized, "Invalid or revoked session")
+		return
+	}
+	response.Error(c, fallback, err.Error())
+}
+
+func (h *AuthHandler) RequestPasswordReset(c *gin.Context) {
+	var dto PasswordResetRequestDTO
+	if err := c.ShouldBindJSON(&dto); err != nil {
+		response.Error(c, http.StatusBadRequest, "A valid email is required")
+		return
+	}
+	if err := h.authService.RequestPasswordReset(c.Request.Context(), dto); err != nil {
+		writeAuthError(c, err, http.StatusServiceUnavailable)
+		return
+	}
+	response.Success(c, http.StatusOK, "If the account is eligible, password reset instructions will be sent", nil)
+}
+
+func (h *AuthHandler) ConfirmPasswordReset(c *gin.Context) {
+	var dto PasswordResetConfirmDTO
+	if err := c.ShouldBindJSON(&dto); err != nil {
+		response.Error(c, http.StatusBadRequest, "A valid reset token and new password are required")
+		return
+	}
+	if err := h.authService.ConfirmPasswordReset(c.Request.Context(), dto); err != nil {
+		writeAuthError(c, err, http.StatusBadRequest)
+		return
+	}
+	response.Success(c, http.StatusOK, "Password reset successful. Please sign in again", nil)
 }
 
 func (h *AuthHandler) RegisterRoutes(r *gin.RouterGroup, authMiddleware gin.HandlerFunc, authRateLimit gin.HandlerFunc) {
@@ -135,10 +177,14 @@ func (h *AuthHandler) RegisterRoutes(r *gin.RouterGroup, authMiddleware gin.Hand
 			authGroup.POST("/login", authRateLimit, h.Login)
 			authGroup.POST("/register", authRateLimit, h.Register)
 			authGroup.POST("/google", authRateLimit, h.GoogleLogin)
+			authGroup.POST("/password-reset/request", authRateLimit, h.RequestPasswordReset)
+			authGroup.POST("/password-reset/confirm", authRateLimit, h.ConfirmPasswordReset)
 		} else {
 			authGroup.POST("/login", h.Login)
 			authGroup.POST("/register", h.Register)
 			authGroup.POST("/google", h.GoogleLogin)
+			authGroup.POST("/password-reset/request", h.RequestPasswordReset)
+			authGroup.POST("/password-reset/confirm", h.ConfirmPasswordReset)
 		}
 		authGroup.GET("/me", authMiddleware, h.GetMe)
 		authGroup.POST("/change-password", authMiddleware, h.ChangePassword)

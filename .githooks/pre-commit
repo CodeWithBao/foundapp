@@ -8,9 +8,7 @@ HOOK_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 git diff --cached --name-only --diff-filter=ACMRDTUXB | "$HOOK_DIR/check-protected-files.sh"
 
 # Block obvious private keys or tokens even when the filename looks harmless.
-staged_files=$(git diff --cached --name-only --diff-filter=ACMR)
-for file in $staged_files; do
-  [ -f "$file" ] || continue
+git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR | while IFS= read -r file; do
   case "$file" in
     .githooks/*) continue ;;
   esac

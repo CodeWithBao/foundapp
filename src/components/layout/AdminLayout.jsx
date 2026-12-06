@@ -3,25 +3,26 @@ import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, FileText, Users, ShieldCheck, FolderTree,
   MapPin, BarChart2, ScrollText, Settings, X, LogOut,
-  ChevronDown, UserRound, Bell, CheckCheck, Home, Flag
+  ChevronDown, UserRound, Bell, CheckCheck, Home, Flag, Server
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useRealtime } from '../../context/RealtimeContext';
 import notificationService from '../../services/notificationService';
+import { hasPermission, PERMISSIONS } from '../../routes/permissions';
 import { formatRelative } from '../../utils';
 import { toast } from 'sonner';
 
 const menuItems = [
-  { to: '/admin', label: 'Tổng quan', icon: LayoutDashboard, end: true },
-  { to: '/admin/posts', label: 'Bài đăng', icon: FileText },
-  { to: '/admin/users', label: 'Người dùng', icon: Users },
-  { to: '/admin/claims', label: 'Xác minh', icon: ShieldCheck },
-  { to: '/admin/reports', label: 'Báo cáo', icon: Flag },
-  { to: '/admin/categories', label: 'Danh mục', icon: FolderTree },
-  { to: '/admin/locations', label: 'Địa điểm', icon: MapPin },
-  { to: '/admin/statistics', label: 'Thống kê', icon: BarChart2 },
-  { to: '/admin/audit-logs', label: 'Audit Log', icon: ScrollText },
-  { to: '/admin/settings', label: 'Cài đặt', icon: Settings },
+  { to: '/admin', label: 'Tổng quan', icon: LayoutDashboard, end: true, permission: PERMISSIONS.STATS_READ },
+  { to: '/admin/posts', label: 'Bài đăng', icon: FileText, permission: PERMISSIONS.CONTENT_MODERATE },
+  { to: '/admin/users', label: 'Người dùng', icon: Users, permission: PERMISSIONS.USERS_READ },
+  { to: '/admin/reports', label: 'Báo cáo', icon: Flag, permission: PERMISSIONS.CONTENT_MODERATE },
+  { to: '/admin/categories', label: 'Danh mục', icon: FolderTree, permission: PERMISSIONS.SYSTEM_CONFIGURE },
+  { to: '/admin/locations', label: 'Địa điểm', icon: MapPin, permission: PERMISSIONS.SYSTEM_CONFIGURE },
+  { to: '/admin/statistics', label: 'Thống kê', icon: BarChart2, permission: PERMISSIONS.STATS_READ },
+  { to: '/admin/audit-logs', label: 'Audit Log', icon: ScrollText, permission: PERMISSIONS.AUDIT_READ },
+  { to: '/admin/server-status', label: 'Trạng thái máy chủ', icon: Server, permission: PERMISSIONS.SYSTEM_CONFIGURE },
+  { to: '/admin/settings', label: 'Cài đặt', icon: Settings, permission: PERMISSIONS.SYSTEM_CONFIGURE },
 ];
 
 function SidebarContent({ onClose, user, handleLogout }) {
@@ -38,8 +39,10 @@ function SidebarContent({ onClose, user, handleLogout }) {
         />
         {onClose && (
           <button
+            type="button"
+            aria-label="Đóng thanh điều hướng Admin"
             onClick={onClose}
-            className="lg:hidden p-1.5 text-white/70 hover:text-white rounded-lg hover:bg-white/10"
+            className="lg:hidden min-h-11 min-w-11 inline-flex items-center justify-center text-white/70 hover:text-white rounded-lg hover:bg-white/10"
           >
             <X className="w-5 h-5" />
           </button>
@@ -57,7 +60,7 @@ function SidebarContent({ onClose, user, handleLogout }) {
         <p className="px-[12px] mb-[10px] text-[11px] font-bold text-white/50 uppercase tracking-widest">
           CHỨC NĂNG QUẢN TRỊ
         </p>
-        {menuItems.map((item) => {
+        {menuItems.filter(item => hasPermission(user?.role, item.permission)).map((item) => {
           const Icon = item.icon;
           const isActive = item.end
             ? location.pathname === item.to || location.pathname === '/admin/dashboard'
@@ -104,18 +107,18 @@ function SidebarContent({ onClose, user, handleLogout }) {
       <div className="absolute inset-x-0 bottom-0 h-[72px] border-t border-white/10 bg-black/5 px-4 flex items-center justify-between shrink-0 z-10 backdrop-blur-sm">
         <div className="flex items-center gap-3.5 min-w-0">
           <div className="w-[42px] h-[42px] rounded-full bg-white text-[#981B1E] flex items-center justify-center font-bold text-sm shrink-0 shadow-sm">
-            {user?.fullName
+            {user?.avatar_url || user?.avatar ? <img src={user.avatar_url || user.avatar} alt="" className="h-full w-full rounded-full object-cover" /> : (user?.fullName
               ? user.fullName.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()
               : user?.name
               ? user.name.charAt(0).toUpperCase()
-              : 'AD'}
+              : 'AD')}
           </div>
           <div className="min-w-0">
             <p className="text-[14px] font-semibold text-white truncate leading-tight">
               {user?.fullName || user?.name || 'Administrator'}
             </p>
             <p className="text-[12px] text-white/70 truncate leading-tight mt-[3px]">
-              {user?.email || 'admin@dntu.edu.vn'}
+              {user?.email || ''}
             </p>
           </div>
         </div>
@@ -133,7 +136,7 @@ function SidebarContent({ onClose, user, handleLogout }) {
 
 export default function AdminLayout() {
   const { user, logout } = useAuth();
-  const { unreadNotifications, unreadNotificationsLabel } = useRealtime();
+  const { notifications, unreadNotifications, unreadNotificationsLabel } = useRealtime();
   const navigate = useNavigate();
 
   // Desktop sidebar state open by default
@@ -144,35 +147,12 @@ export default function AdminLayout() {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const [notifDropdownOpen, setNotifDropdownOpen] = useState(false);
-  const [notifications, setNotifications] = useState([]);
   const userMenuRef = useRef(null);
   const notifMenuRef = useRef(null);
 
   useEffect(() => {
     localStorage.setItem('dntu_admin_sidebar_open', sidebarOpen ? 'true' : 'false');
   }, [sidebarOpen]);
-
-  useEffect(() => {
-    let active = true;
-    const loadNotifications = () => {
-      if (!user?.id || document.visibilityState === 'hidden') return;
-      notificationService.getByUser(user.id).then((data) => {
-        if (active) setNotifications(data || []);
-      }).catch(() => {});
-    };
-
-    setNotifications([]);
-    loadNotifications();
-    const timer = window.setInterval(loadNotifications, 3000);
-    window.addEventListener('online', loadNotifications);
-    window.addEventListener('unifind:data-changed', loadNotifications);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-      window.removeEventListener('online', loadNotifications);
-      window.removeEventListener('unifind:data-changed', loadNotifications);
-    };
-  }, [user?.id]);
 
   const unreadCount = unreadNotifications;
 
@@ -204,12 +184,10 @@ export default function AdminLayout() {
     try {
       if (!notif.read) {
         await notificationService.markAsRead(notif.id);
-        setNotifications((prev) =>
-          prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
-        );
       }
-      if (notif.type?.includes('claim')) {
-        navigate('/admin/claims');
+      if (notif.type?.includes('claim') || notif.type?.includes('handover') || notif.type?.includes('ticket')) {
+        // Operational notifications cannot open a staff operation as ADMIN.
+        navigate('/notifications');
       } else if (notif.type?.includes('user')) {
         navigate('/admin/users');
       } else {
@@ -224,7 +202,6 @@ export default function AdminLayout() {
     if (!user?.id) return;
     try {
       await notificationService.markAllAsRead(user.id);
-      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
       toast.success('Đã đánh dấu tất cả thông báo là đã đọc');
     } catch {
       toast.error('Có lỗi xảy ra khi cập nhật thông báo');
@@ -289,7 +266,7 @@ export default function AdminLayout() {
         }`}
       >
         {/* Top Header Bar */}
-        <header className="relative sticky top-0 z-40 h-[72px] border-b border-[#E8E2DD] bg-white/97 shadow-xs">
+        <header className="sticky top-0 z-40 h-[72px] min-h-[72px] max-h-[72px] flex-none border-b border-[#E8E2DD] bg-white shadow-xs">
           {/* DNTU Campus Watermark Background Container */}
           <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
             <img
@@ -464,11 +441,11 @@ export default function AdminLayout() {
                   className="flex items-center gap-2.5 rounded-xl p-1.5 pr-2.5 hover:bg-[#F8F6F3] transition-colors"
                 >
                   <div className="flex h-9 w-9 items-center justify-center rounded-full border border-[#981B1E]/15 bg-[#FBEDEE] text-sm font-bold text-[#981B1E] shrink-0">
-                    {user?.fullName
+                    {user?.avatar_url || user?.avatar ? <img src={user.avatar_url || user.avatar} alt="" className="h-full w-full rounded-full object-cover" /> : (user?.fullName
                       ? user.fullName.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()
                       : user?.name
                       ? user.name.charAt(0).toUpperCase()
-                      : 'AD'}
+                      : 'AD')}
                   </div>
                   <div className="hidden sm:block text-left">
                     <p className="text-sm font-bold leading-tight text-[#18181B]">

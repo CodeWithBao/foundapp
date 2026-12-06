@@ -1,0 +1,58 @@
+name: UniFind production release control
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Verify the serving pair or restore the attested Last Known Good release
+        required: true
+        type: choice
+        options: [verify, verify-and-rollback, rollback]
+        default: verify
+      confirmation:
+        description: For mutations only, type ROLLBACK-UNIFIND-PRODUCTION
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unifind-production-release
+  cancel-in-progress: false
+
+jobs:
+  control:
+    if: github.repository == 'CodeWithBao/foundapp' && github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Verify or restore the pinned production release
+        shell: bash
+        env:
+          OPERATION: ${{ inputs.operation }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          ENABLE_MUTATIONS: ${{ vars.UNIFIND_PRODUCTION_ROLLBACK_ENABLED }}
+          RELEASE_MANIFEST: ${{ vars.UNIFIND_PRODUCTION_RELEASE_MANIFEST }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.UNIFIND_PRODUCTION_CLOUDFLARE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_MANIFEST" && test -n "$CLOUDFLARE_API_TOKEN" || { echo 'Missing production attestation or credentials.'; exit 1; }
+          case "$OPERATION" in
+            verify) args=(verify); extra=() ;;
+            rollback|verify-and-rollback)
+              echo 'Production rollback is disabled: shared lock, LKG provenance and mixed-version compatibility have not been verified.'; exit 1 ;;
+            *) exit 1 ;;
+          esac
+          umask 077
+          manifest=$(mktemp "$RUNNER_TEMP/unifind-release.XXXXXXXX")
+          trap 'rm -f "$manifest"' EXIT
+          printf '%s' "$RELEASE_MANIFEST" > "$manifest"
+          node scripts/release/coordinator.mjs "${args[@]}" --manifest "$manifest" "${extra[@]}"

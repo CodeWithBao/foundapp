@@ -13,8 +13,6 @@ import {
   Legend
 } from 'recharts';
 import adminService from '../../services/adminService';
-import claimService from '../../services/claimService';
-import itemService from '../../services/itemService';
 import { BarChart3, PieChart as PieChartIcon, TrendingUp, MapPin, Tag } from 'lucide-react';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 
@@ -22,7 +20,7 @@ const DNTU_PALETTE = ['#8F1725', '#D8B26A', '#26965C', '#527BA8', '#7C746E', '#A
 
 export default function AdminStatistics() {
   const [monthlyData, setMonthlyData] = useState([]);
-  const [claimStatusData, setClaimStatusData] = useState([]);
+  const [postTypeData, setPostTypeData] = useState([]);
   const [categoryData, setCategoryData] = useState([]);
   const [locationData, setLocationData] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -34,80 +32,18 @@ export default function AdminStatistics() {
       setLoading(true);
       setLoadError('');
       try {
-        const [monthly, items, claims] = await Promise.all([
+        // Read-only aggregate statistics and content, never staff claim records.
+        const [monthly, items, stats] = await Promise.all([
           adminService.getMonthlyStats(),
-          itemService.getItems(),
-          claimService.getClaims ? claimService.getClaims() : Promise.resolve([])
+          adminService.getAllItems(),
+          adminService.getStats(),
         ]);
 
-        let dynamicMonthly = [];
-        if (items && items.length > 0) {
-          const now = new Date();
-          for (let i = 5; i >= 0; i--) {
-            const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-            const monthLabel = `Tháng ${d.getMonth() + 1}`;
-            const year = d.getFullYear();
-            const month = d.getMonth();
-
-            const countLost = items.filter(item => {
-              const itemDate = new Date(item.createdAt || item.created_at);
-              return itemDate.getFullYear() === year && itemDate.getMonth() === month && (item.type === 'LOST' || item.type === 'lost');
-            }).length;
-
-            const countFound = items.filter(item => {
-              const itemDate = new Date(item.createdAt || item.created_at);
-              return itemDate.getFullYear() === year && itemDate.getMonth() === month && (item.type === 'FOUND' || item.type === 'found');
-            }).length;
-
-            dynamicMonthly.push({ month: monthLabel, lost: countLost, found: countFound });
-          }
-        } else {
-          dynamicMonthly = [
-            { month: 'Tháng 1', lost: 0, found: 0 },
-            { month: 'Tháng 2', lost: 0, found: 0 },
-            { month: 'Tháng 3', lost: 0, found: 0 },
-            { month: 'Tháng 4', lost: 0, found: 0 },
-            { month: 'Tháng 5', lost: 0, found: 0 },
-            { month: 'Tháng 6', lost: 0, found: 0 },
-          ];
-        }
-
-        setMonthlyData(monthly && monthly.length > 0 && monthly[0].lost !== undefined ? monthly : dynamicMonthly);
-
-        // 1. Claim status distribution
-        const statusMap = { PENDING: 0, UNDER_REVIEW: 0, APPROVED: 0, REJECTED: 0, READY_FOR_HANDOVER: 0, COMPLETED: 0 };
-        (claims || []).forEach(c => {
-          if (c.status) statusMap[c.status] = (statusMap[c.status] || 0) + 1;
-        });
-
-        const statusLabels = {
-          PENDING: 'Chờ xử lý',
-          UNDER_REVIEW: 'Đang xem xét',
-          APPROVED: 'Đã duyệt',
-          REJECTED: 'Từ chối',
-          READY_FOR_HANDOVER: 'Chờ bàn giao',
-          COMPLETED: 'Hoàn tất bàn giao'
-        };
-        const statusColors = {
-          COMPLETED: '#26965C',
-          APPROVED: '#26965C',
-          READY_FOR_HANDOVER: '#527BA8',
-          UNDER_REVIEW: '#D8B26A',
-          PENDING: '#7C746E',
-          REJECTED: '#8F1725'
-        };
-
-        const claimFormatted = Object.entries(statusMap)
-          .filter(([_, count]) => count > 0)
-          .map(([key, value]) => ({
-            name: statusLabels[key] || key,
-            value,
-            color: statusColors[key] || '#7C746E'
-          }));
-
-        setClaimStatusData(claimFormatted.length ? claimFormatted : [
-          { name: 'Chưa có yêu cầu', value: 1, color: '#E6E1DA' }
-        ]);
+        setMonthlyData(Array.isArray(monthly) ? monthly : []);
+        setPostTypeData([
+          { name: 'Báo mất', value: stats.lostItems, color: '#8F1725' },
+          { name: 'Báo nhặt được', value: stats.foundItems, color: '#D8B26A' },
+        ].filter(entry => entry.value > 0));
 
         // 2. Category distribution
         const catMap = {};
@@ -200,22 +136,22 @@ export default function AdminStatistics() {
           </div>
         </div>
 
-        {/* 2. Claim Status Distribution Donut Chart */}
+        {/* 2. Aggregate post type distribution */}
         <div className="card p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="font-semibold text-text-dark flex items-center gap-2">
                 <PieChartIcon className="w-4 h-4 text-emerald-700" />
-                2. Phân bố Trạng thái Yêu cầu (Claims)
+                2. Phân bố Loại bài đăng
               </h3>
-              <p className="text-xs text-warm-gray-500">Tỷ lệ tiến độ xác minh & nhận lại đồ</p>
+              <p className="text-xs text-warm-gray-500">Tỷ lệ bài báo mất và bài báo nhặt được</p>
             </div>
           </div>
           <div className="h-72 flex items-center justify-center">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
-                  data={claimStatusData}
+                  data={postTypeData}
                   cx="50%"
                   cy="50%"
                   innerRadius={65}
@@ -225,11 +161,11 @@ export default function AdminStatistics() {
                   label={({ name, percent }) => `${name} (${(percent * 100).toFixed(0)}%)`}
                   labelLine={false}
                 >
-                  {claimStatusData.map((entry, index) => (
+                  {postTypeData.map((entry, index) => (
                     <Cell key={`cell-${index}`} fill={entry.color || DNTU_PALETTE[index % DNTU_PALETTE.length]} />
                   ))}
                 </Pie>
-                <Tooltip formatter={(value) => [`${value} yêu cầu`, 'Số lượng']} />
+                <Tooltip formatter={(value) => [`${value} bài đăng`, 'Số lượng']} />
               </PieChart>
             </ResponsiveContainer>
           </div>

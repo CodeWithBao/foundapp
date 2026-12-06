@@ -11,7 +11,29 @@ import (
 	"unifind-dntu/pkg/jwt"
 
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
+
+func sessionDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	t.Setenv("JWT_SECRET", "test-only-shared-session-secret-more-than-32-bytes")
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&models.User{}); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
 
 func TestRequireRole(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -71,12 +93,17 @@ func TestRequireRole(t *testing.T) {
 
 func TestAuthRequired(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	db := sessionDB(t)
 
 	validUser := &models.User{
 		ID:        1,
 		Email:     "student@dntu.edu.vn",
 		Role:      models.RoleUser,
 		CreatedAt: time.Now(),
+		Status:    "ACTIVE",
+	}
+	if err := db.Create(validUser).Error; err != nil {
+		t.Fatal(err)
 	}
 
 	token, err := jwt.GenerateToken(validUser)
@@ -85,7 +112,7 @@ func TestAuthRequired(t *testing.T) {
 	}
 
 	r := gin.New()
-	r.GET("/auth-only", middleware.AuthRequired(), func(c *gin.Context) {
+	r.GET("/auth-only", middleware.AuthRequired(db), func(c *gin.Context) {
 		c.String(http.StatusOK, "AUTHENTICATED")
 	})
 

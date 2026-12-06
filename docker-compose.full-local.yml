@@ -1,0 +1,134 @@
+# Local-test only. The module supplies immutable image IDs and a private home.
+# Never combine this file with docker-compose.failover.yml or a production .env.
+x-labels: &labels
+  org.unifind.portable.mode: full-local
+  org.unifind.portable.project: ${UF_PROJECT:?module required}
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "5m", max-file: "3" }
+x-runtime: &runtime
+  labels: *labels
+  logging: *logging
+  restart: "no"
+  init: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  pids_limit: 128
+services:
+  postgres:
+    <<: *runtime
+    image: ${UF_POSTGRES_IMAGE:?immutable image required}
+    # Official postgres needs these solely to initialize and drop to postgres.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    environment:
+      POSTGRES_DB: unifind_localtest
+      POSTGRES_USER: unifind_localtest
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets: [postgres_password]
+    volumes: ["test-db:/var/lib/postgresql/data"]
+    networks: [database]
+    cpus: 1.0
+    mem_limit: 512m
+    shm_size: 128m
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U unifind_localtest -d unifind_localtest"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+  schema-init:
+    <<: *runtime
+    image: ${UF_BACKEND_IMAGE:?immutable image required}
+    entrypoint: [/app/ha-schema]
+    command: [--apply, --environment, localtest, --database-url-file, /run/secrets/database_url, --database-id, "${UF_DATABASE_ID:?module required}"]
+    secrets: [database_url]
+    environment:
+      APP_ENV: localtest
+      DB_MAX_OPEN_CONNS: "2"
+      DB_MAX_IDLE_CONNS: "1"
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [database]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    cpus: 0.75
+    mem_limit: 256m
+  backend:
+    <<: *runtime
+    image: ${UF_BACKEND_IMAGE:?immutable image required}
+    # This separate local-test override does not change failover entrypoint/TLS.
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/database_url)"
+        export JWT_SECRET="$$(cat /run/secrets/jwt_secret)"
+        export ORIGIN_PROXY_SECRET="$$(cat /run/secrets/proxy_secret)"
+        exec /app/server
+    environment:
+      APP_ENV: localtest
+      HA_MODE: "false"
+      DB_DRIVER: postgres
+      ALLOW_SQLITE_FALLBACK: "false"
+      DB_AUTO_MIGRATE: "false"
+      DB_SEED: "false"
+      GIN_MODE: release
+      PROXY_SECURITY_ENABLED: "true"
+      HA_DATABASE_ID: ${UF_DATABASE_ID:?module required}
+      BUILD_ID: ${UF_BUILD_ID:?module required}
+      PORT: "8080"
+      CORS_ALLOWED_ORIGINS: ${UF_WEB_ORIGIN:?module required}
+      DB_MAX_OPEN_CONNS: "8"
+      DB_MAX_IDLE_CONNS: "3"
+      GOMAXPROCS: "2"
+      GOMEMLIMIT: 192MiB
+    secrets: [database_url, jwt_secret, proxy_secret]
+    depends_on:
+      schema-init: { condition: service_completed_successfully }
+    networks: [database, frontend]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=32m"]
+    cpus: 1.0
+    mem_limit: 256m
+    healthcheck:
+      test: [CMD, /app/healthcheck]
+      interval: 5s
+      timeout: 4s
+      retries: 24
+      start_period: 15s
+  web:
+    <<: *runtime
+    image: ${UF_FRONTEND_IMAGE:?immutable image required}
+    secrets: [proxy_secret]
+    ports:
+      - "${UF_BIND:-127.0.0.1}:${UF_PORT:-5173}:8080"
+    depends_on:
+      backend: { condition: service_healthy }
+    networks: [frontend]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=32m,uid=10001,gid=10001"]
+    cpus: 0.5
+    mem_limit: 128m
+    healthcheck:
+      test: [CMD, wget, -q, -T, "3", -O, /dev/null, "http://127.0.0.1:8080/api/ready"]
+      interval: 5s
+      timeout: 4s
+      retries: 24
+      start_period: 10s
+networks:
+  database:
+    internal: true
+    labels: *labels
+  frontend:
+    labels: *labels
+volumes:
+  test-db:
+    name: ${UF_PROJECT:?module required}-test-db
+    labels: *labels
+# Module stages these 0444 delivery files within an owner-only (0700) directory.
+# Canonical secrets remain 0600; file-backed Compose cannot remap uid/mode.
+secrets:
+  postgres_password: { file: "${UF_SECRET_DIR:?module required}/postgres_password" }
+  database_url: { file: "${UF_SECRET_DIR:?module required}/database_url" }
+  jwt_secret: { file: "${UF_SECRET_DIR:?module required}/jwt_secret" }
+  proxy_secret: { file: "${UF_SECRET_DIR:?module required}/proxy_secret" }

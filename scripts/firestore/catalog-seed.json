@@ -1,0 +1,186 @@
+{
+  "source": "backend/internal/database/seed.go",
+  "categories": [
+    {"id":1,"name":"Điện thoại","slug":"dien-thoai","icon":"smartphone","description":"","is_active":true},
+    {"id":2,"name":"Laptop","slug":"laptop","icon":"laptop","description":"","is_active":true},
+    {"id":3,"name":"Tai nghe","slug":"tai-nghe","icon":"headphones","description":"","is_active":true},
+    {"id":4,"name":"Ví / Bóp","slug":"vi-bop","icon":"wallet","description":"","is_active":true},
+    {"id":5,"name":"Thẻ sinh viên","slug":"the-sinh-vien","icon":"credit-card","description":"","is_active":true},
+    {"id":6,"name":"Chìa khóa","slug":"chia-khoa","icon":"key","description":"","is_active":true},
+    {"id":7,"name":"Balo / Túi xách","slug":"balo-tui-xach","icon":"briefcase","description":"","is_active":true},
+    {"id":8,"name":"Bình nước","slug":"binh-nuoc","icon":"bottle","description":"","is_active":true},
+    {"id":9,"name":"Kính","slug":"kinh","icon":"glasses","description":"","is_active":true},
+    {"id":10,"name":"Sách / Tài liệu","slug":"sach-tai-lieu","icon":"book","description":"","is_active":true},
+    {"id":11,"name":"Đồng hồ","slug":"dong-ho","icon":"watch","description":"","is_active":true},
+    {"id":12,"name":"Quần áo","slug":"quan-ao","icon":"shirt","description":"","is_active":true},
+    {"id":13,"name":"Thiết bị điện tử","slug":"thiet-bi-dien-tu","icon":"zap","description":"","is_active":true},
+    {"id":14,"name":"Khác","slug":"khac","icon":"box","description":"","is_active":true}
+  ],
+  "locations": [
+    {
+      "id": 1,
+      "name": "Nhà A (Khu hành chính)",
+      "code": "TOA_A",
+      "building": "A",
+      "map_key": "A",
+      "description": "Tòa nhà điều hành trung tâm, phòng ban hiệu bộ, phòng đào tạo và tiếp sinh viên.",
+      "image_url": "/campus/places/a-main-entrance.webp",
+      "photos": "[{\"id\":\"1\",\"url\":\"/campus/places/a-main-entrance.webp\",\"caption\":\"Lối vào chính Tòa A\",\"is_cover\":true},{\"id\":\"2\",\"url\":\"/campus/places/a-main-front.webp\",\"caption\":\"Mặt tiền Tòa A\",\"is_cover\":false},{\"id\":\"3\",\"url\":\"/campus/places/a-overhead.webp\",\"caption\":\"Toàn cảnh Tòa A\",\"is_cover\":false}]",
+      "is_active": true
+    },
+    {
+      "id": 2,
+      "name": "Nhà B (Giảng đường & Lab)",
+      "code": "TOA_B",
+      "building": "B",
+      "map_key": "B",
+      "description": "Giảng đường đa năng, các phòng máy tính, phòng thí nghiệm chuyên ngành kỹ thuật.",
+      "image_url": "/campus/places/a-library-b-courts.webp",
+      "photos": "[{\"id\":\"1\",\"url\":\"/campus/places/a-library-b-courts.webp\",\"caption\":\"Khu vực Tòa B và sân thể thao\",\"is_cover\":true}]",
+      "is_active": true
+    },
+    {
+      "id": 3,
+      "name": "Thư viện trung tâm (Tòa C)",
+      "code": "THU_VIEN",
+      "building": "C",
+      "map_key": "C",
+      "description": "Thư viện số 4 tầng, không gian tự học hiện đại, kho tài liệu học liệu và phòng hội thảo.",
+      "image_url": "/campus/places/library-front.webp",
+      "photos": "[{\"id\":\"1\",\"url\":\"/campus/places/library-front.webp\",\"caption\":\"Mặt trước Thư viện Trung tâm\",\"is_cover\":true},{\"id\":\"2\",\"url\":\"/campus/places/a-library-paths-stage.webp\",\"caption\":\"Lối đi kết nối Tòa A - Thư viện\",\"is_cover\":false}]",
+      "is_active": true
+    },
+    {
+      "id": 4,
+      "name": "Ký túc xá DNTU (Tòa D)",
+      "code": "KY_TUC_XA",
+      "building": "D",
+      "map_key": "D",
+      "description": "Ký túc xá sinh viên nội trú đầy đủ tiện nghi, an ninh 24/7 và khuôn viên yên tĩnh.",
+      "image_url": "/campus/tour/dorm.webp",
+      "photos": "[{\"id\":\"1\",\"url\":\"/campus/tour/dorm.webp\",\"caption\":\"Khuôn viên Ký túc xá DNTU\",\"is_cover\":true}]",
+      "is_active": true
+    },
+    {
+      "id": 5,
+      "name": "Khu thể thao phức hợp E",
+      "code": "KHU_THE_THAO_E",
+      "building": "E",
+      "map_key": "E",
+      "description": "Nhà thi đấu thể thao đa năng, sân tập bóng rổ, cầu lông và các câu lạc bộ thể chất.",
+      "image_url": "/campus/places/e-sports.webp",
+      "photos": "[{\"id\":\"1\",\"url\":\"/campus/places/e-sports.webp\",\"caption\":\"Khu tập luyện thể thao E\",\"is_cover\":true},{\"id\":\"2\",\"url\":\"/campus/places/e-f-g-aerial.webp\",\"caption\":\"Cụm công trình thể thao E-F-G\",\"is_cover\":false}]",
+      "is_active": true
+    },
+    {
+      "id": 6,
+      "name": "Tòa nhà giảng đường F",
+      "code": "TOA_F",
+      "building": "F",
+      "map_key": "F",
+      "description": "Hệ thống giảng đường hiện đại, phòng sinh hoạt khoa và studio thực hành.",
+      "image_url": "/campus/places/fg-overhead.webp",
+      "photos": "[{\"id\":\"1\",\"url\":\"/campus/places/fg-overhead.webp\",\"caption\":\"Tòa F nhìn từ góc cao\",\"is_cover\":true}]",
+      "is_active": true
+    },
+    {
+      "id": 7,
+      "name": "Tòa nhà công nghệ G",
+      "code": "TOA_G",
+      "building": "G",
+      "map_key": "G",
+      "description": "Khu thực hành công nghệ ô tô, cơ khí tự động hóa và trung tâm nghiên cứu ứng dụng.",
+      "image_url": "/campus/places/fg-overhead.webp",
+      "photos": "[{\"id\":\"1\",\"url\":\"/campus/places/fg-overhead.webp\",\"caption\":\"Khu liên hợp Tòa F và Tòa G\",\"is_cover\":true}]",
+      "is_active": true
+    },
+    {
+      "id": 8,
+      "name": "Viện Nghiên cứu & Tuyển sinh (IRAS)",
+      "code": "IRAS_R",
+      "building": "R",
+      "map_key": "R",
+      "description": "Trung tâm nghiên cứu ứng dụng, viện đào tạo quốc tế và trung tâm tư vấn tuyển sinh.",
+      "image_url": "/campus/places/iras-admissions-position.webp",
+      "photos": "[{\"id\":\"1\",\"url\":\"/campus/places/iras-admissions-position.webp\",\"caption\":\"Trung tâm tư vấn tuyển sinh IRAS\",\"is_cover\":true},{\"id\":\"2\",\"url\":\"/campus/places/research-front.webp\",\"caption\":\"Viện Nghiên cứu ứng dụng DNTU\",\"is_cover\":false}]",
+      "is_active": true
+    },
+    {
+      "id": 9,
+      "name": "Sân khấu & Quảng trường sự kiện",
+      "code": "HOI_TRUONG",
+      "building": "EVENT",
+      "map_key": "EVENT",
+      "description": "Không gian ngoài trời tổ chức lễ khai giảng, ngày hội văn hóa, ca nhạc và sự kiện lớn.",
+      "image_url": "/campus/places/event-stage.webp",
+      "photos": "[{\"id\":\"1\",\"url\":\"/campus/places/event-stage.webp\",\"caption\":\"Khu vực sân khấu trung tâm sự kiện\",\"is_cover\":true},{\"id\":\"2\",\"url\":\"/campus/places/event-canopy.webp\",\"caption\":\"Mái che và khán đài sự kiện\",\"is_cover\":false}]",
+      "is_active": true
+    },
+    {
+      "id": 10,
+      "name": "Bãi đỗ xe ô tô & Khách",
+      "code": "BAI_XE",
+      "building": "PARKING",
+      "map_key": "PARKING",
+      "description": "Bãi xe ô tô rộng rãi, có bóng mát cây xanh, camera giám sát và trạm bảo vệ.",
+      "image_url": "/campus/places/car-park-a.webp",
+      "photos": "[{\"id\":\"1\",\"url\":\"/campus/places/car-park-a.webp\",\"caption\":\"Bãi đỗ ô tô cạnh tòa A\",\"is_cover\":true}]",
+      "is_active": true
+    },
+    {
+      "id": 11,
+      "name": "Sân thể thao Pickleball & Tennis",
+      "code": "SAN_THE_THAO",
+      "building": "SPORT",
+      "map_key": "SPORT",
+      "description": "Cụm sân thể thao ngoài trời hiện đại tiêu chuẩn thi đấu, sân pickleball, tennis và bóng chuyền.",
+      "image_url": "/campus/places/b-sports.webp",
+      "photos": "[{\"id\":\"1\",\"url\":\"/campus/places/b-sports.webp\",\"caption\":\"Toàn cảnh cụm sân thể thao Pickleball\",\"is_cover\":true},{\"id\":\"2\",\"url\":\"/campus/places/aerial.webp\",\"caption\":\"Góc nhìn toàn cảnh thể thao từ trên cao\",\"is_cover\":false}]",
+      "is_active": true
+    },
+    {
+      "id": 12,
+      "name": "Công viên sáng tạo sinh thái",
+      "code": "CONG_VIEN_SANG_TAO",
+      "building": "PARK",
+      "map_key": "PARK",
+      "description": "Không gian xanh thư giãn, ghế đá ven hồ, vườn cây sinh thái và chòi nghỉ cho sinh viên.",
+      "image_url": "/campus/places/park.webp",
+      "photos": "[{\"id\":\"1\",\"url\":\"/campus/places/park.webp\",\"caption\":\"Công viên cây xanh mát mẻ\",\"is_cover\":true}]",
+      "is_active": true
+    },
+    {
+      "id": 13,
+      "name": "Cổng chính DNTU",
+      "code": "CONG_CHINH",
+      "building": "GATE",
+      "map_key": "GATE",
+      "description": "Cổng chính trường Đại học Công nghệ Đồng Nai, có bốt an ninh và kiểm soát thẻ xe.",
+      "image_url": "/campus/places/main-gate.webp",
+      "photos": "[{\"id\":\"1\",\"url\":\"/campus/places/main-gate.webp\",\"caption\":\"Cổng chính DNTU mặt tiền đường Nguyễn Khuyến\",\"is_cover\":true}]",
+      "is_active": true
+    },
+    {
+      "id": 14,
+      "name": "Cổng phụ khu thể thao",
+      "code": "CONG_PHU",
+      "building": "GATE2",
+      "map_key": "GATE2",
+      "description": "Cổng phụ thuận tiện di chuyển sang cụm sân thể thao, ký túc xá và bãi xe sau trường.",
+      "image_url": "/campus/places/side-gate.webp",
+      "photos": "[{\"id\":\"1\",\"url\":\"/campus/places/side-gate.webp\",\"caption\":\"Cổng phụ thông ra khu thể thao\",\"is_cover\":true}]",
+      "is_active": true
+    },
+    {
+      "id": 15,
+      "name": "Hồ bơi campus DNTU",
+      "code": "HO_BOI",
+      "building": "POOL",
+      "map_key": "POOL",
+      "description": "Hồ bơi sinh viên đạt chuẩn huấn luyện kỹ năng bơi lội, hoạt động thể thao nước.",
+      "image_url": "/campus/places/flycam-labeled.webp",
+      "photos": "[{\"id\":\"1\",\"url\":\"/campus/places/flycam-labeled.webp\",\"caption\":\"Vị trí hồ bơi trong khuôn viên DNTU\",\"is_cover\":true}]",
+      "is_active": true
+    }
+  ]
+}

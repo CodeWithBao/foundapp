@@ -2,7 +2,9 @@ package middleware
 
 import (
 	"fmt"
+	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -83,7 +85,14 @@ func (l *IPRateLimiter) cleanupLoop() {
 func RateLimitMiddleware(limitPerMinute int, burst int) gin.HandlerFunc {
 	limiter := NewIPRateLimiter(limitPerMinute, burst)
 	return func(c *gin.Context) {
-		clientIP := c.ClientIP()
+		clientIP, _, _ := net.SplitHostPort(c.Request.RemoteAddr)
+		// The gateway overwrites this single-IP header; accept it only after
+		// origin authentication, never from arbitrary forwarded headers.
+		if verified, _ := c.Get("origin_verified"); verified == true {
+			if ip := net.ParseIP(strings.TrimSpace(c.GetHeader("X-UniFind-Client-IP"))); ip != nil {
+				clientIP = ip.String()
+			}
+		}
 		if clientIP == "" {
 			clientIP = "unknown"
 		}

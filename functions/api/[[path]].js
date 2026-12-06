@@ -1,79 +1,28 @@
-/**
- * Cloudflare Pages Function Catch-all Proxy for /api/*
- * File path: functions/api/[[path]].js
- */
+import { gateway } from '../_lib/failover.js';
+import { isPreviewHost, previewPasswordGate, privatePreviewResponse } from '../_lib/preview-password-gate.js';
 
 export async function onRequest(context) {
-  const { request, env, params } = context;
-
-  // 1. Get backend origin and proxy secret from environment variables
-  const backendOrigin = env.BACKEND_ORIGIN ? env.BACKEND_ORIGIN.replace(/\/+$/, '') : '';
-  const proxySecret = env.ORIGIN_PROXY_SECRET || '';
-
-  if (!backendOrigin) {
-    return new Response(
-      JSON.stringify({
-        error: 'BACKEND_ORIGIN_NOT_CONFIGURED',
-        message: 'Server environment variable BACKEND_ORIGIN is missing.',
-      }),
-      {
-        status: 500,
-        headers: { 'Content-Type': 'application/json' },
-      }
-    );
+  const { env, request } = context;
+  const preview = isPreviewHost(new URL(request.url).hostname);
+  if (preview) {
+    const response = await previewPasswordGate(request, env);
+    if (response) return response;
+  } else if (!env.UNIFIND_API_MODE || env.UNIFIND_API_MODE === 'legacy') {
+    return gateway(context);
   }
-
-  // 2. Build backend URL
-  const requestUrl = new URL(request.url);
-  const path = Array.isArray(params.path) ? params.path.join('/') : (params.path || '');
-  const targetUrl = `${backendOrigin}/api/${path}${requestUrl.search}`;
-
-  // 3. Prepare headers and inject X-Origin-Secret
-  const headers = new Headers(request.headers);
-  if (proxySecret) {
-    headers.set('X-Origin-Secret', proxySecret);
+  if (env.UNIFIND_API_MODE === 'worker' && typeof env.UNIFIND_API?.fetch === 'function') {
+    try {
+      if (!preview) return await env.UNIFIND_API.fetch(request);
+      const headers = new Headers(request.headers);
+      // UniFind auth uses its own bearer token. Do not forward the entry session.
+      headers.delete('cookie');
+      return privatePreviewResponse(await env.UNIFIND_API.fetch(new Request(request, { headers })));
+    } catch {
+      // An error does not prove the Worker failed before writing. Never fall back.
+    }
   }
-
-  // Preserve original host or proxy headers
-  headers.set('X-Forwarded-Host', requestUrl.host);
-  headers.set('X-Forwarded-Proto', requestUrl.protocol.replace(':', ''));
-
-  // 4. Proxy request options
-  const init = {
-    method: request.method,
-    headers: headers,
-    redirect: 'follow',
-  };
-
-  // Attach body for non-GET/HEAD methods
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method.toUpperCase())) {
-    init.body = request.body;
-  }
-
-  try {
-    const response = await fetch(targetUrl, init);
-    const responseHeaders = new Headers(response.headers);
-
-    // Optional CORS pass-through header optimization
-    responseHeaders.set('Access-Control-Allow-Origin', '*');
-    responseHeaders.set('Access-Control-Allow-Credentials', 'true');
-
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: responseHeaders,
-    });
-  } catch (err) {
-    return new Response(
-      JSON.stringify({
-        error: 'PROXY_FETCH_ERROR',
-        message: 'Failed to connect to backend origin server.',
-        details: err.message,
-      }),
-      {
-        status: 502,
-        headers: { 'Content-Type': 'application/json' },
-      }
-    );
-  }
+  return Response.json(
+    { success: false, error: 'API_UNAVAILABLE', message: 'Dịch vụ tạm thời không khả dụng.' },
+    { status: 503, headers: { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } },
+  );
 }

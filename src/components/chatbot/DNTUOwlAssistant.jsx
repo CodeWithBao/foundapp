@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Send,
@@ -22,12 +23,12 @@ import {
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import notificationService from '../../services/notificationService';
+import { useRealtime } from '../../context/RealtimeContext';
 import itemService from '../../services/itemService';
 import ticketService from '../../services/ticketService';
 import chatbotService from '../../services/chatbotService';
+import useBodyScrollLock from '../../hooks/useBodyScrollLock';
 
-const POLL_INTERVAL = 30000;
 const SLEEP_AFTER = 60000;
 
 const CATEGORIES = [
@@ -75,13 +76,12 @@ const INITIAL_MESSAGES = [
   },
 ];
 
-export default function DNTUOwlAssistant() {
+export default function DNTUOwlAssistant({ open = false, onOpenChange, isMobile = false }) {
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const isMessagesPage = location.pathname === '/messages';
 
-  const [open, setOpen] = useState(false);
   const [sleeping, setSleeping] = useState(false);
   const [mascotState, setMascotState] = useState('welcome');
   const [messages, setMessages] = useState(INITIAL_MESSAGES);
@@ -89,7 +89,8 @@ export default function DNTUOwlAssistant() {
   const [isTyping, setIsTyping] = useState(false);
   const [activeTab, setActiveTab] = useState('chat'); // 'chat' | 'categories' | 'support'
   const [feedback, setFeedback] = useState({});
-  const [matches, setMatches] = useState([]);
+  const { notifications } = useRealtime();
+  const matches = notifications.filter(item => item.type === 'ITEM_MATCHED' && !item.read);
   const [activeTicket, setActiveTicket] = useState(null);
   const [position, setPosition] = useState(() => {
     try {
@@ -111,12 +112,23 @@ export default function DNTUOwlAssistant() {
   const [attachedImage, setAttachedImage] = useState(null);
   const [qrModalItem, setQrModalItem] = useState(null);
 
+  const sessionGeneration = useRef(0);
+  const endingRef = useRef(false);
+  const creatingRef = useRef(false);
+  const sendingRef = useRef(false);
+  const [endingSession, setEndingSession] = useState(false);
   const drag = useRef(null);
   const inactivityTimer = useRef(null);
   const messagesEndRef = useRef(null);
+  const messagesViewportRef = useRef(null);
+  const nearBottomRef = useRef(true);
   const inputRef = useRef(null);
+  const launcherRef = useRef(null);
+  const panelRef = useRef(null);
+  const qrModalItemRef = useRef(qrModalItem);
   const fileInputRef = useRef(null);
   const recognitionRef = useRef(null);
+  qrModalItemRef.current = qrModalItem;
 
   const playSound = (name) => {
     if (soundMuted) return;
@@ -150,25 +162,29 @@ export default function DNTUOwlAssistant() {
       return;
     }
     try {
+      const generation = sessionGeneration.current;
       const recognition = new SpeechRecognition();
+      const isCurrent = () => generation === sessionGeneration.current && recognitionRef.current === recognition;
       recognition.lang = 'vi-VN';
       recognition.interimResults = false;
       recognition.continuous = false;
       recognition.onstart = () => {
+        if (!isCurrent()) return;
         setIsListening(true);
         playSound('open');
       };
       recognition.onresult = (event) => {
+        if (!isCurrent()) return;
         const transcript = event.results?.[0]?.[0]?.transcript;
         if (transcript) {
           setInputMessage((prev) => (prev ? `${prev} ${transcript}` : transcript));
         }
       };
       recognition.onerror = () => {
-        setIsListening(false);
+        if (isCurrent()) setIsListening(false);
       };
       recognition.onend = () => {
-        setIsListening(false);
+        if (isCurrent()) setIsListening(false);
       };
       recognitionRef.current = recognition;
       recognition.start();
@@ -186,8 +202,10 @@ export default function DNTUOwlAssistant() {
       alert('Vui lòng chọn ảnh dung lượng dưới 5MB.');
       return;
     }
+    const generation = sessionGeneration.current;
     const reader = new FileReader();
     reader.onload = (event) => {
+      if (generation !== sessionGeneration.current) return;
       setAttachedImage({
         name: file.name,
         url: event.target.result,
@@ -207,101 +225,152 @@ export default function DNTUOwlAssistant() {
     }, SLEEP_AFTER);
   }, []);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  const setOpen = useCallback(next => {
+    onOpenChange?.(next);
+  }, [onOpenChange]);
+
+  useBodyScrollLock(open);
+
+  const scrollToBottom = (behavior = 'smooth') => {
+    const viewport = messagesViewportRef.current;
+    if (!viewport) return;
+    viewport.scrollTo({ top: viewport.scrollHeight, behavior });
+    nearBottomRef.current = true;
   };
 
   useEffect(() => {
-    if (open) {
-      scrollToBottom();
-      setTimeout(() => inputRef.current?.focus(), 150);
-    }
-  }, [open, messages, isTyping, activeTab]);
+    if (!open || !nearBottomRef.current) return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      scrollToBottom(messages.length <= 1 ? 'auto' : 'smooth');
+      if (!isMobile) inputRef.current?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [open, messages.length, isTyping, activeTab, isMobile]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const previousFocus = document.activeElement;
+    const handleKeyDown = event => {
+      if (event.key === 'Escape') {
+        if (qrModalItemRef.current) setQrModalItem(null);
+        else setOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab' || qrModalItemRef.current) return;
+
+      const focusable = Array.from(panelRef.current?.querySelectorAll(
+        'button:not([disabled]), textarea:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+      ) || []).filter(element => element.getClientRects().length > 0);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus({ preventScroll: true });
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus({ preventScroll: true });
+      }
+    };
+
+    const focusFrame = window.requestAnimationFrame(() => {
+      if (isMobile) {
+        panelRef.current?.querySelector('button')?.focus({ preventScroll: true });
+      }
+    });
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.cancelAnimationFrame(focusFrame);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.requestAnimationFrame(() => {
+        const focusTarget = previousFocus?.isConnected
+          ? previousFocus
+          : document.querySelector('.dntu-owl-mascot');
+        focusTarget?.focus?.({ preventScroll: true });
+      });
+    };
+  }, [isMobile, open, setOpen]);
 
   // Đồng bộ ticket đang mở của user
   useEffect(() => {
-    const existing = ticketService.getUserActiveTicket(user?.id || 'guest');
-    if (existing) {
-      setActiveTicket(existing);
-    }
+    let cancelled = false;
+    handleResetConversation();
+    const generation = sessionGeneration.current;
+    setActiveTicket(null);
+    if (user?.id) ticketService.getUserActiveTicket(user.id)
+      .then(existing => {
+        if (cancelled || generation !== sessionGeneration.current) return;
+        setActiveTicket(existing);
+        if (existing) mergeTicketMessages(existing);
+      })
+      .catch(error => console.warn('Không thể tải ticket:', error.message));
+    return () => { cancelled = true; sessionGeneration.current += 1; recognitionRef.current?.abort(); };
   }, [user?.id]);
 
   // Lắng nghe realtime phản hồi từ Staff qua ticketService
   useEffect(() => {
-    const unsubscribe = ticketService.subscribe((detail) => {
-      if (!activeTicket) return;
-      if (detail.ticketId === activeTicket.id) {
-        const fresh = ticketService.getTicketById(activeTicket.id);
+    let live = true;
+    let syncing = false;
+    let pendingSync = false;
+    const syncTicket = async (detail) => {
+      const generation = sessionGeneration.current;
+      if (!activeTicket || !live || detail.action === 'read') return;
+      if (syncing) { pendingSync = true; return; }
+      try {
+      if (detail.action === 'poll' || detail.ticketId === activeTicket.id) {
+        syncing = true;
+        const fresh = await ticketService.getTicketById(activeTicket.id);
+        if (!live || generation !== sessionGeneration.current) return;
+        if (fresh?.status === 'CLOSED') {
+          handleResetConversation();
+          setActiveTicket(null);
+          return;
+        }
         if (fresh) {
           setActiveTicket(fresh);
-          const lastMsg = fresh.messages?.[fresh.messages.length - 1];
-          if (lastMsg && (lastMsg.sender === 'admin' || lastMsg.sender === 'staff')) {
-            setMessages((prev) => {
-              const alreadyHas = prev.some((m) => m.ticketMsgId === lastMsg.id);
-              if (alreadyHas) return prev;
-              playSound('message-in');
-              setMascotState('staff');
-              return [
-                ...prev,
-                {
-                  id: `agent-reply-${lastMsg.id}`,
-                  ticketMsgId: lastMsg.id,
-                  sender: 'agent',
-                  text: `${lastMsg.senderName}: ${lastMsg.text}`,
-                  timestamp: new Date(lastMsg.time).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
-                },
-              ];
-            });
-            ticketService.markAsRead(fresh.id, 'user');
-          }
+          mergeTicketMessages(fresh);
+          if (fresh.unreadByUser) await ticketService.markAsRead(fresh.id, 'user');
         }
       }
-    });
+      } catch (error) { console.warn('Không thể đồng bộ ticket:', error.message); }
+      finally {
+        syncing = false;
+        if (pendingSync && live && generation === sessionGeneration.current) {
+          pendingSync = false;
+          void syncTicket({ action: 'poll' });
+        }
+      }
+    };
+    const unsubscribe = ticketService.subscribe(syncTicket);
 
-    return () => unsubscribe();
-  }, [activeTicket]);
+    return () => { live = false; unsubscribe(); };
+  }, [activeTicket?.id]);
 
-  const handleEndTicketSession = () => {
-    if (!activeTicket) return;
-    ticketService.updateStatus(activeTicket.id, 'RESOLVED');
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `bot-${Date.now()}`,
-        sender: 'bot',
-        text: `Phiên hỗ trợ Ticket #${activeTicket.id} đã kết thúc. Cú DNTU luôn ở đây đồng hành cùng bạn!`,
-        timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
-      },
-    ]);
-    setActiveTicket(null);
-    setMascotState('welcome');
-    playSound('success');
+  const handleEndTicketSession = async () => {
+    if (!activeTicket || endingRef.current) return;
+    endingRef.current = true;
+    setEndingSession(true);
+    const generation = sessionGeneration.current;
+    try {
+      await ticketService.updateStatus(activeTicket.id, 'CLOSED');
+      if (generation !== sessionGeneration.current) return;
+      handleResetConversation();
+      setActiveTicket(null);
+      playSound('success');
+    } catch (error) { if (generation === sessionGeneration.current) window.alert(error.message); }
+    finally { if (generation === sessionGeneration.current) { endingRef.current = false; setEndingSession(false); } }
   };
 
-  const loadMatches = useCallback(async () => {
-    if (!user?.id) return setMatches([]);
-    try {
-      const notifications = await notificationService.getByUser(user.id);
-      const incoming = notifications.filter((item) => item.type === 'ITEM_MATCHED' && !item.read);
-      setMatches(incoming);
-      if (incoming.length) {
-        setSleeping(false);
-        setMascotState('found');
-        const latestId = String(incoming[0].id);
-        if (localStorage.getItem('dntu_owl_last_match') !== latestId) {
-          localStorage.setItem('dntu_owl_last_match', latestId);
-        }
-      }
-    } catch (error) {
-      console.warn('Không thể tải thông báo cho Cú DNTU:', error.message);
-    }
-  }, [user?.id]);
-
+  const latestMatchId = matches[0]?.id;
   useEffect(() => {
-    loadMatches();
-    const interval = setInterval(loadMatches, POLL_INTERVAL);
-    return () => clearInterval(interval);
-  }, [loadMatches]);
+    if (latestMatchId == null) return;
+    setSleeping(false);
+    setMascotState('found');
+  }, [latestMatchId]);
 
   useEffect(() => {
     resetSleepTimer();
@@ -323,19 +392,21 @@ export default function DNTUOwlAssistant() {
       setPosition(current => {
         if (!current) return current;
         const compact = window.innerWidth <= 640;
-        const size = compact ? 104 : 132;
-        const viewportHeight = window.visualViewport?.height || window.innerHeight;
-        const bottomClearance = compact ? 76 : 8;
+        const size = compact ? 80 : 132;
+        const viewport = window.visualViewport;
+        const viewportHeight = viewport?.height || window.innerHeight;
+        const viewportTop = viewport?.offsetTop || 0;
+        const bottomClearance = compact ? 64 : 8;
         const composerTop = isMessagesPage
           ? document.querySelector('.chat-composer')?.getBoundingClientRect().top
           : null;
         const maxTop = Math.min(
-          viewportHeight - size - bottomClearance,
+          viewportTop + viewportHeight - size - bottomClearance,
           typeof composerTop === 'number' ? composerTop - size - 12 : Number.POSITIVE_INFINITY,
         );
         const next = {
           left: Math.max(8, Math.min(window.innerWidth - size - 8, current.left)),
-          top: Math.max(72, Math.min(maxTop, current.top)),
+          top: Math.max(viewportTop + 8, Math.min(maxTop, current.top)),
         };
         return next.left === current.left && next.top === current.top ? current : next;
       });
@@ -344,9 +415,11 @@ export default function DNTUOwlAssistant() {
     clampPositionToViewport();
     window.addEventListener('resize', clampPositionToViewport);
     window.visualViewport?.addEventListener('resize', clampPositionToViewport);
+    window.visualViewport?.addEventListener('scroll', clampPositionToViewport);
     return () => {
       window.removeEventListener('resize', clampPositionToViewport);
       window.visualViewport?.removeEventListener('resize', clampPositionToViewport);
+      window.visualViewport?.removeEventListener('scroll', clampPositionToViewport);
     };
   }, [isMessagesPage]);
 
@@ -368,16 +441,18 @@ export default function DNTUOwlAssistant() {
     const widget = event.currentTarget.parentElement.getBoundingClientRect();
     const safeWidth = widget.width || 132;
     const safeHeight = widget.height || 132;
+    const viewport = window.visualViewport;
+    const viewportTop = viewport?.offsetTop || 0;
     const composerTop = isMessagesPage
       ? document.querySelector('.chat-composer')?.getBoundingClientRect().top
       : null;
     const maxTop = Math.min(
-      window.innerHeight - safeHeight - 8,
+      viewportTop + (viewport?.height || window.innerHeight) - safeHeight - 8,
       typeof composerTop === 'number' ? composerTop - safeHeight - 12 : Number.POSITIVE_INFINITY,
     );
     const next = {
       left: Math.max(8, Math.min(window.innerWidth - safeWidth - 8, event.clientX - drag.current.offsetX)),
-      top: Math.max(72, Math.min(maxTop, event.clientY - drag.current.offsetY)),
+      top: Math.max(viewportTop + 8, Math.min(maxTop, event.clientY - drag.current.offsetY)),
     };
     if (Math.abs(event.clientX - drag.current.startX) + Math.abs(event.clientY - drag.current.startY) > 5) {
       drag.current.moved = true;
@@ -402,6 +477,7 @@ export default function DNTUOwlAssistant() {
 
   // Tra cứu theo danh mục
   const handleSelectCategory = async (category) => {
+    const generation = sessionGeneration.current;
     setActiveTab('chat');
     const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
 
@@ -422,6 +498,7 @@ export default function DNTUOwlAssistant() {
     try {
       const items = await itemService.getItems({ search: category.label, limit: 3 });
       setTimeout(() => {
+        if (generation !== sessionGeneration.current) return;
         setIsTyping(false);
         setMascotState(items.length ? 'found' : 'welcome');
         playSound(items.length ? 'success' : 'message-in');
@@ -442,6 +519,7 @@ export default function DNTUOwlAssistant() {
         ]);
       }, 900);
     } catch (_) {
+      if (generation !== sessionGeneration.current) return;
       setIsTyping(false);
       setMascotState('welcome');
       setMessages((prev) => [
@@ -458,27 +536,35 @@ export default function DNTUOwlAssistant() {
   };
 
   // Chat với nhân viên - Tự động tạo Ticket cho Admin
-  const handleSelectSupportTopic = (topic) => {
+  const handleSelectSupportTopic = async (topic) => {
+    if (endingRef.current || creatingRef.current || activeTicket) return;
+    const generation = sessionGeneration.current;
+    if (!user?.id) { window.alert('Vui lòng đăng nhập để liên hệ nhân viên hỗ trợ.'); return; }
     setActiveTab('chat');
     const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
     const topicLabel = topic.label || topic.title || 'Hỗ trợ trực tiếp từ nhân viên';
 
     // Tạo ticket gửi Nhân viên (Staff)
-    const newTicket = ticketService.createTicket({
+    let newTicket;
+    creatingRef.current = true;
+    try { newTicket = await ticketService.createTicket({
       userId: user?.id || 'guest',
       userName: user?.name || (user?.id ? 'Sinh viên DNTU' : 'Khách vãng lai'),
       userEmail: user?.email || '',
       userRole: user?.role || 'user',
       topic: topicLabel,
       initialMessage: `Em cần hỗ trợ về chủ đề: "${topicLabel}"`,
-    });
+    }); } catch (error) { if (generation === sessionGeneration.current) window.alert(error.message); return; }
+    finally { if (generation === sessionGeneration.current) creatingRef.current = false; }
 
+    if (generation !== sessionGeneration.current) return;
     setActiveTicket(newTicket);
     playSound('message-out');
     setMascotState('staff');
     setIsTyping(true);
 
     setTimeout(() => {
+      if (generation !== sessionGeneration.current) return;
       setIsTyping(false);
       playSound('success');
       setMessages((prev) => [
@@ -502,11 +588,15 @@ export default function DNTUOwlAssistant() {
   // Gửi tin nhắn tự do (hỗ trợ kèm ảnh và voice input)
   const handleSendMessage = async (e) => {
     e?.preventDefault();
-    if (!inputMessage.trim() && !attachedImage) return;
+    if ((!inputMessage.trim() && !attachedImage) || isTyping || sendingRef.current || creatingRef.current || endingRef.current || (activeTicket && !['OPEN', 'IN_PROGRESS'].includes(activeTicket.status))) return;
+    sendingRef.current = true;
+    setIsTyping(true);
+    const generation = sessionGeneration.current;
 
     const text = inputMessage.trim() || (attachedImage ? 'Tôi gửi hình ảnh này nhờ Cú DNTU hỗ trợ kiểm tra đồ thất lạc' : '');
     const currentAttachedImage = attachedImage;
     setInputMessage('');
+    if (inputRef.current) inputRef.current.style.height = 'auto';
     setAttachedImage(null);
     const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
 
@@ -527,14 +617,24 @@ export default function DNTUOwlAssistant() {
     // Tự động đẩy tin nhắn vào Ticket của Admin để hiển thị realtime
     if (activeTicket) {
       setMascotState('staff');
-      ticketService.addMessage(activeTicket.id, {
+      try { await ticketService.addMessage(activeTicket.id, {
         sender: 'user',
         senderName: user?.name || 'Sinh viên',
         text: currentAttachedImage ? `${text} [Đính kèm ảnh: ${currentAttachedImage.name}]` : text,
-      });
+      }); } catch (error) {
+        if (generation !== sessionGeneration.current) return;
+        sendingRef.current = false;
+        setIsTyping(false);
+        setInputMessage(text);
+        window.alert(error.message);
+        return;
+      }
+      if (generation !== sessionGeneration.current) return;
 
       setIsTyping(true);
       setTimeout(() => {
+        if (generation !== sessionGeneration.current) return;
+        sendingRef.current = false;
         setIsTyping(false);
       }, 500);
       return;
@@ -545,6 +645,8 @@ export default function DNTUOwlAssistant() {
 
     try {
       const response = await chatbotService.sendMessage(text, messages);
+      if (generation !== sessionGeneration.current) return;
+      sendingRef.current = false;
       setIsTyping(false);
 
       if (response.tab) {
@@ -578,6 +680,8 @@ export default function DNTUOwlAssistant() {
         },
       ]);
     } catch (_) {
+      if (generation !== sessionGeneration.current) return;
+      sendingRef.current = false;
       setIsTyping(false);
       setMascotState('welcome');
       playSound('message-in');
@@ -594,7 +698,35 @@ export default function DNTUOwlAssistant() {
     }
   };
 
+  const mergeTicketMessages = (ticket) => {
+    setMessages(prev => {
+      const missing = (ticket.messages || []).filter(message =>
+        ['staff', 'admin'].includes(message.sender) && !prev.some(item => item.ticketMsgId === message.id));
+      if (!missing.length) return prev;
+      return [...prev, ...missing.map(message => ({
+        id: `agent-reply-${message.id}`, ticketMsgId: message.id, sender: 'agent',
+        text: `${message.senderName || 'Nhân viên'}: ${message.text}`,
+        timestamp: new Date(message.time).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+      }))];
+    });
+    setMascotState('staff');
+  };
+
   const handleResetConversation = () => {
+    sessionGeneration.current += 1;
+    endingRef.current = false;
+    creatingRef.current = false;
+    sendingRef.current = false;
+    setEndingSession(false);
+    setSleeping(false);
+    setQrModalItem(null);
+    setInputMessage('');
+    setAttachedImage(null);
+    setFeedback({});
+    setIsTyping(false);
+    recognitionRef.current?.abort();
+    setIsListening(false);
+    if (inputRef.current) inputRef.current.style.height = 'auto';
     setMessages(INITIAL_MESSAGES);
     setActiveTab('chat');
     setMascotState('welcome');
@@ -606,12 +738,15 @@ export default function DNTUOwlAssistant() {
   const isCampusMap = location.pathname === '/campus' || location.pathname.startsWith('/campus/');
   const isCompactWorkRoute = ['/report-lost', '/report-found', '/my-posts'].includes(location.pathname);
   const style = !isCampusMap && position ? { left: position.left, top: position.top, right: 'auto', bottom: 'auto' } : undefined;
-  const panelStyle = !isCampusMap && position && position.left < 360 ? { left: 0, right: 'auto' } : undefined;
 
-  return (
-    <aside className={`dntu-owl-widget dntu-owl-${stateIcon} ${isCampusMap ? 'dntu-owl-widget--campus' : ''} ${isCompactWorkRoute ? 'dntu-owl-widget--work-route' : ''} ${isMessagesPage ? 'dntu-owl-widget--messages' : ''}`} style={style} aria-live="polite">
-      {open && (
-        <section className="dntu-owl-panel animate-scaleIn flex flex-col" style={panelStyle}>
+  const assistantPanel = open ? (
+    <section
+      ref={panelRef}
+      className="dntu-owl-panel animate-scaleIn flex flex-col"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Trợ lý Cú DNTU"
+    >
           {/* HEADER */}
           <header className="flex items-center justify-between px-4 py-3 bg-gradient-to-r from-[#981B1E] via-[#851619] to-[#6d1114] text-white select-none shrink-0 shadow-md">
             <div className="flex items-center gap-2.5">
@@ -747,6 +882,7 @@ export default function DNTUOwlAssistant() {
               <button
                 type="button"
                 onClick={handleEndTicketSession}
+                disabled={endingSession}
                 className="text-[11px] font-semibold text-stone-500 hover:text-red-700 hover:underline shrink-0 ml-2"
               >
                 Kết thúc phiên
@@ -755,7 +891,15 @@ export default function DNTUOwlAssistant() {
           )}
 
           {/* MAIN BODY AREA */}
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-3 dntu-chat-messages bg-white">
+          <div
+            ref={messagesViewportRef}
+            onScroll={event => {
+              const viewport = event.currentTarget;
+              nearBottomRef.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 96;
+            }}
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3.5 space-y-3 dntu-chat-messages bg-white"
+            aria-live="polite"
+          >
             {/* VIEW 1: CATEGORY GRID (13 DANH MỤC TỪ ASSET KIT) */}
             {activeTab === 'categories' && (
               <div className="animate-fadeIn space-y-2.5 pb-2">
@@ -1124,13 +1268,24 @@ export default function DNTUOwlAssistant() {
                 <Paperclip size={16} />
               </button>
 
-              <input
+              <textarea
                 ref={inputRef}
-                type="text"
                 value={inputMessage}
-                onChange={(e) => setInputMessage(e.target.value)}
+                onChange={(e) => {
+                  setInputMessage(e.target.value);
+                  e.currentTarget.style.height = 'auto';
+                  e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 96)}px`;
+                }}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    handleSendMessage(event);
+                  }
+                }}
+                rows={1}
                 placeholder={isListening ? "Đang lắng nghe giọng nói của bạn..." : "Nhập tên đồ vật cần tìm hoặc câu hỏi..."}
-                className="flex-1 bg-transparent text-xs text-stone-800 placeholder:text-stone-400 focus:outline-none"
+                className="min-h-8 max-h-24 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-1 text-xs text-stone-800 placeholder:text-stone-400 focus:outline-none"
+                aria-label="Nội dung trò chuyện với Trợ lý Cú DNTU"
               />
 
               {/* NÚT GHI ÂM GIỌNG NÓI TỪ ASSET KIT */}
@@ -1187,37 +1342,49 @@ export default function DNTUOwlAssistant() {
             </div>
           </form>
         </section>
+  ) : null;
+
+  return (
+    <aside className={`dntu-owl-widget dntu-owl-${stateIcon} ${isCampusMap ? 'dntu-owl-widget--campus' : ''} ${isCompactWorkRoute ? 'dntu-owl-widget--work-route' : ''} ${isMessagesPage ? 'dntu-owl-widget--messages' : ''}`} style={style} aria-live="polite">
+      {open && createPortal(
+        <div className={`dntu-assistant-overlay${isMobile ? '' : ' dntu-assistant-overlay--desktop'}`}>
+          {assistantPanel}
+        </div>,
+        document.body,
       )}
 
       {/* MATCH NOTIFICATION BADGE */}
-      {matches.length > 0 && (
+      {!open && matches.length > 0 && (
         <span className="dntu-owl-unread" title={`${matches.length} kết quả nghi vấn!`}>
           {Math.min(matches.length, 9)}
         </span>
       )}
 
       {/* DRAGGABLE / CLICKABLE LAUNCHER MASCOT */}
-      <button
-        type="button"
-        className="dntu-owl-mascot"
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        aria-label={open ? 'Thu nhỏ Trợ lý Cú DNTU' : 'Mở Trợ lý Cú DNTU'}
-        title="Bấm để mở chat · Kéo để di chuyển"
-      >
-        <img
-          src={`/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit/mascot/animated/${
-            matches.length ? 'found' : sleeping ? 'sleeping' : 'welcome'
-          }.webp`}
-          alt="Cú DNTU"
-          draggable="false"
-        />
-      </button>
+      {!open && (
+        <button
+          ref={launcherRef}
+          type="button"
+          className="dntu-owl-mascot"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          aria-label="Mở Trợ lý Cú DNTU"
+          title="Bấm để mở chat · Kéo để di chuyển"
+        >
+          <img
+            src={`/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit/mascot/animated/${
+              matches.length ? 'found' : sleeping ? 'sleeping' : 'welcome'
+            }.webp`}
+            alt="Cú DNTU"
+            draggable="false"
+          />
+        </button>
+      )}
 
       {/* DIALOG XÁC MINH QR TỪ ASSET KIT */}
-      {qrModalItem && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
+      {qrModalItem && createPortal((
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn" style={{ zIndex: 'var(--layer-popover)' }}>
           <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-stone-200 space-y-4 text-center relative animate-scaleUp">
             <button
               type="button"
@@ -1269,7 +1436,7 @@ export default function DNTUOwlAssistant() {
             </div>
           </div>
         </div>
-      )}
+      ), document.body)}
     </aside>
   );
 }

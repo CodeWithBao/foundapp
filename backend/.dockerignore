@@ -2,3 +2,14 @@
 .vscode
 *.exe
 main
+.env
+.env.*
+**/.env*
+*.db
+**/*.db
+*.sqlite*
+**/*.sqlite*
+*.pem
+*.key
+uploads
+backups

@@ -3,6 +3,8 @@ package facade
 import (
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"unifind-dntu/internal/models"
@@ -23,7 +25,7 @@ func NewClaimFacade(db *gorm.DB, notifier *observer.Subject) *ClaimFacade {
 	}
 }
 
-func (cf *ClaimFacade) SubmitClaim(claimantID uint, itemID uint, reason string, secretDetails string, evidences []string) (*models.Claim, error) {
+func (cf *ClaimFacade) submitClaim(claimantID uint, itemID uint, reason string, secretDetails string, evidences []string) (*models.Claim, error) {
 	var item models.Item
 	if err := cf.db.First(&item, itemID).Error; err != nil {
 		return nil, errors.New("item not found")
@@ -41,9 +43,11 @@ func (cf *ClaimFacade) SubmitClaim(claimantID uint, itemID uint, reason string, 
 
 	// BR05: Duplicate claim check
 	var existingCount int64
-	cf.db.Model(&models.Claim{}).
+	if err := cf.db.Model(&models.Claim{}).
 		Where("item_id = ? AND claimant_id = ? AND status NOT IN (?)", itemID, claimantID, []models.ClaimStatus{models.ClaimStatusRejected}).
-		Count(&existingCount)
+		Count(&existingCount).Error; err != nil {
+		return nil, err
+	}
 	if existingCount > 0 {
 		return nil, errors.New("you already have an active claim for this item")
 	}
@@ -95,22 +99,38 @@ func (cf *ClaimFacade) ReadyClaim(claimID uint, staffID uint, note string) error
 	return cf.ProcessClaimReview(claimID, staffID, models.ClaimStatusReadyForHandover, note)
 }
 
-func (cf *ClaimFacade) ProcessClaimReview(claimID uint, staffID uint, newStatus models.ClaimStatus, note string) error {
+func (cf *ClaimFacade) processClaimReview(claimID uint, staffID uint, newStatus models.ClaimStatus, note string) error {
 	var claim models.Claim
-	if err := cf.db.First(&claim, claimID).Error; err != nil {
-		return errors.New("claim not found")
-	}
-
-	claim.Status = newStatus
-	claim.ReviewedBy = &staffID
-	claim.ReviewNote = note
-
-	if err := cf.db.Save(&claim).Error; err != nil {
+	err := cf.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.First(&claim, claimID).Error; err != nil {
+			return errors.New("claim not found")
+		}
+		if claim.Status == models.ClaimStatusCompleted || claim.Status == models.ClaimStatusRejected {
+			return errors.New("claim is already finalized")
+		}
+		if newStatus == models.ClaimStatusReadyForHandover && claim.Status != models.ClaimStatusApproved {
+			return errors.New("claim must be approved before handover preparation")
+		}
+		previousStatus := claim.Status
+		claim.Status = newStatus
+		claim.ReviewedBy = &staffID
+		claim.ReviewNote = note
+		result := tx.Model(&models.Claim{}).Where("id = ? AND status = ?", claim.ID, previousStatus).Updates(map[string]interface{}{"status": claim.Status, "reviewed_by": claim.ReviewedBy, "review_note": claim.ReviewNote})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return errors.New("claim state changed concurrently")
+		}
+		if newStatus == models.ClaimStatusApproved {
+			if err := tx.Model(&models.Item{}).Where("id = ?", claim.ItemID).Update("is_locked", true).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Create(&models.AuditLog{UserID: staffID, Action: "CLAIM_" + string(newStatus), Entity: "claim", EntityID: claim.ID, Description: "Claim review status changed"}).Error
+	})
+	if err != nil {
 		return err
-	}
-
-	if newStatus == models.ClaimStatusApproved {
-		cf.db.Model(&models.Item{}).Where("id = ?", claim.ItemID).Update("is_locked", true)
 	}
 
 	if cf.notifier != nil {
@@ -126,18 +146,54 @@ func (cf *ClaimFacade) ProcessClaimReview(claimID uint, staffID uint, newStatus 
 	return nil
 }
 
-func (cf *ClaimFacade) Handover(claimID uint, staffID uint, recipientName string, recipientStudentID string, location string, notes string) (*models.HandoverRecord, error) {
+func (cf *ClaimFacade) handover(claimID uint, staffID uint, recipientName string, recipientStudentID string, location string, notes string, evidenceImages ...string) (*models.HandoverRecord, error) {
 	var claim models.Claim
 	if err := cf.db.Preload("Item").First(&claim, claimID).Error; err != nil {
 		return nil, errors.New("claim not found")
 	}
 
+	if claim.Status != models.ClaimStatusApproved && claim.Status != models.ClaimStatusReadyForHandover {
+		return nil, errors.New("only approved claims can be handed over")
+	}
 	var record models.HandoverRecord
 	err := cf.db.Transaction(func(tx *gorm.DB) error {
+		images := make([]string, 0, len(evidenceImages))
+		seen := make(map[string]bool)
+		for _, imageURL := range evidenceImages {
+			const prefix = "/api/v1/uploads/"
+			id := strings.TrimPrefix(imageURL, prefix)
+			if !strings.HasPrefix(imageURL, prefix) || !regexp.MustCompile(`^[a-f0-9]{32}$`).MatchString(id) {
+				return errors.New("handover evidence must be a private uploaded image")
+			}
+			var image models.UploadedImage
+			if err := tx.Select("id", "user_id", "content_type").Where("id = ? AND user_id = ?", id, staffID).First(&image).Error; err != nil {
+				return errors.New("handover evidence must belong to the current staff")
+			}
+			if image.ContentType != "image/jpeg" && image.ContentType != "image/png" && image.ContentType != "image/webp" {
+				return errors.New("invalid handover evidence image type")
+			}
+			// Reject even hidden post attachments: they must never become public proof later.
+			var attached int64
+			if err := tx.Model(&models.ItemImage{}).Where("image_url = ?", imageURL).Count(&attached).Error; err != nil {
+				return err
+			}
+			if attached > 0 {
+				return errors.New("handover evidence must not be a post image")
+			}
+			if !seen[imageURL] {
+				images = append(images, imageURL)
+				seen[imageURL] = true
+			}
+		}
+		previousStatus := claim.Status
 		claim.Status = models.ClaimStatusCompleted
 		claim.ReviewedBy = &staffID
-		if err := tx.Save(&claim).Error; err != nil {
-			return err
+		result := tx.Model(&models.Claim{}).Where("id = ? AND status = ?", claim.ID, previousStatus).Updates(map[string]interface{}{"status": claim.Status, "reviewed_by": claim.ReviewedBy})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return errors.New("claim state changed concurrently")
 		}
 
 		if err := tx.Model(&models.Item{}).Where("id = ?", claim.ItemID).Updates(map[string]interface{}{
@@ -175,11 +231,15 @@ func (cf *ClaimFacade) Handover(claimID uint, staffID uint, recipientName string
 			Notes:              notes,
 		}
 
+		record.EvidenceImages = images
+		if len(images) > 0 {
+			record.EvidenceImage = images[0]
+		}
 		if err := tx.Create(&record).Error; err != nil {
 			return err
 		}
 
-		return nil
+		return tx.Create(&models.AuditLog{UserID: staffID, Action: "HANDOVER_COMPLETED", Entity: "handover", EntityID: record.ID, Description: "Completed claim handover"}).Error
 	})
 
 	if err != nil {
