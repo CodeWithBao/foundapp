@@ -103,10 +103,6 @@ const userService = {
       }
     );
   },
-
-  async resetPassword(id) {
-    return apiClient.put(`/admin/users/${id}/reset-password`);
-  },
 };
 
 export default userService;

@@ -6,8 +6,7 @@ import Button from '../../components/common/Button';
 import Input from '../../components/common/Input';
 import DNTULogo from '../../components/common/DNTULogo';
 import { toast } from 'sonner';
-import { ROLES, STORAGE_KEYS } from '../../constants';
-import storageService from '../../services/storageService';
+import { ROLES } from '../../constants';
 
 export default function LoginPage() {
   const { login, googleLogin } = useAuth();
@@ -29,6 +28,11 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const googleBtnRef = useRef(null);
+  const rememberMeRef = useRef(false);
+
+  useEffect(() => {
+    rememberMeRef.current = rememberMe;
+  }, [rememberMe]);
 
   const handleAuthSuccess = (user) => {
     setSuccessMessage(`Đăng nhập thành công. Xin chào, ${user.name}!`);
@@ -53,8 +57,8 @@ export default function LoginPage() {
     setError('');
     setSuccessMessage('');
     try {
-      const user = await googleLogin(response.credential);
-      handleAuthSuccess(user);
+      const user = await googleLogin(response.credential, rememberMeRef.current);
+      if (user) handleAuthSuccess(user);
     } catch (err) {
       if (err.status === 409 || err.code === 'ACCOUNT_ALREADY_EXISTS' || err.message?.includes('ACCOUNT_ALREADY_EXISTS')) {
         const msg = 'Tài khoản email này đã được đăng ký bằng mật khẩu. Vui lòng đăng nhập bằng Email và Mật khẩu.';
@@ -103,17 +107,9 @@ export default function LoginPage() {
     setError('');
     setSuccessMessage('');
     try {
-      let targetEmail = emailToLogin.trim();
-      if (!targetEmail.includes('@')) {
-        const users = storageService.get(STORAGE_KEYS.USERS) || [];
-        const found = users.find(u => u.studentId?.toLowerCase() === targetEmail.toLowerCase());
-        if (found) {
-          targetEmail = found.email;
-        }
-      }
-
-      const user = await login(targetEmail, passwordToLogin);
-      handleAuthSuccess(user);
+      const identifier = emailToLogin.trim();
+      const user = await login(identifier, passwordToLogin, rememberMe);
+      if (user) handleAuthSuccess(user);
     } catch (err) {
       const msg = err.message || 'Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.';
       setError(msg);
@@ -130,18 +126,6 @@ export default function LoginPage() {
       return;
     }
     handleLoginSubmit(accountInput, password);
-  };
-
-  const handleGoogleBtnClick = () => {
-    if (loading) return;
-    if (window.google?.accounts?.id) {
-      window.google.accounts.id.prompt();
-    } else {
-      const token = prompt('Nhập Google ID Token để thử nghiệm đăng nhập (hoặc bấm OK để tiếp tục):');
-      if (token) {
-        handleGoogleCallback({ credential: token });
-      }
-    }
   };
 
   return (

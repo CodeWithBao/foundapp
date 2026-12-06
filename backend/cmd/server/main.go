@@ -41,7 +41,9 @@ func main() {
 	}
 
 	db := database.InitDB()
-	database.SeedData(db)
+	if os.Getenv("APP_ENV") != "production" && os.Getenv("ENABLE_DEMO_DATA") == "true" {
+		database.SeedData(db)
+	}
 
 	// Setup Observer Subject and Notification Observer
 	notifier := &observer.Subject{}

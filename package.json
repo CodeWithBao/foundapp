@@ -10,6 +10,8 @@
     "dev:status": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/check-dev.ps1",
     "build": "vite build",
     "lint": "oxlint",
+    "test": "node --test src/**/*.test.js scripts/**/*.test.mjs",
+    "test:production-guard": "node --test scripts/production/guard.test.mjs",
     "verify": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/verify-dev.ps1",
     "preview": "vite preview"
   },

@@ -1,0 +1,6 @@
+# Default owner and mandatory reviewer for production policy.
+* @CodeWithBao
+
+/.github/ @CodeWithBao
+/AGENTS.md @CodeWithBao
+/scripts/production/ @CodeWithBao
