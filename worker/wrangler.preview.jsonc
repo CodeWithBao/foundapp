@@ -1,0 +1,21 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "unifind-api-preview",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-13",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "FIREBASE_PROJECT_ID": "unifind-dev",
+    "UNIFIND_STORAGE_MODE": "firestore",
+    "UNIFIND_PREVIEW_DISABLED": "true"
+  },
+  "d1_databases": [
+    {
+      "binding": "MEDIA_DB",
+      "database_name": "unifind-media-preview",
+      "database_id": "0025df75-b884-486d-8bd8-1a976971ee19",
+      "migrations_dir": "media-migrations"
+    }
+  ]
+}

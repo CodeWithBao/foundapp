@@ -38,6 +38,12 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Lint
         run: npm run lint
+      - name: Typecheck Worker
+        run: npm run typecheck:worker
+      - name: Test Hyperdrive PostgreSQL adapter
+        run: npm run test:worker-postgres
+      - name: Validate Supabase Worker bundle without publishing
+        run: npx wrangler deploy --config worker/wrangler.supabase.jsonc --dry-run --outdir .ai-work/tmp/supabase-worker-dry-run
       - name: Test production release controls
         run: npm run test:production-guard
       - name: Build

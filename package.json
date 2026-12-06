@@ -12,6 +12,8 @@
     "lint": "oxlint",
     "test:production-guard": "node --test scripts/production/*.test.mjs",
     "test:release": "node --test scripts/production/release.test.mjs",
+    "test:worker-postgres": "node --experimental-test-module-mocks --experimental-transform-types --test worker/test/postgres.test.mjs",
+    "typecheck:worker": "tsc -p worker/tsconfig.json --noEmit",
     "release:generate": "node scripts/production/release.mjs generate dist",
     "release:validate": "node scripts/production/release.mjs validate dist",
     "verify": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/verify-dev.ps1",
@@ -19,7 +21,9 @@
   },
   "dependencies": {
     "date-fns": "^4.4.0",
+    "jose": "^6.3.0",
     "lucide-react": "^1.46.0",
+    "pg": "^8.23.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-hook-form": "^7.88.0",
@@ -28,6 +32,8 @@
     "sonner": "^2.0.8"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.1.1",
@@ -35,7 +41,8 @@
     "oxlint": "^1.81.0",
     "postcss": "^8.5.28",
     "tailwindcss": "^3.4.19",
+    "typescript": "^5.9.3",
     "vite": "^8.3.0",
-    "wrangler": "4.171.0"
+    "wrangler": "^4.171.0"
   }
 }
