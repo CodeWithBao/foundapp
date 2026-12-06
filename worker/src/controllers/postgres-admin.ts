@@ -20,17 +20,28 @@ export async function handlePostgresAdmin(request: Request, path: string, db: Po
   try {
     const current = await admin(request, db, env);
     if (request.method === 'GET' && path === '/api/v1/admin/stats') {
-      const [users, items, claims, reports] = await Promise.all([
-        db.query('SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE status = \'ACTIVE\')::int AS active FROM users WHERE deleted_at IS NULL'),
-        db.query('SELECT COUNT(*)::int AS total FROM items WHERE deleted_at IS NULL'),
-        db.query('SELECT COUNT(*)::int AS total FROM claims WHERE deleted_at IS NULL'),
-        db.query('SELECT COUNT(*)::int AS total FROM reports WHERE deleted_at IS NULL'),
+      const [users, lost, found, returned, claims, pending] = await Promise.all([
+        db.query('SELECT COUNT(*)::int AS total_users FROM users WHERE deleted_at IS NULL'),
+        db.query("SELECT COUNT(*)::int AS total_lost_items FROM items WHERE type = 'LOST' AND deleted_at IS NULL"),
+        db.query("SELECT COUNT(*)::int AS total_found_items FROM items WHERE type = 'FOUND' AND deleted_at IS NULL"),
+        db.query("SELECT COUNT(*)::int AS total_returned_items FROM items WHERE status = 'RETURNED' AND deleted_at IS NULL"),
+        db.query('SELECT COUNT(*)::int AS total_claims FROM claims WHERE deleted_at IS NULL'),
+        db.query("SELECT COUNT(*)::int AS total_pending_claims FROM claims WHERE status = 'PENDING' AND deleted_at IS NULL"),
       ]);
-      return success({ users: users.rows[0], items: items.rows[0], claims: claims.rows[0], reports: reports.rows[0] });
+      return success({ ...users.rows[0], ...lost.rows[0], ...found.rows[0], ...returned.rows[0], ...claims.rows[0], ...pending.rows[0] });
     }
     if (request.method === 'GET' && path === '/api/v1/admin/users') {
-      const rows = await db.query('SELECT id, name, email, role, phone, student_id, auth_provider, status, created_at, updated_at FROM users WHERE deleted_at IS NULL ORDER BY id ASC LIMIT 500');
-      return success(rows.rows);
+      const url = new URL(request.url);
+      const page = Math.max(1, Number(url.searchParams.get('page') ?? 1));
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 20)));
+      const search = url.searchParams.get('search')?.trim() ?? '';
+      const values: unknown[] = [];
+      const where = ['deleted_at IS NULL'];
+      if (search) { values.push(`%${search}%`); where.push(`(name ILIKE $${values.length} OR email ILIKE $${values.length} OR student_id ILIKE $${values.length})`); }
+      const count = await db.query<{ count: string }>(`SELECT COUNT(*)::text AS count FROM users WHERE ${where.join(' AND ')}`, values);
+      const offset = (page - 1) * limit;
+      const rows = await db.query(`SELECT id, name, email, role, phone, student_id, auth_provider, status, created_at, updated_at FROM users WHERE ${where.join(' AND ')} ORDER BY id ASC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, limit, offset]);
+      return success({ users: rows.rows, total: Number(count.rows[0]?.count ?? 0), page, limit });
     }
     if (request.method === 'GET' && path === '/api/v1/admin/audit-logs') {
       const rows = await db.query('SELECT id, user_id, user_name, action, entity, entity_id, description, ip_address, created_at FROM audit_logs ORDER BY created_at DESC, id DESC LIMIT 500');
@@ -41,15 +52,19 @@ export async function handlePostgresAdmin(request: Request, path: string, db: Po
       const targetId = identifier(statusMatch[1]);
       const body = await jsonObject(request);
       const status = field(body.status, 20, true).toUpperCase();
+      const role = body.role === undefined ? undefined : field(body.role, 20, true).toUpperCase();
       if (!['ACTIVE', 'BANNED', 'SUSPENDED'].includes(status)) throw new HttpError(400, 'INVALID_REQUEST', 'Trạng thái tài khoản không hợp lệ.');
+      if (role !== undefined && !['USER', 'STAFF', 'ADMIN'].includes(role)) throw new HttpError(400, 'INVALID_REQUEST', 'Vai trò tài khoản không hợp lệ.');
       await db.transaction(async tx => {
         const target = await tx.query<{ id: number; name: string; role: string; status: string }>('SELECT id, name, role, status FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [targetId]);
         if (!target.rows[0]) throw new HttpError(404, 'USER_NOT_FOUND', 'Không tìm thấy tài khoản.');
-        if (target.rows[0].role === 'ADMIN' && status !== 'ACTIVE') {
+        const nextRole = role ?? target.rows[0].role;
+        if (targetId === current.account.id && (nextRole !== 'ADMIN' || status !== 'ACTIVE')) throw new HttpError(409, 'SELF_ADMIN_PROTECTED', 'Không thể tự hạ quyền hoặc khóa tài khoản quản trị hiện tại.');
+        if (target.rows[0].role === 'ADMIN' && (nextRole !== 'ADMIN' || status !== 'ACTIVE')) {
           const count = await tx.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM users WHERE role = \'ADMIN\' AND status = \'ACTIVE\' AND deleted_at IS NULL');
-          if (Number(count.rows[0]?.count ?? 0) <= 1) throw new HttpError(409, 'LAST_ADMIN_PROTECTED', 'Không thể khóa quản trị viên cuối cùng.');
+          if (Number(count.rows[0]?.count ?? 0) <= 1) throw new HttpError(409, 'LAST_ADMIN_PROTECTED', 'Không thể hạ quyền hoặc khóa quản trị viên cuối cùng.');
         }
-        await tx.query('UPDATE users SET status = $1, auth_revoked_at = EXTRACT(EPOCH FROM NOW())::bigint, updated_at = NOW() WHERE id = $2', [status, targetId]);
+        await tx.query('UPDATE users SET status = $1, role = COALESCE($2, role), auth_revoked_at = EXTRACT(EPOCH FROM NOW())::bigint, updated_at = NOW() WHERE id = $3', [status, role ?? null, targetId]);
         await audit(tx, current.account.id, current.account.name, 'UPDATE_STATUS', 'USER', targetId, `status=${status}`);
       });
       return success(null);
@@ -57,9 +72,7 @@ export async function handlePostgresAdmin(request: Request, path: string, db: Po
     const resetMatch = path.match(/^\/api\/v1\/admin\/users\/(\d+)\/reset-password$/);
     if (request.method === 'PUT' && resetMatch) {
       const targetId = identifier(resetMatch[1]);
-      const body = await jsonObject(request);
-      const password = field(body.password, 200, true);
-      if (password.length < 6) throw new HttpError(400, 'INVALID_PASSWORD', 'Mật khẩu phải có ít nhất 6 ký tự.');
+      const password = '123456';
       const passwordHash = await hash(password, 10);
       const updated = await db.query('UPDATE users SET password_hash = $1, auth_provider = \'LOCAL\', auth_revoked_at = EXTRACT(EPOCH FROM NOW())::bigint, updated_at = NOW() WHERE id = $2 AND deleted_at IS NULL', [passwordHash, targetId]);
       if (!updated.rowCount) throw new HttpError(404, 'USER_NOT_FOUND', 'Không tìm thấy tài khoản.');
