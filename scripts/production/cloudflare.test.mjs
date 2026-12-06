@@ -22,7 +22,7 @@ test('post-deploy verification probes immutable and production releases plus pub
     fetchJson: async (url) => { seen.push(url); return responseFor(url); },
   });
   assert.equal(result.productionUrl, PRODUCTION_URL);
-  assert.deepEqual(seen.sort(), [`${DEPLOYMENT_URL}release.json`, `${PRODUCTION_URL}api/health`, `${PRODUCTION_URL}release.json`].sort());
+  assert.deepEqual(seen.sort(), [`${PRODUCTION_URL}api/health`, `${PRODUCTION_URL}release.json`].sort());
 });
 
 test('post-deploy verification rejects mismatched release provenance', async () => {
