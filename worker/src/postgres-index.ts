@@ -4,6 +4,7 @@ import { handlePostgresUsers } from './controllers/postgres-users.ts';
 import { handlePostgresItems } from './controllers/postgres-items.ts';
 import { handlePostgresChats } from './controllers/postgres-chats.ts';
 import { handlePostgresUploads } from './controllers/postgres-uploads.ts';
+import { handlePostgresNotifications } from './controllers/postgres-notifications.ts';
 import { handlePostgresChatbot } from './controllers/postgres-chatbot.ts';
 import { withPostgres, type HyperdriveBinding } from './repositories/postgres.ts';
 
@@ -56,14 +57,15 @@ export default {
     if (url.pathname === '/api/v1/chatbot/status' || url.pathname === '/api/v1/chatbot/message') {
       return (await handlePostgresChatbot(request, url.pathname, env)) ?? response({ error: 'NOT_FOUND' }, 404);
     }
-    if (url.pathname.startsWith('/api/v1/auth/') || url.pathname.startsWith('/api/v1/categories') || url.pathname.startsWith('/api/v1/locations') || url.pathname === '/api/v1/users' || url.pathname === '/api/v1/users/profile' || url.pathname === '/api/v1/items' || url.pathname.startsWith('/api/v1/items/') || url.pathname === '/api/v1/chats' || url.pathname.startsWith('/api/v1/chats/') || url.pathname === '/api/v1/uploads' || url.pathname.startsWith('/api/v1/uploads/')) {
+    if (url.pathname.startsWith('/api/v1/auth/') || url.pathname.startsWith('/api/v1/categories') || url.pathname.startsWith('/api/v1/locations') || url.pathname === '/api/v1/users' || url.pathname === '/api/v1/users/profile' || url.pathname === '/api/v1/items' || url.pathname.startsWith('/api/v1/items/') || url.pathname === '/api/v1/chats' || url.pathname.startsWith('/api/v1/chats/') || url.pathname === '/api/v1/uploads' || url.pathname.startsWith('/api/v1/uploads/') || url.pathname === '/api/v1/notifications' || url.pathname === '/api/v1/notifications/read-all' || url.pathname.startsWith('/api/v1/notifications/')) {
       return (await withPostgres(env.HYPERDRIVE, async db =>
         await handlePostgresAuth(request, url.pathname, db, env)
           ?? await handlePostgresCatalog(request, url.pathname, db, env)
           ?? await handlePostgresUsers(request, url.pathname, db, env)
           ?? await handlePostgresItems(request, url.pathname, db, env)
           ?? await handlePostgresChats(request, url.pathname, db, env)
-          ?? await handlePostgresUploads(request, url.pathname, db, env)))
+          ?? await handlePostgresUploads(request, url.pathname, db, env)
+          ?? await handlePostgresNotifications(request, url.pathname, db, env)))
         ?? response({ error: 'NOT_FOUND' }, 404);
     }
     if (request.method !== 'GET') return response({ error: 'METHOD_NOT_ALLOWED' }, 405);
