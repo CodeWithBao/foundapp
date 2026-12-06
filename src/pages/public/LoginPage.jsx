@@ -27,6 +27,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
+  const [googleUnavailable, setGoogleUnavailable] = useState(false);
   const googleBtnRef = useRef(null);
   const rememberMeRef = useRef(false);
 
@@ -77,8 +78,13 @@ export default function LoginPage() {
   const isGoogleConfigured = import.meta.env.VITE_GOOGLE_CLIENT_ID && import.meta.env.VITE_GOOGLE_CLIENT_ID !== '1081395892804-demo.apps.googleusercontent.com';
 
   useEffect(() => {
-    const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '1081395892804-demo.apps.googleusercontent.com';
-    if (isGoogleConfigured && window.google?.accounts?.id && googleBtnRef.current) {
+    const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+    if (!isGoogleConfigured) return undefined;
+    const initializeGoogle = () => {
+      if (!window.google?.accounts?.id || !googleBtnRef.current) {
+        setGoogleUnavailable(true);
+        return;
+      }
       try {
         window.google.accounts.id.disableAutoSelect();
         window.google.accounts.id.initialize({
@@ -97,8 +103,22 @@ export default function LoginPage() {
         });
       } catch (err) {
         console.warn('Google Identity initialization failed:', err);
+        setGoogleUnavailable(true);
       }
+    };
+    if (window.google?.accounts?.id) {
+      initializeGoogle();
+      return undefined;
     }
+    const onLoad = () => initializeGoogle();
+    window.addEventListener('load', onLoad, { once: true });
+    const timeout = window.setTimeout(() => {
+      if (!window.google?.accounts?.id) setGoogleUnavailable(true);
+    }, 3000);
+    return () => {
+      window.removeEventListener('load', onLoad);
+      window.clearTimeout(timeout);
+    };
   }, []);
 
   const handleLoginSubmit = async (emailToLogin, passwordToLogin) => {
@@ -252,11 +272,11 @@ export default function LoginPage() {
               </div>
             </div>
 
-            {isGoogleConfigured ? (
+            {isGoogleConfigured && !googleUnavailable ? (
               <div ref={googleBtnRef} className="w-full flex justify-center min-h-[44px]"></div>
             ) : (
-              <div className="w-full text-center p-3 border border-amber-300/80 bg-amber-50/70 text-amber-900 rounded-xl text-xs leading-relaxed font-mono">
-                <strong>Chưa cấu hình Google Client ID:</strong> Vui lòng điền <code>VITE_GOOGLE_CLIENT_ID</code> trong <code>.env</code>
+              <div className="w-full text-center p-3 border border-amber-300/80 bg-amber-50/70 text-amber-900 rounded-xl text-sm leading-relaxed">
+                Đăng nhập bằng Google hiện chưa sẵn sàng. Bạn có thể tiếp tục bằng Email/MSSV và mật khẩu.
               </div>
             )}
           </form>

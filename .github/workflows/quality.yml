@@ -133,6 +133,8 @@ jobs:
           node-version: '24'
           cache: npm
       - name: Install and build exact source
+        env:
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
