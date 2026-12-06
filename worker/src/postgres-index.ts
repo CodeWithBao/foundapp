@@ -3,6 +3,7 @@ import { handlePostgresCatalog } from './controllers/postgres-catalog.ts';
 import { handlePostgresUsers } from './controllers/postgres-users.ts';
 import { handlePostgresItems } from './controllers/postgres-items.ts';
 import { handlePostgresChats } from './controllers/postgres-chats.ts';
+import { handlePostgresChatbot } from './controllers/postgres-chatbot.ts';
 import { withPostgres, type HyperdriveBinding } from './repositories/postgres.ts';
 
 interface Env {
@@ -12,6 +13,8 @@ interface Env {
   UNIFIND_RELEASE_SHA?: string;
   JWT_SECRET?: string;
   GOOGLE_CLIENT_ID?: string;
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
 }
 
 function response(body: unknown, status = 200) {
@@ -21,6 +24,9 @@ function response(body: unknown, status = 200) {
 export default {
   async fetch(request: Request, env: Env) {
     const url = new URL(request.url);
+    if (url.pathname === '/api/v1/chatbot/status' || url.pathname === '/api/v1/chatbot/message') {
+      return (await handlePostgresChatbot(request, url.pathname, env)) ?? response({ error: 'NOT_FOUND' }, 404);
+    }
     if (url.pathname.startsWith('/api/v1/auth/') || url.pathname.startsWith('/api/v1/categories') || url.pathname.startsWith('/api/v1/locations') || url.pathname === '/api/v1/users' || url.pathname === '/api/v1/users/profile' || url.pathname === '/api/v1/items' || url.pathname.startsWith('/api/v1/items/') || url.pathname === '/api/v1/chats' || url.pathname.startsWith('/api/v1/chats/')) {
       return (await withPostgres(env.HYPERDRIVE, async db =>
         await handlePostgresAuth(request, url.pathname, db, env)
