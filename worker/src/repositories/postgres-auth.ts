@@ -79,6 +79,15 @@ export async function updatePassword(db: PostgresDatabase, id: number, passwordH
   await db.query('UPDATE users SET password_hash = $1, auth_provider = \'LOCAL\', updated_at = NOW(), auth_revoked_at = GREATEST(auth_revoked_at, EXTRACT(EPOCH FROM NOW())::bigint) WHERE id = $2', [passwordHash, id]);
 }
 
+export async function updateProfile(db: PostgresDatabase, id: number, changes: { name?: string; phone?: string; studentId?: string }) {
+  const result = await db.query<PostgresAccount>(
+    `UPDATE users SET name = COALESCE($1, name), phone = COALESCE($2, phone), student_id = COALESCE($3, student_id), updated_at = NOW()
+     WHERE id = $4 AND deleted_at IS NULL AND status = 'ACTIVE' RETURNING ${columns}`,
+    [changes.name ?? null, changes.phone ?? null, changes.studentId ?? null, id],
+  );
+  return result.rows[0] ?? null;
+}
+
 export async function updateGoogleProfile(db: PostgresDatabase, id: number, name: string, avatar: string) {
   const result = await db.query<PostgresAccount>(
     `UPDATE users SET name = CASE WHEN $1 <> '' THEN $1 ELSE name END,
