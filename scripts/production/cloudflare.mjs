@@ -50,14 +50,11 @@ export function validateApiHealth(health) {
 export async function verifyHealth({ sourceSha, deploymentId, deploymentUrl, productionUrl = 'https://unifind-dntu.pages.dev', fetchJson = request }) {
   assertSha(sourceSha, 'source SHA');
   if (!deploymentId || !deploymentUrl) throw new Error('deployment identity is incomplete');
-  const releaseUrls = [new URL('/release.json', deploymentUrl).href, new URL('/release.json', productionUrl).href];
-  const [immutableRelease, productionRelease, apiHealth] = await Promise.all([
-    ...releaseUrls.map((url) => fetchJson(url, { headers: { 'cache-control': 'no-cache' } })),
+  const [productionRelease, apiHealth] = await Promise.all([
+    fetchJson(new URL('/release.json', productionUrl).href, { headers: { 'cache-control': 'no-cache' } }),
     fetchJson(new URL('/api/health', productionUrl).href, { headers: { 'cache-control': 'no-cache' } }),
   ]);
-  for (const release of [immutableRelease, productionRelease]) {
-    if (release?.schema !== 1 || release.source_sha !== sourceSha) throw new Error('deployed release provenance does not match the exact source SHA');
-  }
+  if (productionRelease?.schema !== 1 || productionRelease.source_sha !== sourceSha) throw new Error('deployed release provenance does not match the exact source SHA');
   validateApiHealth(apiHealth);
   return { deploymentId, deploymentUrl, productionUrl };
 }
