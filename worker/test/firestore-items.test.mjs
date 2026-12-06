@@ -166,7 +166,7 @@ test('detail does not distinguish hidden, deleted, missing or ambiguous visibili
 });
 
 test('credentials are checked through the persisted Firestore account without elevating visibility', async () => {
-  const identity = { uid: 'owner-uid', email: 'reporter@example.test', authenticatedAt: 10 };
+  const identity = { uid: 'owner-uid', email: 'reporter@example.test', provider: 'password', authenticatedAt: 10 };
   const binding = row('account_uids', await accountIdentityKey(identity.uid), { user_id: int(10) });
   const headers = { Authorization: 'Bearer mock' };
   const { db, calls } = fixture([...docs, binding]);

@@ -9,7 +9,7 @@ const int = n => ({ integerValue: String(n) });
 const bool = booleanValue => ({ booleanValue });
 const nil = { nullValue: null };
 const date = '2026-01-01T00:00:00.000Z';
-const identity = id => ({ uid: `uid${id}`, email: `${id}@test.invalid`, authenticatedAt: 100 });
+const identity = id => ({ uid: `uid${id}`, email: `${id}@test.invalid`, provider: 'password', authenticatedAt: 100 });
 async function fixture() {
   const store = new Map();
   const name = (collection, id) => `projects/demo-test/databases/(default)/documents/${collection}/${id}`;
