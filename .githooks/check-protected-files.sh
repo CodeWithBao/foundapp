@@ -12,6 +12,10 @@ is_protected_path() {
   base=${path##*/}
 
   case "$path" in
+    agents.md)
+      # Root repository policy is intentionally versioned.
+      return 1
+      ;;
     *.md|*.markdown|*.sql|*.dump|*.backup|*.db|*.sqlite|*.sqlite3|*.pem|*.key|*.p12|*.pfx|*.jks|*.keystore|*.crt|*.cer|*.csv|*.xls|*.xlsx|*.doc|*.docx|*.apk)
       return 0
       ;;

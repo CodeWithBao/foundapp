@@ -41,9 +41,10 @@ android/jdk21.zip
 *.jks
 *.keystore
 
-# Local documentation - never commit/push Markdown files
+# Local documentation - never commit/push Markdown files (except repository policy)
 *.md
 *.markdown
+!AGENTS.md
 
 # Secrets and credentials
 .cf-secrets.json
