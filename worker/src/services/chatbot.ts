@@ -73,8 +73,8 @@ function isGuarded(text: string) {
   return guarded.some(rule => rule.test(text));
 }
 
-function reply(text: string, buttons?: Action[], isGuardrail = false) {
-  return { reply: text, is_guardrail: isGuardrail, ...(buttons ? { action_buttons: buttons } : {}) };
+function reply(text: string, buttons?: Action[], isGuardrail = false, source: 'fallback' | 'gemini' = 'fallback') {
+  return { reply: text, is_guardrail: isGuardrail, source, ...(buttons ? { action_buttons: buttons } : {}) };
 }
 
 function refusal() {
@@ -163,7 +163,7 @@ async function askGemini(config: GeminiConfig, key: string, input: ChatInput, re
       .map(part => part.text).join(' ').trim();
     if (!output || [...output].length > maxReplyLength || output.includes(key)) return;
     if (/```/.test(output)) return refusal();
-    return reply(output);
+    return reply(output, undefined, false, 'gemini');
   } catch {
     // Provider failures are not exposed to users and request content/credentials are never logged.
     return;

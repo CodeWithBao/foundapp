@@ -37,6 +37,7 @@ test('PostgreSQL chatbot falls back safely without a Gemini binding', async () =
   assert.equal(body.success, true);
   assert.match(body.data.reply, /báo mất|đăng tin/);
   assert.equal(body.data.is_guardrail, false);
+  assert.equal(body.data.source, 'fallback');
 });
 
 test('PostgreSQL chatbot rejects malformed input with the API error contract', async () => {

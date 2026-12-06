@@ -97,7 +97,7 @@ test('Gemini receives only bounded conversation and the API key stays in the ups
   const response = await route('message', { ...lostMessage, history, user_email: 'private@example.test' }, {
     actor: { id: 987654321, email: 'admin@example.test' }, authorization: 'Bearer token-not-for-provider',
   });
-  assert.deepEqual((await response.json()).data, { reply: 'Bạn có thể đăng tin báo mất.', is_guardrail: false });
+  assert.deepEqual((await response.json()).data, { reply: 'Bạn có thể đăng tin báo mất.', is_guardrail: false, source: 'gemini' });
   assert.equal(fetch.mock.callCount(), 1);
   const { url, init, payload } = seen[0];
   assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent');
