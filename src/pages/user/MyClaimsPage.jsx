@@ -13,7 +13,6 @@ import { formatRelative } from '../../utils';
 import { toast } from 'sonner';
 import Button from '../../components/common/Button';
 
-// PENDING → UNDER_REVIEW → APPROVED → READY_FOR_HANDOVER → COMPLETED
 const TIMELINE_STEPS = [
   { id: 'PENDING', label: 'Tạo yêu cầu' },
   { id: 'UNDER_REVIEW', label: 'Đang xem xét' },
@@ -39,7 +38,7 @@ export default function MyClaimsPage() {
       const items = storageService.get(STORAGE_KEYS.ITEMS) || [];
       const enriched = data.map(c => ({
         ...c,
-        item: items.find(i => i.id === c.itemId),
+        item: c.item || items.find(i => String(i.id) === String(c.itemId)),
       }));
       setClaims(enriched);
     } catch (err) {

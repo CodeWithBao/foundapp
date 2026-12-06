@@ -4,6 +4,19 @@ import apiClient, { withFallback } from './apiClient';
 
 const delay = (ms = 300) => new Promise(r => setTimeout(r, ms));
 
+function normalizeUser(user) {
+  if (!user || typeof user !== 'object') return user;
+  const studentId = user.student_id ?? user.studentId ?? user.mssv ?? '';
+  return { ...user, studentId, student_id: studentId };
+}
+
+function normalizePayload(data = {}) {
+  const payload = { ...data };
+  if (payload.student_id === undefined && payload.studentId !== undefined) payload.student_id = payload.studentId;
+  delete payload.studentId;
+  return payload;
+}
+
 const authService = {
   async login(email, password) {
     return withFallback(
@@ -12,7 +25,7 @@ const authService = {
         if (data.token) {
           localStorage.setItem('token', data.token);
         }
-        const user = data.user || data;
+        const user = normalizeUser(data.user || data);
         storageService.set(STORAGE_KEYS.CURRENT_USER, user);
         return user;
       },
@@ -36,7 +49,7 @@ const authService = {
         if (data.token) {
           localStorage.setItem('token', data.token);
         }
-        const user = data.user || data;
+        const user = normalizeUser(data.user || data);
         storageService.set(STORAGE_KEYS.CURRENT_USER, user);
         return user;
       },
@@ -50,11 +63,11 @@ const authService = {
   async register(data) {
     return withFallback(
       async () => {
-        const res = await apiClient.post('/auth/register', data);
+        const res = await apiClient.post('/auth/register', normalizePayload(data));
         if (res.token) {
           localStorage.setItem('token', res.token);
         }
-        const user = res.user || res;
+        const user = normalizeUser(res.user || res);
         storageService.set(STORAGE_KEYS.CURRENT_USER, user);
         return user;
       },
@@ -98,7 +111,7 @@ const authService = {
   async updateProfile(userId, data) {
     return withFallback(
       async () => {
-        const user = await apiClient.put('/users/profile', data);
+        const user = normalizeUser(await apiClient.put('/users/profile', normalizePayload(data)));
         storageService.set(STORAGE_KEYS.CURRENT_USER, user);
         return user;
       },
