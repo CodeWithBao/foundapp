@@ -138,6 +138,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           npm ci --ignore-scripts
           npm run build
+          rm -f dist/SHA256SUMS
           node scripts/production/release.mjs generate dist "$SOURCE_SHA"
           node scripts/production/release.mjs validate dist "$SOURCE_SHA"
       - name: Upload immutable release artifact
