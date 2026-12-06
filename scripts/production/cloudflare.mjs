@@ -31,7 +31,7 @@ export async function preflight({ accountId, token, fetchProject = request }) {
 
 export async function resolveDeployment({ accountId, token, sourceSha, fetchDeployments = request }) {
   assertSha(sourceSha, 'source SHA');
-  const body = await fetchDeployments(`https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${PROJECT}/deployments?env=production&per_page=100`, { headers: cfHeaders(token) });
+  const body = await fetchDeployments(`https://api.cloudflare.com/client/v4/accounts/${accountId}/pages/projects/${PROJECT}/deployments?per_page=25`, { headers: cfHeaders(token) });
   if (!body?.success || !Array.isArray(body.result)) throw new Error('Cloudflare deployments response is unsuccessful or ambiguous');
   const matches = body.result.filter((deployment) => deployment?.environment === 'production' && deployment?.deployment_trigger?.metadata?.branch === BRANCH && deployment?.deployment_trigger?.metadata?.commit_hash === sourceSha);
   if (matches.length !== 1) throw new Error(`expected exactly one production deployment for source SHA; found ${matches.length}`);
