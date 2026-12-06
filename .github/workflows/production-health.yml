@@ -1,0 +1,43 @@
+name: Production health read-only
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Optional exact production SHA to require
+        required: false
+        type: string
+  schedule:
+    - cron: '17 */6 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: foundapp-production-health
+  cancel-in-progress: true
+
+jobs:
+  health:
+    name: production-health
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify public production release metadata without credentials
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 3 --max-time 15 \
+            -H 'Cache-Control: no-cache' https://unifind-dntu.pages.dev/release.json > release.json
+          test "$(jq -er '.schema' release.json)" = '1'
+          ACTUAL_SHA="$(jq -er '.source_sha' release.json)"
+          [[ "$ACTUAL_SHA" =~ ^[0-9a-f]{40}$ ]]
+          if [ -n "$EXPECTED_SHA" ]; then
+            [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+            test "$ACTUAL_SHA" = "$EXPECTED_SHA"
+          fi
+          jq -e '.generated_at | type == "string" and length > 0' release.json >/dev/null
+          curl --fail --silent --show-error --retry 3 --max-time 15 \
+            -H 'Cache-Control: no-cache' https://unifind-dntu.pages.dev/api/health > health.json
+          jq -e '.status == "ok" and (.db | type == "string") and (.service | type == "string" and length > 0)' health.json >/dev/null

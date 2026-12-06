@@ -1,0 +1,132 @@
+name: Production rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      lkg_sha:
+        description: Exact source SHA from a validated last-known-good attestation
+        required: true
+        type: string
+      attestation_run_id:
+        description: Successful Production deployment gate run containing the LKG attestation
+        required: true
+        type: string
+      confirmation:
+        description: Type ROLLBACK FOUNDAPP PRODUCTION
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: foundapp-production
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Secret-free rollback preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      deployment_id: ${{ steps.attestation.outputs.deployment_id }}
+      lkg_sha: ${{ steps.attestation.outputs.lkg_sha }}
+    steps:
+      - name: Check out the workflow SHA without credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate dispatch identity, main provenance, and source run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          AI_ACTOR: ${{ vars.UNIFIND_PRODUCTION_AI_ACTOR }}
+          LKG_SHA: ${{ inputs.lkg_sha }}
+          RUN_ID: ${{ inputs.attestation_run_id }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$CONFIRMATION" = 'ROLLBACK FOUNDAPP PRODUCTION'
+          [[ "$LKG_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          allowed() { test "$1" = CodeWithBao || { test -n "$AI_ACTOR" && test "$1" = "$AI_ACTOR"; }; }
+          allowed "$ACTOR"
+          allowed "$TRIGGERING_ACTOR"
+          RUN="$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")"
+          test "$(jq -r '.name' <<<"$RUN")" = 'Production deployment gate'
+          test "$(jq -r '.status' <<<"$RUN")" = completed
+          test "$(jq -r '.conclusion' <<<"$RUN")" = success
+          test "$(jq -r '.head_branch' <<<"$RUN")" = main
+          test "$(jq -r '.head_sha' <<<"$RUN")" = "$LKG_SHA"
+      - name: Download the unique LKG attestation
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: production-attestation-${{ inputs.lkg_sha }}
+          path: lkg
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.attestation_run_id }}
+      - name: Validate LKG attestation and reject ambiguity
+        id: attestation
+        env:
+          LKG_SHA: ${{ inputs.lkg_sha }}
+          RUN_ID: ${{ inputs.attestation_run_id }}
+        run: |
+          set -euo pipefail
+          test "$(find lkg -maxdepth 1 -type f -name 'release-attestation.json' | wc -l)" = 1
+          node scripts/production/release.mjs validate-attestation lkg/release-attestation.json "$LKG_SHA"
+          test "$(jq -er '.workflow_run_id' lkg/release-attestation.json)" = "$RUN_ID"
+          echo "deployment_id=$(jq -er '.deployment_id' lkg/release-attestation.json)" >> "$GITHUB_OUTPUT"
+          echo "lkg_sha=$LKG_SHA" >> "$GITHUB_OUTPUT"
+
+  rollback:
+    name: Roll back Pages code only
+    needs: preflight
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.UNIFIND_PRODUCTION_CLOUDFLARE_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.UNIFIND_CLOUDFLARE_ACCOUNT_ID }}
+      DEPLOYMENT_ID: ${{ needs.preflight.outputs.deployment_id }}
+      LKG_SHA: ${{ needs.preflight.outputs.lkg_sha }}
+    steps:
+      - name: Check out the exact main workflow source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Preflight exact Cloudflare target
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          node scripts/production/cloudflare.mjs preflight
+      - name: Roll back only the Pages deployment
+        run: |
+          set -euo pipefail
+          RESPONSE="$(curl --fail --silent --show-error --request POST \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            --header 'Content-Type: application/json' \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/unifind-dntu/deployments/$DEPLOYMENT_ID/rollback")"
+          test "$(jq -er '.success' <<<"$RESPONSE")" = true
+      - name: Verify production reports the LKG SHA
+        env:
+          EXPECTED_SHA: ${{ needs.preflight.outputs.lkg_sha }}
+        run: |
+          set -euo pipefail
+          for delay in 2 4 8 16 30; do
+            ACTUAL="$(curl --fail --silent --show-error --max-time 15 -H 'Cache-Control: no-cache' https://unifind-dntu.pages.dev/release.json | jq -er '.source_sha')" || true
+            if test "$ACTUAL" = "$EXPECTED_SHA"; then
+              HEALTH="$(curl --fail --silent --show-error --max-time 15 -H 'Cache-Control: no-cache' https://unifind-dntu.pages.dev/api/health)" || true
+              if jq -e '.status == "ok" and (.db | type == "string") and (.service | type == "string" and length > 0)' <<<"$HEALTH" >/dev/null; then
+                exit 0
+              fi
+            fi
+            sleep "$delay"
+          done
+          echo 'Production did not converge to the attested LKG SHA.' >&2
+          exit 1

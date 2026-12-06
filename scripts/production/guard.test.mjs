@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { allowedActors, validateProductionGate } from './guard.mjs';
+import { allowedActors, runFromEnvironment, validateProductionGate } from './guard.mjs';
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 
@@ -9,12 +9,13 @@ function valid(overrides = {}) {
     repository: 'CodeWithBao/foundapp',
     ref: 'refs/heads/main',
     workflowSha: SHA,
+    mainRefSha: SHA,
     candidateSha: SHA,
     confirmation: 'DEPLOY FOUNDAPP PRODUCTION',
     actor: 'CodeWithBao',
     triggeringActor: 'CodeWithBao',
     aiActor: '',
-    qualityRuns: [{ name: 'Quality checks', head_sha: SHA, status: 'completed', conclusion: 'success' }],
+    qualityRuns: [{ id: 12345, name: 'Quality checks', head_sha: SHA, status: 'completed', conclusion: 'success' }],
     checkRuns: [{ name: 'secret-scan', head_sha: SHA, status: 'completed', conclusion: 'success', app: { slug: 'github-actions' } }],
     ...overrides,
   };
@@ -25,7 +26,9 @@ function denied(overrides, message) {
 }
 
 test('accepts the owner with exact repository, ref, SHA, confirmation, and checks', () => {
-  assert.equal(validateProductionGate(valid()).candidateSha, SHA);
+  const result = validateProductionGate(valid());
+  assert.equal(result.candidateSha, SHA);
+  assert.equal(result.qualityRunId, 12345);
 });
 
 test('permits one explicitly configured AI actor for either identity', () => {
@@ -51,7 +54,34 @@ test('rejects malformed, uppercase, abbreviated, or mismatched candidate SHAs', 
   denied({ candidateSha: 'abc1234' }, /40 lowercase/);
   denied({ candidateSha: SHA.toUpperCase() }, /40 lowercase/);
   denied({ candidateSha: `g${SHA.slice(1)}` }, /40 lowercase/);
-  denied({ workflowSha: '1123456789abcdef0123456789abcdef01234567' }, /exactly match/);
+  denied({ workflowSha: '1123456789abcdef0123456789abcdef01234567' }, /workflow SHA/);
+});
+
+test('requires candidate to equal the current GitHub heads/main object SHA', () => {
+  denied({ mainRefSha: '1123456789abcdef0123456789abcdef01234567' }, /heads\/main object SHA/);
+  denied({ mainRefSha: undefined }, /main ref SHA is required/);
+});
+
+test('queries GitHub heads/main and validates its object SHA', async () => {
+  const urls = [];
+  const env = {
+    GITHUB_REPOSITORY: 'CodeWithBao/foundapp', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: SHA,
+    CANDIDATE_SHA: SHA, GITHUB_TOKEN: 'token', GITHUB_API_URL: 'https://api.github.test',
+    CONFIRMATION: 'DEPLOY FOUNDAPP PRODUCTION', GITHUB_ACTOR: 'CodeWithBao', GITHUB_TRIGGERING_ACTOR: 'CodeWithBao',
+  };
+  const fakeGithub = async (url) => {
+    urls.push(url);
+    if (url.includes('/actions/runs?')) return { workflow_runs: valid().qualityRuns };
+    if (url.includes('/check-runs?')) return { check_runs: valid().checkRuns };
+    if (url.endsWith('/git/ref/heads/main')) return { ref: 'refs/heads/main', object: { type: 'commit', sha: SHA } };
+    throw new Error(`unexpected URL ${url}`);
+  };
+  assert.equal((await runFromEnvironment(env, fakeGithub)).candidateSha, SHA);
+  assert.ok(urls.some((url) => url.endsWith('/git/ref/heads/main')));
+  await assert.rejects(runFromEnvironment(env, async (url) => {
+    const value = await fakeGithub(url);
+    return url.endsWith('/git/ref/heads/main') ? { ...value, object: { type: 'commit', sha: `1${SHA.slice(1)}` } } : value;
+  }), /heads\/main object SHA/);
 });
 
 test('requires the exact confirmation phrase', () => {
