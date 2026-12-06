@@ -58,7 +58,6 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.UNIFIND_PRODUCTION_CLOUDFLARE_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.UNIFIND_CLOUDFLARE_ACCOUNT_ID }}
       PRODUCTION_URL: https://unifind-dntu.pages.dev/
-      ARTIFACT_DIR: ${{ runner.temp }}/foundapp-release-artifact
     steps:
       - name: Check out exact candidate without credentials
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -81,9 +80,9 @@ jobs:
       - name: Prepare isolated empty artifact directory
         run: |
           set -euo pipefail
-          rm -rf "$ARTIFACT_DIR"
-          mkdir -p "$ARTIFACT_DIR"
-          test -z "$(find "$ARTIFACT_DIR" -mindepth 1 -print -quit)"
+          rm -rf "$RUNNER_TEMP/foundapp-release-artifact"
+          mkdir -p "$RUNNER_TEMP/foundapp-release-artifact"
+          test -z "$(find "$RUNNER_TEMP/foundapp-release-artifact" -mindepth 1 -print -quit)"
       - name: Download exact-SHA artifact from successful Quality run
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -95,13 +94,13 @@ jobs:
         run: |
           set -euo pipefail
           test ! -e dist
-          node scripts/production/release.mjs validate "$ARTIFACT_DIR" "$SOURCE_SHA"
+          node scripts/production/release.mjs validate "$RUNNER_TEMP/foundapp-release-artifact" "$SOURCE_SHA"
           node scripts/production/cloudflare.mjs preflight
       - name: Deploy the validated artifact once
         id: pages
         run: |
           set -euo pipefail
-          npx --no-install wrangler pages deploy "$ARTIFACT_DIR" --project-name unifind-dntu --branch main --commit-hash "$SOURCE_SHA" --commit-dirty=false
+          npx --no-install wrangler pages deploy "$RUNNER_TEMP/foundapp-release-artifact" --project-name unifind-dntu --branch main --commit-hash "$SOURCE_SHA" --commit-dirty=false
           node scripts/production/cloudflare.mjs resolve "$SOURCE_SHA" > deployment.json
           echo "deployment_id=$(jq -er '.deploymentId' deployment.json)" >> "$GITHUB_OUTPUT"
           echo "deployment_url=$(jq -er '.deploymentUrl' deployment.json)" >> "$GITHUB_OUTPUT"
@@ -110,7 +109,7 @@ jobs:
       - name: Create release attestation
         run: |
           set -euo pipefail
-          MANIFEST_SHA="$(sha256sum "$ARTIFACT_DIR/SHA256SUMS" | cut -d' ' -f1)"
+          MANIFEST_SHA="$(sha256sum "$RUNNER_TEMP/foundapp-release-artifact/SHA256SUMS" | cut -d' ' -f1)"
           node scripts/production/cloudflare.mjs attest "$SOURCE_SHA" "${{ steps.pages.outputs.deployment_id }}" "${{ steps.pages.outputs.deployment_url }}" "$MANIFEST_SHA" release-attestation.json
       - name: Upload validated LKG release attestation
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
