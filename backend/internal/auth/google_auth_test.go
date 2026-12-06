@@ -7,8 +7,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"unifind-dntu/internal/auth"
 	"unifind-dntu/internal/models"
@@ -17,61 +20,24 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// MockUserRepository implements auth.UserRepository in memory
-type MockUserRepository struct {
-	usersByEmail map[string]*models.User
-	usersBySub   map[string]*models.User
-	usersByID    map[uint]*models.User
-	lastID       uint
-}
-
-func NewMockUserRepository() *MockUserRepository {
-	return &MockUserRepository{
-		usersByEmail: make(map[string]*models.User),
-		usersBySub:   make(map[string]*models.User),
-		usersByID:    make(map[uint]*models.User),
+// Google auth tests use real persisted accounts, including version-conditional login writes.
+func newGoogleTestRepository(t *testing.T) auth.UserRepository {
+	t.Helper()
+	t.Setenv("JWT_SECRET", "test-only-google-auth-secret-more-than-32-bytes")
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func (m *MockUserRepository) Create(user *models.User) error {
-	m.lastID++
-	user.ID = m.lastID
-	m.usersByID[user.ID] = user
-	m.usersByEmail[user.Email] = user
-	if user.GoogleSub != nil {
-		m.usersBySub[*user.GoogleSub] = user
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
 	}
-	return nil
-}
-
-func (m *MockUserRepository) FindByEmail(email string) (*models.User, error) {
-	if u, ok := m.usersByEmail[email]; ok {
-		return u, nil
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&models.User{}, &models.PasswordResetToken{}, &models.AuditLog{}); err != nil {
+		t.Fatal(err)
 	}
-	return nil, errors.New("user not found")
-}
-
-func (m *MockUserRepository) FindByGoogleSub(sub string) (*models.User, error) {
-	if u, ok := m.usersBySub[sub]; ok {
-		return u, nil
-	}
-	return nil, errors.New("user not found")
-}
-
-func (m *MockUserRepository) FindByID(id uint) (*models.User, error) {
-	if u, ok := m.usersByID[id]; ok {
-		return u, nil
-	}
-	return nil, errors.New("user not found")
-}
-
-func (m *MockUserRepository) Update(user *models.User) error {
-	m.usersByID[user.ID] = user
-	m.usersByEmail[user.Email] = user
-	if user.GoogleSub != nil {
-		m.usersBySub[*user.GoogleSub] = user
-	}
-	return nil
+	return auth.NewUserRepository(db)
 }
 
 // MockGoogleVerifier implements googleauth.TokenVerifier
@@ -98,7 +64,7 @@ func setupTestApp(repo auth.UserRepository, verifier googleauth.TokenVerifier) (
 
 // 1. TestGoogleAuth_PersonalGmail_Success
 func TestGoogleAuth_PersonalGmail_Success(t *testing.T) {
-	repo := NewMockUserRepository()
+	repo := newGoogleTestRepository(t)
 	verifier := &MockGoogleVerifier{
 		PayloadFunc: func(ctx context.Context, tokenString, clientID string) (*googleauth.GoogleTokenPayload, error) {
 			return &googleauth.GoogleTokenPayload{
@@ -124,7 +90,7 @@ func TestGoogleAuth_PersonalGmail_Success(t *testing.T) {
 
 // 2. TestGoogleAuth_WorkspaceOtherDomain_Success
 func TestGoogleAuth_WorkspaceOtherDomain_Success(t *testing.T) {
-	repo := NewMockUserRepository()
+	repo := newGoogleTestRepository(t)
 	verifier := &MockGoogleVerifier{
 		PayloadFunc: func(ctx context.Context, tokenString, clientID string) (*googleauth.GoogleTokenPayload, error) {
 			return &googleauth.GoogleTokenPayload{
@@ -147,7 +113,7 @@ func TestGoogleAuth_WorkspaceOtherDomain_Success(t *testing.T) {
 
 // 3. TestGoogleAuth_DNTUEmail_Success
 func TestGoogleAuth_DNTUEmail_Success(t *testing.T) {
-	repo := NewMockUserRepository()
+	repo := newGoogleTestRepository(t)
 	verifier := &MockGoogleVerifier{
 		PayloadFunc: func(ctx context.Context, tokenString, clientID string) (*googleauth.GoogleTokenPayload, error) {
 			return &googleauth.GoogleTokenPayload{
@@ -170,7 +136,7 @@ func TestGoogleAuth_DNTUEmail_Success(t *testing.T) {
 
 // 4. TestGoogleAuth_ExistingGoogleAccount_Login
 func TestGoogleAuth_ExistingGoogleAccount_Login(t *testing.T) {
-	repo := NewMockUserRepository()
+	repo := newGoogleTestRepository(t)
 	sub := "sub-existing-444"
 	existing := &models.User{
 		Name:         "Old Google User",
@@ -203,7 +169,7 @@ func TestGoogleAuth_ExistingGoogleAccount_Login(t *testing.T) {
 
 // 5. TestGoogleAuth_LocalEmailConflict_Returns409
 func TestGoogleAuth_LocalEmailConflict_Returns409(t *testing.T) {
-	repo := NewMockUserRepository()
+	repo := newGoogleTestRepository(t)
 	localUser := &models.User{
 		Name:         "Local Account Holder",
 		Email:        "conflict@gmail.com",
@@ -245,7 +211,7 @@ func TestGoogleAuth_LocalEmailConflict_Returns409(t *testing.T) {
 
 // 6. TestGoogleAuth_BannedAccount_Blocked
 func TestGoogleAuth_BannedAccount_Blocked(t *testing.T) {
-	repo := NewMockUserRepository()
+	repo := newGoogleTestRepository(t)
 	sub := "sub-banned-666"
 	bannedUser := &models.User{
 		Name:         "Banned User",
@@ -275,7 +241,7 @@ func TestGoogleAuth_BannedAccount_Blocked(t *testing.T) {
 
 // 7. TestGoogleAuth_InactiveAccount_Blocked
 func TestGoogleAuth_InactiveAccount_Blocked(t *testing.T) {
-	repo := NewMockUserRepository()
+	repo := newGoogleTestRepository(t)
 	sub := "sub-inactive-777"
 	inactiveUser := &models.User{
 		Name:         "Inactive User",
@@ -305,7 +271,7 @@ func TestGoogleAuth_InactiveAccount_Blocked(t *testing.T) {
 
 // 8. TestGoogleAuth_InvalidToken_Returns401
 func TestGoogleAuth_InvalidToken_Returns401(t *testing.T) {
-	repo := NewMockUserRepository()
+	repo := newGoogleTestRepository(t)
 	verifier := &MockGoogleVerifier{
 		PayloadFunc: func(ctx context.Context, tokenString, clientID string) (*googleauth.GoogleTokenPayload, error) {
 			return nil, errors.New("invalid or expired Google token")
@@ -326,7 +292,7 @@ func TestGoogleAuth_InvalidToken_Returns401(t *testing.T) {
 
 // 9. TestGoogleAuth_UnverifiedEmail_Returns401
 func TestGoogleAuth_UnverifiedEmail_Returns401(t *testing.T) {
-	repo := NewMockUserRepository()
+	repo := newGoogleTestRepository(t)
 	verifier := &MockGoogleVerifier{
 		PayloadFunc: func(ctx context.Context, tokenString, clientID string) (*googleauth.GoogleTokenPayload, error) {
 			return nil, errors.New("email not verified")
@@ -347,7 +313,7 @@ func TestGoogleAuth_UnverifiedEmail_Returns401(t *testing.T) {
 
 // 10. TestGoogleAuth_AudienceMismatch_Returns401
 func TestGoogleAuth_AudienceMismatch_Returns401(t *testing.T) {
-	repo := NewMockUserRepository()
+	repo := newGoogleTestRepository(t)
 	verifier := &MockGoogleVerifier{
 		PayloadFunc: func(ctx context.Context, tokenString, clientID string) (*googleauth.GoogleTokenPayload, error) {
 			return nil, errors.New("invalid audience")
@@ -368,7 +334,7 @@ func TestGoogleAuth_AudienceMismatch_Returns401(t *testing.T) {
 
 // 11. TestGoogleAuth_DefaultRoleUser_IgnoreAdminRequest
 func TestGoogleAuth_DefaultRoleUser_IgnoreAdminRequest(t *testing.T) {
-	repo := NewMockUserRepository()
+	repo := newGoogleTestRepository(t)
 	verifier := &MockGoogleVerifier{
 		PayloadFunc: func(ctx context.Context, tokenString, clientID string) (*googleauth.GoogleTokenPayload, error) {
 			return &googleauth.GoogleTokenPayload{
@@ -408,7 +374,7 @@ func TestGoogleAuth_DefaultRoleUser_IgnoreAdminRequest(t *testing.T) {
 
 // 12. TestGoogleAuth_PayloadBinding_BothCredentialAndIdToken
 func TestGoogleAuth_PayloadBinding_BothCredentialAndIdToken(t *testing.T) {
-	repo := NewMockUserRepository()
+	repo := newGoogleTestRepository(t)
 	calledWith := ""
 	verifier := &MockGoogleVerifier{
 		PayloadFunc: func(ctx context.Context, tokenString, clientID string) (*googleauth.GoogleTokenPayload, error) {
@@ -441,8 +407,4 @@ func TestGoogleAuth_PayloadBinding_BothCredentialAndIdToken(t *testing.T) {
 	if w2.Code != http.StatusOK || calledWith != "token_via_id_token_field" {
 		t.Fatalf("Failed binding 'id_token' field, got status %d, token %s", w2.Code, calledWith)
 	}
-}
-
-func init() {
-	_ = os.Setenv("JWT_SECRET", "test_secret_for_google_auth_unit_tests_32char_key")
 }

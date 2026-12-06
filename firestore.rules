@@ -1,0 +1,9 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Direct client access stays closed until a scoped listener and its rules tests ship together.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,73 @@
+name: Quality checks
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'migration/**', 'refactor/firebase-migration']
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A reusable check for a manual Preview run must not cancel the push/PR check.
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SOURCE_SHA: ${{ github.sha }}
+  WRANGLER_SEND_METRICS: 'false'
+
+jobs:
+  web-worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Verify exact checked-out SHA
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck:worker
+      - name: Run tests against a disposable Firestore Emulator
+        run: |
+          export JAVA_HOME="${JAVA_HOME_21_X64:?Java 21 is required on the Ubuntu runner}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          npm exec --yes --package=firebase-tools@15.37.0 -- firebase emulators:exec \
+            --project demo-unifind --only firestore \
+            'test "$FIRESTORE_EMULATOR_HOST" = 127.0.0.1:8085 && npm test'
+      - name: Apply both migration sets to disposable local D1 databases
+        run: |
+          npm run worker:db:local -- --persist-to "$RUNNER_TEMP/unifind-d1"
+          npm exec -- wrangler d1 migrations apply MEDIA_DB --config worker/wrangler.preview.jsonc \
+            --local --persist-to "$RUNNER_TEMP/unifind-media-d1"
+      - name: Bundle both Worker configurations without publishing
+        run: |
+          npm exec -- wrangler deploy --config worker/wrangler.jsonc --dry-run --outdir "$RUNNER_TEMP/unifind-worker"
+          npm exec -- wrangler deploy --config worker/wrangler.preview.jsonc --dry-run --outdir "$RUNNER_TEMP/unifind-preview-worker"
+          npm exec -- wrangler pages functions build functions --outfile "$RUNNER_TEMP/unifind-pages-functions.bundle"
+      - run: npm audit --audit-level high
+      - run: npm run build
+
+  secret-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan exact SHA and its reachable history (redacted)
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/repo:ro" zricethezav/gitleaks:v8.30.0 \
+            git --redact=100 --no-banner --log-opts=HEAD /repo

@@ -16,12 +16,46 @@ import Modal from '../../components/common/Modal';
 import AvatarCropModal from '../../components/common/AvatarCropModal';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import authService from '../../services/authService';
+import { isFirebaseAuth } from '../../services/firebaseConfig';
+import { firebaseSession, sessionChanged } from '../../services/firebaseSession';
+import { apiFetch } from '../../services/apiClient';
 import { toast } from 'sonner';
 
+const AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const AVATAR_BYTES = 1024 * 1024;
+
+function makeAvatarDraft(preview, session) {
+  // AvatarCropModal renders a new 512 × 512 JPEG. Its data URL is only a
+  // local preview; the API receives binary multipart and a media ID, never it.
+  const prefix = 'data:image/jpeg;base64,';
+  if (!preview.startsWith(prefix) || preview.length > prefix.length + Math.ceil(AVATAR_BYTES / 3) * 4) {
+    throw new Error('Không thể tạo ảnh đại diện. Vui lòng thử ảnh khác.');
+  }
+  const bytes = Uint8Array.from(atob(preview.slice(prefix.length)), c => c.charCodeAt(0));
+  if (!bytes.length || bytes.length > AVATAR_BYTES) throw new Error('Ảnh đại diện không được vượt quá 1MB.');
+  return { preview, session, blob: new Blob([bytes], { type: 'image/jpeg' }), requestId: crypto.randomUUID() };
+}
+
+async function uploadAvatar(draft) {
+  if (firebaseSession.getVerifiedSession() !== draft.session) throw sessionChanged();
+  const body = new FormData();
+  body.set('image', draft.blob, 'avatar.jpg');
+  body.set('purpose', 'avatar');
+  body.set('client_request_id', draft.requestId);
+  const result = await apiFetch('/uploads', { method: 'POST', body, authSession: draft.session, timeout: 60000 });
+  if (firebaseSession.getVerifiedSession() !== draft.session) throw sessionChanged();
+  if (typeof result?.id !== 'string' || !/^[a-f0-9]{32}$/.test(result.id)) {
+    throw new Error('Không thể xác nhận ảnh đã tải lên. Vui lòng thử lại.');
+  }
+  return result.id;
+}
+
 export default function ProfilePage() {
-  const { user, updateProfile, logout } = useAuth();
+  const { user, updateProfile, logout, canChangePassword } = useAuth();
   const navigate = useNavigate();
   const avatarInputRef = useRef(null);
+  const firebaseCropRef = useRef(null);
+  const firebaseSaveRef = useRef(false);
 
   const DEFAULT_QUOTE = 'Sống tích cực, lan tỏa điều tốt đẹp cùng cộng đồng DNTU!';
 
@@ -44,6 +78,13 @@ export default function ProfilePage() {
   // Avatar Crop Modal state
   const [isCropModalOpen, setIsCropModalOpen] = useState(false);
   const [cropImageSrc, setCropImageSrc] = useState('');
+  const [avatarDraft, setAvatarDraft] = useState(null);
+  const [savingAvatar, setSavingAvatar] = useState(false);
+
+  useEffect(() => () => {
+    if (firebaseCropRef.current) URL.revokeObjectURL(firebaseCropRef.current.url);
+    firebaseCropRef.current = null;
+  }, []);
 
   // Modal Edit Profile State
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
@@ -116,30 +157,47 @@ export default function ProfilePage() {
     }
   };
 
+  const closeEditProfile = () => {
+    setIsEditModalOpen(false);
+    if (isFirebaseAuth) {
+      setAvatarDraft(null);
+      if (firebaseCropRef.current?.inEditor) closeCropModal();
+    }
+  };
+
   const handleSaveProfile = async (e) => {
     e.preventDefault();
+    if (isFirebaseAuth && firebaseSaveRef.current) return;
     if (!editForm.name.trim()) {
       toast.error('Họ và tên không được để trống');
       return;
     }
+    if (isFirebaseAuth) firebaseSaveRef.current = true;
     setSaving(true);
     try {
       const cleanQuote = editForm.quote?.trim() || DEFAULT_QUOTE;
-      await updateProfile({
-        ...user,
-        name: editForm.name.trim(),
-        phone: editForm.phone.trim(),
-        avatar: editForm.avatar.trim(),
-        faculty: editForm.faculty.trim(),
-        studentId: editForm.studentId.trim(),
-        quote: cleanQuote,
-      });
+      if (isFirebaseAuth) {
+        const fields = { name: editForm.name.trim(), phone: editForm.phone.trim(), studentId: editForm.studentId.trim() };
+        if (avatarDraft) fields.avatarMediaId = await uploadAvatar(avatarDraft);
+        await updateProfile(fields);
+      } else {
+        await updateProfile({
+          ...user,
+          name: editForm.name.trim(),
+          phone: editForm.phone.trim(),
+          avatar: editForm.avatar.trim(),
+          faculty: editForm.faculty.trim(),
+          studentId: editForm.studentId.trim(),
+          quote: cleanQuote,
+        });
+      }
       setQuoteInput(cleanQuote);
       toast.success('Cập nhật hồ sơ cá nhân thành công!');
-      setIsEditModalOpen(false);
+      closeEditProfile();
     } catch (err) {
       toast.error(err.message || 'Lỗi khi cập nhật hồ sơ');
     } finally {
+      if (isFirebaseAuth) firebaseSaveRef.current = false;
       setSaving(false);
     }
   };
@@ -168,16 +226,41 @@ export default function ProfilePage() {
     setIsEditingQuote(false);
   };
 
-  const handleAvatarUpload = (e) => {
+  const handleAvatarUpload = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
+    if (!file || (isFirebaseAuth && firebaseSaveRef.current)) return;
+    if (isFirebaseAuth ? !AVATAR_TYPES.includes(file.type) : !file.type.startsWith('image/')) {
       toast.error('Vui lòng chọn file hình ảnh hợp lệ');
       return;
     }
     if (file.size > 8 * 1024 * 1024) {
       toast.error('Ảnh tải lên không được vượt quá 8MB');
+      return;
+    }
+
+    if (isFirebaseAuth) {
+      const session = firebaseSession.getVerifiedSession();
+      if (!session) { toast.error(sessionChanged().message); return; }
+      if (!file.size) { toast.error('Tệp ảnh trống. Vui lòng thử ảnh khác.'); return; }
+      if (firebaseCropRef.current) URL.revokeObjectURL(firebaseCropRef.current.url);
+      const url = URL.createObjectURL(file);
+      const crop = { url, session, inEditor: isEditModalOpen };
+      firebaseCropRef.current = crop;
+      try {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        if (firebaseCropRef.current !== crop) return;
+        if (firebaseSession.getVerifiedSession() !== session) throw sessionChanged();
+        if (firebaseSaveRef.current) { closeCropModal(); return; }
+        setCropImageSrc(url);
+        setIsCropModalOpen(true);
+      } catch (error) {
+        if (firebaseCropRef.current !== crop) return;
+        closeCropModal();
+        toast.error(error.code === 'AUTH_SESSION_CHANGED' ? error.message : 'Không thể đọc ảnh. Vui lòng thử ảnh JPG, PNG hoặc WebP khác.');
+      }
       return;
     }
 
@@ -190,7 +273,44 @@ export default function ProfilePage() {
     reader.readAsDataURL(file);
   };
 
+  const closeCropModal = () => {
+    setIsCropModalOpen(false);
+    if (firebaseCropRef.current) {
+      URL.revokeObjectURL(firebaseCropRef.current.url);
+      firebaseCropRef.current = null;
+      setCropImageSrc('');
+    }
+  };
+
   const handleCropSave = async (croppedDataUrl) => {
+    if (isFirebaseAuth) {
+      const crop = firebaseCropRef.current;
+      const session = crop?.session;
+      if (firebaseSaveRef.current) return;
+      const saveNow = !crop?.inEditor;
+      try {
+        if (!session || firebaseSession.getVerifiedSession() !== session) throw sessionChanged();
+        const draft = makeAvatarDraft(croppedDataUrl, session);
+        if (!saveNow) {
+          setAvatarDraft(draft);
+          toast.success('Đã căn chỉnh ảnh đại diện! Nhấn "Lưu thay đổi" để áp dụng.');
+          return;
+        }
+        firebaseSaveRef.current = true;
+        setSavingAvatar(true);
+        const avatarMediaId = await uploadAvatar(draft);
+        await updateProfile({ avatarMediaId });
+        toast.success('Cập nhật ảnh đại diện thành công!');
+      } catch (err) {
+        toast.error(err.message || 'Không thể lưu ảnh đại diện');
+      } finally {
+        if (saveNow) {
+          firebaseSaveRef.current = false;
+          setSavingAvatar(false);
+        }
+      }
+      return;
+    }
     // Cập nhật ngay vào editForm để hiển thị preview
     setEditForm(p => ({ ...p, avatar: croppedDataUrl }));
 
@@ -330,9 +450,11 @@ export default function ProfilePage() {
                 <button
                   type="button"
                   onClick={() => avatarInputRef.current?.click()}
-                  className="absolute bottom-1 right-1 w-8 h-8 rounded-full bg-white text-[#981B1E] border border-red-200 shadow-sm flex items-center justify-center hover:bg-red-50 hover:scale-105 transition-all"
+                  disabled={isFirebaseAuth && (savingAvatar || saving)}
+                  className="absolute bottom-1 right-1 w-8 h-8 rounded-full bg-white text-[#981B1E] border border-red-200 shadow-sm flex items-center justify-center hover:bg-red-50 hover:scale-105 transition-all disabled:opacity-60"
                   title="Đổi ảnh đại diện"
                   aria-label="Đổi ảnh đại diện"
+                  aria-busy={isFirebaseAuth && savingAvatar ? true : undefined}
                 >
                   <Camera className="w-4 h-4" />
                 </button>
@@ -398,7 +520,7 @@ export default function ProfilePage() {
                     <p className="text-[12px] italic text-stone-600 font-serif leading-relaxed flex-1">
                       “{user?.quote || DEFAULT_QUOTE}”
                     </p>
-                    <button
+                    {!isFirebaseAuth && <button
                       type="button"
                       onClick={() => {
                         setQuoteInput(user?.quote || DEFAULT_QUOTE);
@@ -409,7 +531,7 @@ export default function ProfilePage() {
                       aria-label="Chỉnh sửa châm ngôn"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
-                    </button>
+                    </button>}
                   </div>
                 )}
               </div>
@@ -495,7 +617,7 @@ export default function ProfilePage() {
                   </span>
                 </Link>
 
-                <button
+                {(!isFirebaseAuth || canChangePassword) && <button
                   type="button"
                   onClick={() => setIsPasswordModalOpen(true)}
                   className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium text-stone-700 hover:bg-stone-50 transition-colors"
@@ -505,7 +627,7 @@ export default function ProfilePage() {
                     <span>Cài đặt tài khoản</span>
                   </div>
                   <ChevronRight className="w-3.5 h-3.5 text-stone-400" />
-                </button>
+                </button>}
 
                 <button
                   type="button"
@@ -1040,15 +1162,16 @@ export default function ProfilePage() {
       {/* EDIT PROFILE MODAL */}
       <Modal
         isOpen={isEditModalOpen}
-        onClose={() => setIsEditModalOpen(false)}
+        onClose={closeEditProfile}
+        closeDisabled={isFirebaseAuth && (saving || isCropModalOpen)}
         title="Chỉnh sửa thông tin cá nhân"
       >
         <form onSubmit={handleSaveProfile} className="space-y-4">
           {/* Avatar preview and upload */}
           <div className="flex items-center gap-4 p-3 bg-stone-50 rounded-2xl border border-stone-200">
             <div className="w-16 h-16 rounded-full overflow-hidden border-2 border-white shadow-sm bg-stone-200 shrink-0">
-              {editForm.avatar ? (
-                <img src={editForm.avatar} alt="Preview" className="w-full h-full object-cover" />
+              {(avatarDraft?.preview || editForm.avatar) ? (
+                <img src={avatarDraft?.preview || editForm.avatar} alt="Preview" className="w-full h-full object-cover" />
               ) : (
                 <div className="w-full h-full bg-gradient-to-br from-[#741216] to-[#981B1E] text-white flex items-center justify-center font-bold text-xl">
                   {editForm.name?.charAt(0) || 'U'}
@@ -1061,11 +1184,13 @@ export default function ProfilePage() {
                 variant="secondary"
                 size="sm"
                 onClick={() => avatarInputRef.current?.click()}
+                disabled={isFirebaseAuth && (savingAvatar || saving)}
                 icon={Camera}
               >
                 Tải ảnh mới từ máy
               </Button>
               <p className="text-[11px] text-stone-500 mt-1">Hỗ trợ JPG, PNG, WEBP tối đa 8MB. Cho phép căn chỉnh khung tròn.</p>
+              {isFirebaseAuth && <p className="text-[11px] text-stone-500">Ảnh đại diện đã lưu sẽ hiển thị công khai.</p>}
             </div>
           </div>
 
@@ -1084,12 +1209,12 @@ export default function ProfilePage() {
             placeholder="Ví dụ: 2310123456"
           />
 
-          <Input
+          {!isFirebaseAuth && <Input
             label="Khoa / Ngành đào tạo"
             value={editForm.faculty}
             onChange={e => setEditForm(p => ({ ...p, faculty: e.target.value }))}
             placeholder="Ví dụ: Công nghệ thông tin"
-          />
+          />}
 
           <Input
             label="Số điện thoại liên hệ"
@@ -1098,7 +1223,7 @@ export default function ProfilePage() {
             placeholder="Ví dụ: 0987 654 321"
           />
 
-          <div>
+          {!isFirebaseAuth && <div>
             <label className="block text-xs font-semibold text-stone-700 mb-1">
               Châm ngôn / Lời nhắn cá nhân
             </label>
@@ -1109,13 +1234,14 @@ export default function ProfilePage() {
               placeholder="Nhập châm ngôn hoặc trích dẫn yêu thích..."
               className="w-full px-3 py-2 text-xs border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#981B1E] focus:border-transparent resize-none bg-white text-stone-800"
             />
-          </div>
+          </div>}
 
           <div className="flex justify-end gap-3 pt-3 border-t border-stone-200">
             <Button
               type="button"
               variant="secondary"
-              onClick={() => setIsEditModalOpen(false)}
+              onClick={closeEditProfile}
+              disabled={isFirebaseAuth && saving}
             >
               Hủy
             </Button>
@@ -1123,6 +1249,7 @@ export default function ProfilePage() {
               type="submit"
               variant="primary"
               loading={saving}
+              disabled={isFirebaseAuth && (savingAvatar || isCropModalOpen)}
               icon={Save}
             >
               Lưu thay đổi
@@ -1133,7 +1260,7 @@ export default function ProfilePage() {
 
       {/* CHANGE PASSWORD MODAL */}
       <Modal
-        isOpen={isPasswordModalOpen}
+        isOpen={isPasswordModalOpen && (!isFirebaseAuth || canChangePassword)}
         onClose={() => setIsPasswordModalOpen(false)}
         title="Đổi mật khẩu tài khoản"
         closeDisabled={pwdSaving}
@@ -1191,7 +1318,7 @@ export default function ProfilePage() {
       <input
         ref={avatarInputRef}
         type="file"
-        accept="image/*"
+        accept={isFirebaseAuth ? AVATAR_TYPES.join(',') : 'image/*'}
         className="hidden"
         onChange={handleAvatarUpload}
       />
@@ -1201,9 +1328,9 @@ export default function ProfilePage() {
         key={cropImageSrc || 'empty'}
         isOpen={isCropModalOpen}
         imageSrc={cropImageSrc}
-        onClose={() => setIsCropModalOpen(false)}
+        onClose={closeCropModal}
         onSave={handleCropSave}
-        title="Chọn ảnh đại diện"
+        title={isFirebaseAuth && !isEditModalOpen ? 'Chọn ảnh đại diện công khai' : 'Chọn ảnh đại diện'}
       />
     </div>
   );

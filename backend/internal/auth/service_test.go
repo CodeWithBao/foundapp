@@ -1,69 +1,40 @@
 package auth
 
 import (
-	"errors"
 	"testing"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"unifind-dntu/internal/models"
 
 	"golang.org/x/crypto/bcrypt"
 )
 
-type mockUserRepo struct {
-	users map[string]*models.User
-	byID  map[uint]*models.User
-}
-
-func newMockUserRepo() *mockUserRepo {
-	return &mockUserRepo{
-		users: make(map[string]*models.User),
-		byID:  make(map[uint]*models.User),
+func testAuthDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	t.Setenv("JWT_SECRET", "test-only-auth-session-secret-more-than-32-bytes")
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func (m *mockUserRepo) Create(user *models.User) error {
-	if _, exists := m.users[user.Email]; exists {
-		return errors.New("Email already registered")
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
 	}
-	user.ID = uint(len(m.users) + 1)
-	m.users[user.Email] = user
-	m.byID[user.ID] = user
-	return nil
-}
-
-func (m *mockUserRepo) FindByEmail(email string) (*models.User, error) {
-	u, ok := m.users[email]
-	if !ok {
-		return nil, errors.New("User not found")
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&models.User{}, &models.PasswordResetToken{}, &models.AuditLog{}); err != nil {
+		t.Fatal(err)
 	}
-	return u, nil
+	return db
 }
 
-func (m *mockUserRepo) FindByGoogleSub(googleSub string) (*models.User, error) {
-	for _, u := range m.users {
-		if u.GoogleSub != nil && *u.GoogleSub == googleSub {
-			return u, nil
-		}
-	}
-	return nil, errors.New("User not found")
-}
-
-func (m *mockUserRepo) FindByID(id uint) (*models.User, error) {
-	u, ok := m.byID[id]
-	if !ok {
-		return nil, errors.New("User not found")
-	}
-	return u, nil
-}
-
-func (m *mockUserRepo) Update(user *models.User) error {
-	m.users[user.Email] = user
-	m.byID[user.ID] = user
-	return nil
-}
+func newTestUserRepo(t *testing.T) UserRepository { return NewUserRepository(testAuthDB(t)) }
 
 func TestAuthService_Register_Success(t *testing.T) {
-	repo := newMockUserRepo()
+	repo := newTestUserRepo(t)
 	service := NewAuthService(repo)
 
 	dto := RegisterDTO{
@@ -86,7 +57,7 @@ func TestAuthService_Register_Success(t *testing.T) {
 }
 
 func TestAuthService_Register_DuplicateEmail(t *testing.T) {
-	repo := newMockUserRepo()
+	repo := newTestUserRepo(t)
 	service := NewAuthService(repo)
 
 	dto := RegisterDTO{
@@ -103,7 +74,7 @@ func TestAuthService_Register_DuplicateEmail(t *testing.T) {
 }
 
 func TestAuthService_Login_Success(t *testing.T) {
-	repo := newMockUserRepo()
+	repo := newTestUserRepo(t)
 	service := NewAuthService(repo)
 
 	hashedPassword, _ := bcrypt.GenerateFromPassword([]byte("secret123"), bcrypt.DefaultCost)
@@ -128,7 +99,7 @@ func TestAuthService_Login_Success(t *testing.T) {
 }
 
 func TestAuthService_Login_InvalidPassword(t *testing.T) {
-	repo := newMockUserRepo()
+	repo := newTestUserRepo(t)
 	service := NewAuthService(repo)
 
 	hashedPassword, _ := bcrypt.GenerateFromPassword([]byte("secret123"), bcrypt.DefaultCost)
@@ -150,7 +121,7 @@ func TestAuthService_Login_InvalidPassword(t *testing.T) {
 }
 
 func TestAuthService_Login_UserNotFound(t *testing.T) {
-	repo := newMockUserRepo()
+	repo := newTestUserRepo(t)
 	service := NewAuthService(repo)
 
 	_, err := service.Login(LoginDTO{
@@ -163,7 +134,7 @@ func TestAuthService_Login_UserNotFound(t *testing.T) {
 }
 
 func TestAuthService_Login_BannedUser(t *testing.T) {
-	repo := newMockUserRepo()
+	repo := newTestUserRepo(t)
 	service := NewAuthService(repo)
 
 	hashedPassword, _ := bcrypt.GenerateFromPassword([]byte("secret123"), bcrypt.DefaultCost)

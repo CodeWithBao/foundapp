@@ -1,0 +1,12 @@
+# Static asset defense in depth. Functions responses set their own headers.
+# Do not blanket-noindex /*: /, /guide and /campus are the only public pages.
+/campus/*
+  X-Robots-Tag: noindex, follow
+/DNTU-UniFind-campus-integration/*
+  X-Robots-Tag: noindex, follow
+/DNTU_Chatbot_Asset_Kit/*
+  X-Robots-Tag: noindex, follow
+/DNTU_Web_Asset_Kit/examples/*
+  X-Robots-Tag: noindex, follow
+/404.html
+  X-Robots-Tag: noindex, follow

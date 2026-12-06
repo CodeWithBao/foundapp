@@ -1,15 +1,13 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Search, Package, Eye, Filter, MapPin, Building, Tag, CheckCircle2, Clock } from 'lucide-react';
+import { Search, Package, Eye, MapPin, Tag, CheckCircle2 } from 'lucide-react';
 import itemService from '../../services/itemService';
-import userService from '../../services/userService';
-import { StatusBadge, ItemTypeBadge } from '../../components/common/Badge';
+import { StatusBadge } from '../../components/common/Badge';
 import Select from '../../components/common/Select';
 import Pagination from '../../components/common/Pagination';
 import EmptyState from '../../components/common/EmptyState';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import { formatDate } from '../../utils';
-import { mockLocations } from '../../data/locations';
 
 export default function StaffItems() {
   const [items, setItems] = useState([]);
@@ -27,21 +25,17 @@ export default function StaffItems() {
   const loadItems = async () => {
     setLoading(true);
     try {
-      const [itemsData, usersData] = await Promise.all([
-        itemService.getItems({
-          status: statusFilter === 'all' ? undefined : statusFilter,
-        }),
-        userService.getUsers(),
-      ]);
-
-      const usersMap = new Map(usersData.map(u => [u.id, u]));
+      const itemsData = await itemService.getItems({
+        status: statusFilter === 'all' ? undefined : statusFilter,
+      });
 
       const enriched = itemsData.map(item => {
-        const author = usersMap.get(item.userId);
+        // normalizeItem preserves the item's nested user; do not load a directory.
+        const author = item.user;
         return {
           ...item,
-          authorName: author?.fullName || author?.name || item.contactName || 'Người gửi / Nhân viên',
-          authorRole: author?.role === 'STAFF' ? 'Nhân viên kho' : 'Sinh viên',
+          authorName: author?.fullName || author?.name || item.contactName || item.contact_name || 'Người gửi / Nhân viên',
+          authorRole: author?.role === 'STAFF' ? 'Nhân viên kho' : author?.role === 'USER' ? 'Người gửi' : '',
         };
       });
 
@@ -64,7 +58,7 @@ export default function StaffItems() {
     const matchesSearch =
       !q ||
       i.title.toLowerCase().includes(q) ||
-      i.id.toLowerCase().includes(q) ||
+      String(i.id).toLowerCase().includes(q) ||
       (i.category && i.category.toLowerCase().includes(q)) ||
       (i.authorName && i.authorName.toLowerCase().includes(q)) ||
       (i.location && i.location.toLowerCase().includes(q));

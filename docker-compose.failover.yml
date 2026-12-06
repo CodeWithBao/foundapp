@@ -1,0 +1,70 @@
+# Controller supplies a private generated --env-file; never reads repository .env.
+name: unifind-ha-${FAILOVER_MODE:?mode required}
+services:
+  backend:
+    profiles: [staging, production]
+    image: ${FAILOVER_BACKEND_IMAGE:?immutable image required}
+    pull_policy: never
+    restart: unless-stopped
+    user: '10001:10001'
+    read_only: true
+    tmpfs: ['/tmp:rw,noexec,nosuid,size=32m,mode=1777']
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    cpus: '1.0'
+    mem_limit: 512m
+    pids_limit: 128
+    environment:
+      PORT: '8080'
+      APP_ENV: ${FAILOVER_MODE}
+      CORS_ALLOWED_ORIGINS: ${FAILOVER_CORS_ORIGINS:?explicit browser origin required}
+      DB_POOL_MODE: session
+      DB_MAX_OPEN_CONNS: '5'
+      DB_MAX_IDLE_CONNS: '2'
+      DB_CONN_MAX_LIFETIME_SECONDS: '300'
+      HA_MODE: 'true'
+      HA_SSL_REQUIRED: 'true'
+      DB_DRIVER: postgres
+      DB_AUTO_MIGRATE: 'false'
+      DB_SEED: 'false'
+      ALLOW_SQLITE_FALLBACK: 'false'
+      PROXY_SECURITY_ENABLED: 'true'
+      GIN_MODE: release
+      BUILD_ID: ${FAILOVER_BUILD_ID:?build required}
+      HA_DATABASE_ID: ${FAILOVER_DATABASE_ID:?source required}
+      PGSSLROOTCERT: /run/secrets/database_ca
+    secrets: [database_url, jwt_secret, proxy_secret, database_ca]
+    healthcheck:
+      test: [CMD, /app/healthcheck, --json]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: '2'}
+  cloudflared:
+    profiles: [staging, production]
+    image: ${FAILOVER_TUNNEL_IMAGE:?pinned cloudflared digest required}
+    restart: unless-stopped
+    user: '65532:65532'
+    read_only: true
+    tmpfs: ['/tmp:rw,noexec,nosuid,size=16m,mode=1777']
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    cpus: '0.5'
+    mem_limit: 192m
+    pids_limit: 64
+    command: ${FAILOVER_TUNNEL_COMMAND:?controller command required}
+    secrets: [tunnel_token]
+    depends_on:
+      backend: {condition: service_healthy}
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: '2'}
+secrets:
+  database_url: {file: '${FAILOVER_PRIVATE_DIR:?private directory required}/database_url'}
+  jwt_secret: {file: '${FAILOVER_PRIVATE_DIR}/jwt_secret'}
+  proxy_secret: {file: '${FAILOVER_PRIVATE_DIR}/proxy_secret'}
+  database_ca: {file: '${FAILOVER_PRIVATE_DIR}/database_ca'}
+  tunnel_token: {file: '${FAILOVER_PRIVATE_DIR}/tunnel_token'}

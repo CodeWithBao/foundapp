@@ -53,7 +53,9 @@ func (m *mockItemRepo) FindByUserID(userID uint) ([]models.Item, error) {
 	return nil, nil
 }
 
-func (m *mockItemRepo) Update(item *models.Item) error {
+func (m *mockItemRepo) BusinessState(id uint) (bool, bool, error) { return false, false, nil }
+
+func (m *mockItemRepo) Update(item *models.Item, _ uint, _ bool) error {
 	m.items[item.ID] = item
 	return nil
 }

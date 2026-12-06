@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strconv"
 
+	"unifind-dntu/internal/idempotency"
+	"unifind-dntu/internal/middleware"
 	"unifind-dntu/internal/models"
 	"unifind-dntu/internal/patterns/facade"
 	"unifind-dntu/pkg/response"
@@ -24,13 +26,18 @@ func (h *ClaimHandler) SubmitClaim(c *gin.Context) {
 	userIDVal, _ := c.Get("user_id")
 	var dto SubmitClaimDTO
 	if err := c.ShouldBindJSON(&dto); err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error())
+		response.Error(c, idempotency.Status(err, http.StatusBadRequest), err.Error())
 		return
 	}
 
-	claim, err := h.facade.SubmitClaim(userIDVal.(uint), dto.ItemID, dto.Reason, dto.SecretDetails, dto.Evidences)
+	key, err := idempotency.Key(c.GetHeader("Idempotency-Key"), dto.ClientRequestID)
 	if err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error())
+		response.Error(c, 400, err.Error())
+		return
+	}
+	claim, err := h.facade.SubmitClaimWithKey(userIDVal.(uint), dto.ItemID, dto.Reason, dto.SecretDetails, dto.Evidences, key)
+	if err != nil {
+		response.Error(c, idempotency.Status(err, http.StatusBadRequest), err.Error())
 		return
 	}
 
@@ -55,8 +62,8 @@ func (h *ClaimHandler) GetAll(c *gin.Context) {
 		}
 	}
 
-	if viewerRole != models.RoleStaff && viewerRole != models.RoleAdmin {
-		// Non-staff/admin users can only view their own claims
+	if !models.HasPermission(viewerRole, models.PermissionClaimsReview) {
+		// Administrative capabilities do not grant access to other users' claims.
 		claimantID = uint64(viewerID)
 	}
 
@@ -99,7 +106,7 @@ func (h *ClaimHandler) GetByID(c *gin.Context) {
 		}
 	}
 
-	if viewerRole != models.RoleStaff && viewerRole != models.RoleAdmin && claim.ClaimantID != viewerID {
+	if !models.HasPermission(viewerRole, models.PermissionClaimsReview) && claim.ClaimantID != viewerID {
 		response.Error(c, http.StatusForbidden, "Access denied")
 		return
 	}
@@ -113,7 +120,7 @@ func (h *ClaimHandler) Review(c *gin.Context) {
 	var dto ReviewClaimDTO
 	_ = c.ShouldBindJSON(&dto)
 	if err := h.facade.ReviewClaim(uint(id), staffIDVal.(uint), dto.Note); err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error())
+		response.Error(c, idempotency.Status(err, http.StatusBadRequest), err.Error())
 		return
 	}
 	response.Success(c, http.StatusOK, "Claim under review", nil)
@@ -125,7 +132,7 @@ func (h *ClaimHandler) Approve(c *gin.Context) {
 	var dto ReviewClaimDTO
 	_ = c.ShouldBindJSON(&dto)
 	if err := h.facade.ApproveClaim(uint(id), staffIDVal.(uint), dto.Note); err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error())
+		response.Error(c, idempotency.Status(err, http.StatusBadRequest), err.Error())
 		return
 	}
 	response.Success(c, http.StatusOK, "Claim approved", nil)
@@ -137,7 +144,7 @@ func (h *ClaimHandler) Reject(c *gin.Context) {
 	var dto ReviewClaimDTO
 	_ = c.ShouldBindJSON(&dto)
 	if err := h.facade.RejectClaim(uint(id), staffIDVal.(uint), dto.Note); err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error())
+		response.Error(c, idempotency.Status(err, http.StatusBadRequest), err.Error())
 		return
 	}
 	response.Success(c, http.StatusOK, "Claim rejected", nil)
@@ -149,7 +156,7 @@ func (h *ClaimHandler) Ready(c *gin.Context) {
 	var dto ReviewClaimDTO
 	_ = c.ShouldBindJSON(&dto)
 	if err := h.facade.ReadyClaim(uint(id), staffIDVal.(uint), dto.Note); err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error())
+		response.Error(c, idempotency.Status(err, http.StatusBadRequest), err.Error())
 		return
 	}
 	response.Success(c, http.StatusOK, "Claim ready for handover", nil)
@@ -159,10 +166,22 @@ func (h *ClaimHandler) Handover(c *gin.Context) {
 	staffIDVal, _ := c.Get("user_id")
 	id, _ := strconv.ParseUint(c.Param("id"), 10, 32)
 	var dto HandoverClaimDTO
-	_ = c.ShouldBindJSON(&dto)
-	record, err := h.facade.Handover(uint(id), staffIDVal.(uint), dto.RecipientName, dto.RecipientStudentID, dto.Location, dto.Notes)
+	if err := c.ShouldBindJSON(&dto); err != nil {
+		response.Error(c, idempotency.Status(err, http.StatusBadRequest), err.Error())
+		return
+	}
+	images := append([]string(nil), dto.EvidenceImages...)
+	if dto.EvidenceImage != "" {
+		images = append(images, dto.EvidenceImage)
+	}
+	key, err := idempotency.Key(c.GetHeader("Idempotency-Key"), dto.ClientRequestID)
 	if err != nil {
-		response.Error(c, http.StatusBadRequest, err.Error())
+		response.Error(c, 400, err.Error())
+		return
+	}
+	record, err := h.facade.HandoverWithKey(uint(id), staffIDVal.(uint), dto.RecipientName, dto.RecipientStudentID, dto.Location, dto.Notes, key, images...)
+	if err != nil {
+		response.Error(c, idempotency.Status(err, http.StatusBadRequest), err.Error())
 		return
 	}
 	response.Success(c, http.StatusOK, "Handover completed", record)
@@ -176,15 +195,18 @@ func (h *ClaimHandler) RegisterRoutes(r *gin.RouterGroup, authMiddleware gin.Han
 		claimsGroup.GET("", h.GetAll)
 		claimsGroup.GET("/:id", h.GetByID)
 
-		staffGroup := claimsGroup.Group("")
-		staffGroup.Use(requireStaff)
+		staffGroup := claimsGroup.Group("", middleware.RequirePermission(models.PermissionClaimsReview))
+		if requireStaff != nil {
+			staffGroup.Use(requireStaff)
+		}
 		{
-			staffGroup.GET("/handovers", h.GetHandovers)
 			staffGroup.PUT("/:id/review", h.Review)
 			staffGroup.PUT("/:id/approve", h.Approve)
 			staffGroup.PUT("/:id/reject", h.Reject)
 			staffGroup.PUT("/:id/ready", h.Ready)
-			staffGroup.POST("/:id/handover", h.Handover)
 		}
+		// Completing a handover requires its own capability, not claims.review.
+		claimsGroup.GET("/handovers", middleware.RequirePermission(models.PermissionHandoversComplete), h.GetHandovers)
+		claimsGroup.POST("/:id/handover", middleware.RequirePermission(models.PermissionHandoversComplete), h.Handover)
 	}
 }

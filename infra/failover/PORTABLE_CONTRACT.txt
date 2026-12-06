@@ -1,0 +1,47 @@
+PORTABLE EXPANSION (approved, staging/local only; no production activation)
+
+Two independent modes:
+  full-local: frontend Nginx + actual Go backend + isolated local-test PostgreSQL.
+  failover-staging: actual Go backend + cloudflared + authenticated lease controller; never local PostgreSQL in the failover Compose.
+  Production remains blocked until separate release approval.
+
+Supported build targets: Linux containers linux/amd64 and linux/arm64. Host prerequisite Docker (Desktop on Windows/macOS or local Engine on Linux); Node24 for common host CLI. No claim of physical Mac/Linux/mobile testing on a Windows-only host.
+
+Shared Node CLI: scripts/portable/unifind.mjs
+  start|stop|status|setup|build --mode full-local|failover-staging --home <outside repo private state directory>
+  Default mode full-local for full-local-specific launchers, failover-staging for existing server/failover launchers.
+  Do not expose production start in this phase.
+  Node entrypoint must not cause Docker/network side effects merely by being imported.
+
+Full-local module ownership/API: scripts/portable/full-local.mjs
+  export async function setupFullLocal(options={home,port:5173,bind:'127.0.0.1',allowLan:false})
+  export async function buildFullLocal(options={home,platforms:['linux/amd64'],multiarch:false})
+  export async function startFullLocal(options={home})
+  export async function stopFullLocal(options={home})
+  export async function statusFullLocal(options={home})
+  options.home defaults only at CLI layer; module validates private directory outside repo.
+  No ambient .env or production DB. Generated test secrets persist; never replace missing secrets for an existing volume silently.
+  Source/build image manifest is owned by full-local module and saved inside supplied home.
+  start ensures immutable reviewed images, private test DB, explicit schema-init job, runtime backend migrate=false/seed=false, actual web+backend readiness. No fake success.
+  stop uses exact labeled Compose project and stop only, never down-v or database deletion.
+  Default web loopback5173; occupied port refuses rather than killing another service. Optional explicit LAN test exposes frontend only, no firewall/router changes.
+
+Node failover controller must reuse functions/_lib/ha-protocol.js canonicalRegistration/canonicalLease helpers and existing protocol endpoints. Windows DPAPI/ACL adapter may invoke trusted local PowerShell helper with captured pipe; NEVER plaintext secret arguments or inherited log output. Unix uses explicit outside-repo private secret files (mode0600 and owner-only directories) or supported key store; reject unsafe permissions/symlinks. Secrets cannot be copied as part of portable image bundle.
+
+Existing Windows public config fields:
+  Mode, BuildId, DatabaseId, DeviceId, TokenExpiresAt, ControlUrl, TunnelImage, CorsOrigins, TunnelMode, NamedOrigin, DatabaseCaFile(optional).
+Existing DPAPI secret JSON fields:
+  DatabaseUrl, JwtSecret, ProxySecret, DeviceToken, TunnelToken(optional).
+Keep enrollment scope and generation checks; one backup slot, not an unreviewed multi-active fleet.
+
+Launchers owned by common CLI task:
+  Existing Bat-UniFind-Server.bat/.ps1, Tat-UniFind-Server.bat/.ps1, KiemTra-UniFind-Server.bat.
+  New equivalent .sh/.command and separate Bat-UniFind-Local / Tat-UniFind-Local / KiemTra-UniFind-Local wrappers.
+  Do not silently change system ExecutionPolicy, install global software, use sudo, enable WSL or alter Docker Desktop global configuration.
+
+Packaging ownership:
+  docker-compose.full-local.yml; infra/portable/*; scripts/portable/full-local.mjs; scripts/portable/build-context.mjs and related packaging tests; infra/failover/backend.Dockerfile multiarch build only (do not break failover entrypoint/health contract); root frontend Dockerfile Node LTS improvement; docs/PORTABLE_LOCAL.txt.
+CLI ownership:
+  scripts/portable/unifind.mjs, failover.mjs, secret-store.mjs, cli tests; root launcher wrappers; docs/PORTABLE_LAUNCHERS.txt. Do not edit full-local Compose/module or same Dockerfiles.
+Parent ownership:
+  Gateway/registry/Worker, integration tests, shared protocol, health/idempotency coordination, final git and staging decisions. Parent owns all actual browser acceptance checks.

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { Eye, EyeOff, Lock, Mail, ShieldAlert, User, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import { Link, Navigate, useNavigate, useLocation } from 'react-router-dom';
+import { Eye, EyeOff, Lock, Mail, ShieldAlert, CheckCircle2, User, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import Button from '../../components/common/Button';
 import Input from '../../components/common/Input';
@@ -8,9 +8,20 @@ import DNTULogo from '../../components/common/DNTULogo';
 import { toast } from 'sonner';
 import { ROLES, STORAGE_KEYS } from '../../constants';
 import storageService from '../../services/storageService';
+import { portalPath } from '../../routes/portalPaths';
+import { isFirebaseAuth } from '../../services/firebaseConfig';
+import { ANDROID_BROWSER_LOGIN_HREF, getAndroidGoogleMode, requestAndroidGoogleIdToken } from '../../services/androidGoogleAuth';
+
+// Use Vite's compile-time constants so other builds omit the preview credentials entirely.
+const showPreviewDemoLogin = import.meta.env.PROD
+  && import.meta.env.MODE === 'firebase-preview'
+  && import.meta.env.VITE_FIREBASE_PROJECT_ID === 'unifind-dev'
+  && import.meta.env.VITE_AUTH_MODE === 'firebase'
+  && import.meta.env.VITE_ENABLE_DEMO_LOGIN === 'true';
+const previewDemoButtonClass = 'min-h-11 p-2.5 border rounded-xl text-xs font-semibold flex flex-col items-center justify-center gap-1 transition-colors focus-visible:ring-2 focus-visible:ring-[#AD222B] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50';
 
 export default function LoginPage() {
-  const { login, googleLogin } = useAuth();
+  const { login, googleLogin, firebaseGoogleLogin, firebaseAccount, user: sessionUser, loading: sessionLoading, verificationError, retryVerification } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const fromLocation = location.state?.from;
@@ -29,12 +40,15 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const googleBtnRef = useRef(null);
+  const androidGoogleRequest = useRef(null);
+  const androidGoogleMode = isFirebaseAuth ? getAndroidGoogleMode() : 'browser';
+  useEffect(() => () => androidGoogleRequest.current?.abort(), []);
 
   const handleAuthSuccess = (user) => {
     setSuccessMessage(`Đăng nhập thành công. Xin chào, ${user.name}!`);
     const returnPath = getSafeReturnPath();
     if (returnPath) {
-      navigate(returnPath, {
+      navigate(portalPath(user.role, returnPath), {
         replace: true,
         state: fromLocation.state || (location.state?.resumeAction ? { resumeAction: location.state.resumeAction } : null),
       });
@@ -70,7 +84,7 @@ export default function LoginPage() {
     }
   };
 
-  const isGoogleConfigured = import.meta.env.VITE_GOOGLE_CLIENT_ID && import.meta.env.VITE_GOOGLE_CLIENT_ID !== '1081395892804-demo.apps.googleusercontent.com';
+  const isGoogleConfigured = !isFirebaseAuth && import.meta.env.VITE_GOOGLE_CLIENT_ID && import.meta.env.VITE_GOOGLE_CLIENT_ID !== '1081395892804-demo.apps.googleusercontent.com';
 
   useEffect(() => {
     const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '1081395892804-demo.apps.googleusercontent.com';
@@ -104,7 +118,7 @@ export default function LoginPage() {
     setSuccessMessage('');
     try {
       let targetEmail = emailToLogin.trim();
-      if (!targetEmail.includes('@')) {
+      if (!isFirebaseAuth && import.meta.env.DEV && !targetEmail.includes('@')) {
         const users = storageService.get(STORAGE_KEYS.USERS) || [];
         const found = users.find(u => u.studentId?.toLowerCase() === targetEmail.toLowerCase());
         if (found) {
@@ -112,8 +126,9 @@ export default function LoginPage() {
         }
       }
 
-      const user = await login(targetEmail, passwordToLogin);
-      handleAuthSuccess(user);
+      const user = await login(targetEmail, passwordToLogin, { rememberMe });
+      if (user) handleAuthSuccess(user);
+      else if (isFirebaseAuth) navigate('/register', { replace: true, state: location.state });
     } catch (err) {
       const msg = err.message || 'Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.';
       setError(msg);
@@ -125,32 +140,56 @@ export default function LoginPage() {
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!accountInput || !password) {
-      setError('Vui lòng nhập đầy đủ Email/MSSV và mật khẩu');
+    if (!accountInput.trim() || !password) {
+      setError(isFirebaseAuth ? 'Vui lòng nhập đầy đủ email và mật khẩu' : 'Vui lòng nhập đầy đủ Email/MSSV và mật khẩu');
       return;
     }
     handleLoginSubmit(accountInput, password);
   };
 
-  const handleQuickLogin = (email, roleName) => {
-    if (loading) return;
+  const handlePreviewDemoLogin = (email, roleName) => {
+    if (loading || sessionLoading) return;
+    const demoPassword = '123456';
     setAccountInput(email);
-    setPassword('123456');
+    setPassword(demoPassword);
     toast.info(`Đang đăng nhập nhanh bằng tài khoản ${roleName}...`);
-    handleLoginSubmit(email, '123456');
+    handleLoginSubmit(email, demoPassword);
   };
 
-  const handleGoogleBtnClick = () => {
-    if (loading) return;
-    if (window.google?.accounts?.id) {
-      window.google.accounts.id.prompt();
-    } else {
-      const token = prompt('Nhập Google ID Token để thử nghiệm đăng nhập (hoặc bấm OK để tiếp tục):');
-      if (token) {
-        handleGoogleCallback({ credential: token });
+  const handleFirebaseGoogle = async () => {
+    if (loading || sessionLoading || androidGoogleRequest.current) return;
+    const controller = androidGoogleMode === 'native' ? new AbortController() : null;
+    androidGoogleRequest.current = controller;
+    setLoading(true);
+    setError('');
+    try {
+      const user = await firebaseGoogleLogin(controller ? {
+        rememberMe,
+        getGoogleIdToken: () => requestAndroidGoogleIdToken(controller.signal),
+      } : { rememberMe });
+      if (controller?.signal.aborted) return;
+      if (user) handleAuthSuccess(user);
+      else navigate('/register', { replace: true, state: location.state });
+    } catch (err) {
+      if (!controller?.signal.aborted) {
+        const fallback = 'Không thể đăng nhập bằng Google. Vui lòng thử lại.';
+        if (!controller || err.code?.startsWith('ANDROID_GOOGLE_')) setError(err.message || fallback);
+        else if (err.code === 'auth/account-exists-with-different-credential') {
+          setError('Email đã được sử dụng. Hãy đăng nhập bằng phương thức đã đăng ký.');
+        } else setError(fallback);
       }
+    } finally {
+      androidGoogleRequest.current = null;
+      if (!controller?.signal.aborted) setLoading(false);
     }
   };
+
+  if (isFirebaseAuth && firebaseAccount) return <Navigate to="/register" replace state={location.state} />;
+  if (isFirebaseAuth && sessionUser) {
+    const returnPath = getSafeReturnPath();
+    const target = returnPath ? portalPath(sessionUser.role, returnPath) : portalPath(sessionUser.role, '/');
+    return <Navigate to={target === '/' && sessionUser.role !== ROLES.USER ? (sessionUser.role === ROLES.ADMIN ? '/admin' : '/staff') : target} replace state={fromLocation?.state || (location.state?.resumeAction ? { resumeAction: location.state.resumeAction } : null)} />;
+  }
 
   return (
     <div className="min-h-screen flex bg-[#FAF8F2]">
@@ -203,8 +242,9 @@ export default function LoginPage() {
             <p className="text-[#5B6574] text-sm mt-1.5">Chào mừng bạn trở lại với UniFind DNTU</p>
           </div>
 
+          {isFirebaseAuth && verificationError && <div className="surface p-4 space-y-2 text-sm" role="alert"><p>{verificationError}</p><Button type="button" onClick={retryVerification}>Thử xác minh lại</Button></div>}
           {error && (
-            <div className="bg-red-50/90 border border-red-200 text-red-700 text-sm p-3.5 rounded-xl flex items-center gap-2.5 animate-fadeIn">
+            <div role="alert" className="bg-red-50/90 border border-red-200 text-red-700 text-sm p-3.5 rounded-xl flex items-center gap-2.5 animate-fadeIn">
               <ShieldAlert className="w-5 h-5 text-red-500 shrink-0" />
               <span>{error}</span>
             </div>
@@ -219,11 +259,12 @@ export default function LoginPage() {
 
           <form onSubmit={handleSubmit} className="space-y-4 surface p-6 sm:p-7">
             <Input 
-              label="Email hoặc Mã số sinh viên (MSSV)" 
-              type="text" 
+              label={isFirebaseAuth ? 'Email' : 'Email hoặc Mã số sinh viên (MSSV)'}
+              type={isFirebaseAuth ? 'email' : 'text'}
+              autoComplete="username"
               value={accountInput} 
               onChange={e => setAccountInput(e.target.value)} 
-              placeholder="user@dntu.edu.vn hoặc SV20210001"
+              placeholder={isFirebaseAuth ? 'email@dntu.edu.vn' : 'email@dntu.edu.vn hoặc MSSV'}
               icon={Mail}
               required
             />
@@ -231,7 +272,8 @@ export default function LoginPage() {
             <div className="relative">
               <Input 
                 label="Mật khẩu" 
-                type={showPw ? 'text' : 'password'} 
+                type={showPw ? 'text' : 'password'}
+                autoComplete="current-password"
                 value={password} 
                 onChange={e => setPassword(e.target.value)} 
                 placeholder="••••••••" 
@@ -242,7 +284,8 @@ export default function LoginPage() {
                 type="button" 
                 onClick={() => setShowPw(!showPw)}
                 className="absolute right-3 top-[38px] text-[#8C95A3] hover:text-[#1C2530] transition-colors"
-                tabIndex={-1}
+                aria-label={showPw ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                aria-pressed={showPw}
               >
                 {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -258,12 +301,12 @@ export default function LoginPage() {
                 />
                 <span>Ghi nhớ đăng nhập</span>
               </label>
-              <a href="#" onClick={(e) => { e.preventDefault(); toast.info('Vui lòng liên hệ Phòng Công tác Sinh viên hoặc Cán bộ quản trị để lấy lại mật khẩu.'); }} className="text-[#AD222B] hover:text-[#8A1A22] font-medium">
+              <Link to="/reset-password" className="text-[#AD222B] hover:text-[#8A1A22] font-medium">
                 Quên mật khẩu?
-              </a>
+              </Link>
             </div>
 
-            <Button type="submit" loading={loading} className="btn-primary w-full py-3">
+            <Button type="submit" loading={loading} disabled={isFirebaseAuth && sessionLoading} className="btn-primary w-full py-3">
               Đăng nhập DNTU
             </Button>
 
@@ -276,7 +319,24 @@ export default function LoginPage() {
               </div>
             </div>
 
-            {isGoogleConfigured ? (
+            {isFirebaseAuth ? (
+              <>
+                {(androidGoogleMode === 'browser' || androidGoogleMode === 'native') && (
+                  <Button type="button" variant="outline" className={androidGoogleMode === 'native' ? 'w-full min-h-12' : 'w-full min-h-11'} disabled={loading || sessionLoading} onClick={handleFirebaseGoogle}>Đăng nhập bằng Google</Button>
+                )}
+                {(androidGoogleMode === 'external' || androidGoogleMode === 'native') && (
+                  <div className="text-center text-sm text-[#5B6574]">
+                    <a href={ANDROID_BROWSER_LOGIN_HREF} className="inline-flex min-h-12 items-center font-semibold text-[#AD222B] underline underline-offset-4">Mở trang đăng nhập trong trình duyệt</a>
+                    <p>Phiên đăng nhập trên trình duyệt tách biệt với ứng dụng.</p>
+                  </div>
+                )}
+                {androidGoogleMode === 'manual' && (
+                  <p className="text-center text-sm text-[#5B6574]">
+                    Mở <span className="break-all font-semibold">{window.location.origin}/login</span> trong trình duyệt để đăng nhập bằng Google, hoặc dùng email và mật khẩu ngay trong ứng dụng.
+                  </p>
+                )}
+              </>
+            ) : isGoogleConfigured ? (
               <div ref={googleBtnRef} className="w-full flex justify-center min-h-[44px]"></div>
             ) : (
               <div className="w-full text-center p-3 border border-amber-300/80 bg-amber-50/70 text-amber-900 rounded-xl text-xs leading-relaxed font-mono">
@@ -285,44 +345,45 @@ export default function LoginPage() {
             )}
           </form>
 
-          {/* Quick Login Chips (Demo accounts) */}
-          <div className="surface p-4 space-y-2.5">
-            <p className="label-micro text-[#8C95A3]">
-              Tài khoản trải nghiệm nhanh (Demo)
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              <button 
-                type="button"
-                onClick={() => handleQuickLogin('user@dntu.edu.vn', 'Sinh viên')}
-                className="p-2.5 bg-red-50/60 border border-red-200/70 hover:bg-red-100/70 rounded-xl text-xs font-medium text-[#AD222B] flex flex-col items-center justify-center gap-1 transition-all hover:-translate-y-0.5"
-              >
-                <User className="w-4 h-4 text-[#AD222B]" />
-                <span className="font-semibold">Sinh viên</span>
-              </button>
+          {showPreviewDemoLogin && (
+            <section className="surface p-4 space-y-2.5">
+              <h2 id="preview-demo-login-heading" className="label-micro text-[#5B6574]">
+                Tài khoản trải nghiệm nhanh (Demo Preview)
+              </h2>
+              <fieldset aria-labelledby="preview-demo-login-heading" disabled={loading || sessionLoading} className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handlePreviewDemoLogin('user@dntu.edu.vn', 'Sinh viên')}
+                  className={`${previewDemoButtonClass} bg-red-50/60 border-red-200/70 enabled:hover:bg-red-100/70 text-[#AD222B]`}
+                >
+                  <User className="w-4 h-4" aria-hidden="true" />
+                  Sinh viên
+                </button>
 
-              <button 
-                type="button"
-                onClick={() => handleQuickLogin('staff@dntu.edu.vn', 'Nhân viên')}
-                className="p-2.5 bg-amber-50/60 border border-amber-200/70 hover:bg-amber-100/70 rounded-xl text-xs font-medium text-amber-800 flex flex-col items-center justify-center gap-1 transition-all hover:-translate-y-0.5"
-              >
-                <ShieldCheck className="w-4 h-4 text-amber-700" />
-                <span className="font-semibold">Cán bộ</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => handlePreviewDemoLogin('staff@dntu.edu.vn', 'Cán bộ')}
+                  className={`${previewDemoButtonClass} bg-amber-50/60 border-amber-200/70 enabled:hover:bg-amber-100/70 text-amber-800`}
+                >
+                  <ShieldCheck className="w-4 h-4 text-amber-700" aria-hidden="true" />
+                  Cán bộ
+                </button>
 
-              <button 
-                type="button"
-                onClick={() => handleQuickLogin('admin@dntu.edu.vn', 'Admin')}
-                className="p-2.5 bg-purple-50/60 border border-purple-200/70 hover:bg-purple-100/70 rounded-xl text-xs font-medium text-purple-800 flex flex-col items-center justify-center gap-1 transition-all hover:-translate-y-0.5"
-              >
-                <ShieldAlert className="w-4 h-4 text-purple-700" />
-                <span className="font-semibold">Quản trị</span>
-              </button>
-            </div>
-          </div>
+                <button
+                  type="button"
+                  onClick={() => handlePreviewDemoLogin('admin@dntu.edu.vn', 'Quản trị')}
+                  className={`${previewDemoButtonClass} bg-purple-50/60 border-purple-200/70 enabled:hover:bg-purple-100/70 text-purple-800`}
+                >
+                  <ShieldAlert className="w-4 h-4 text-purple-700" aria-hidden="true" />
+                  Quản trị
+                </button>
+              </fieldset>
+            </section>
+          )}
 
           <p className="text-center text-sm text-[#5B6574]">
             Chưa có tài khoản?{' '}
-            <Link to="/register" className="text-[#AD222B] hover:text-[#8A1A22] font-semibold underline underline-offset-4">
+            <Link to="/register" state={isFirebaseAuth ? location.state : undefined} className="text-[#AD222B] hover:text-[#8A1A22] font-semibold underline underline-offset-4">
               Đăng ký ngay
             </Link>
           </p>

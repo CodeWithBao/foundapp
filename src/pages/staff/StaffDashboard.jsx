@@ -6,12 +6,11 @@ import {
 } from 'lucide-react';
 import claimService from '../../services/claimService';
 import itemService from '../../services/itemService';
-import userService from '../../services/userService';
 import { CLAIM_STATUS } from '../../constants';
 import { StatusBadge } from '../../components/common/Badge';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import EmptyState from '../../components/common/EmptyState';
-import { formatRelative, formatDate } from '../../utils';
+import { formatDate } from '../../utils';
 
 export default function StaffDashboard() {
   const [stats, setStats] = useState({
@@ -22,6 +21,7 @@ export default function StaffDashboard() {
   });
   const [reviewList, setReviewList] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     loadDashboardData();
@@ -30,23 +30,18 @@ export default function StaffDashboard() {
   const loadDashboardData = async () => {
     setLoading(true);
     try {
-      const [allClaims, allItems, allUsers] = await Promise.all([
+      const [allClaims, storageItems] = await Promise.all([
         claimService.getClaims(),
-        itemService.getItems(),
-        userService.getUsers(),
+        itemService.getItems({ status: 'FOUND', page: 1, limit: 50 }),
       ]);
 
-      const itemsMap = new Map(allItems.map(i => [i.id, i]));
-      const usersMap = new Map(allUsers.map(u => [u.id, u]));
-
-      const todayStr = new Date().toISOString().split('T')[0];
+      const isToday = value => value && new Date(value).toDateString() === new Date().toDateString();
 
       const pendingClaims = allClaims.filter(c => c.status === CLAIM_STATUS.PENDING);
-      const todayClaims = allClaims.filter(c => c.createdAt && c.createdAt.startsWith(todayStr));
+      const todayClaims = allClaims.filter(c => isToday(c.createdAt));
       const processedClaims = allClaims.filter(
-        c => [CLAIM_STATUS.APPROVED, CLAIM_STATUS.REJECTED, CLAIM_STATUS.COMPLETED, CLAIM_STATUS.READY_FOR_HANDOVER].includes(c.status)
+        c => isToday(c.updatedAt) && [CLAIM_STATUS.APPROVED, CLAIM_STATUS.REJECTED, CLAIM_STATUS.COMPLETED, CLAIM_STATUS.READY_FOR_HANDOVER].includes(c.status)
       );
-      const storageItems = allItems.filter(i => i.status === 'FOUND');
 
       setStats({
         pending: pendingClaims.length,
@@ -60,8 +55,8 @@ export default function StaffDashboard() {
         .filter(c => [CLAIM_STATUS.PENDING, CLAIM_STATUS.UNDER_REVIEW].includes(c.status))
         .slice(0, 8)
         .map(c => {
-          const item = itemsMap.get(c.itemId);
-          const claimant = usersMap.get(c.claimantId);
+          const item = c.item;
+          const claimant = c.claimant;
           // Format display ID like #CLM-001 or use c.id
           const idStr = String(c.id || '');
           const formattedId = idStr.startsWith('C') && !idStr.startsWith('CLM')
@@ -74,17 +69,19 @@ export default function StaffDashboard() {
             itemTitle: item?.title || 'Vật phẩm thất lạc',
             itemImage: item?.images?.[0] || 'https://placehold.co/100x100?text=No+Image',
             claimantName: claimant?.fullName || claimant?.name || c.claimantName || 'Sinh viên',
-            claimantStudentId: claimant?.studentId || claimant?.employeeId || '',
+            claimantStudentId: claimant?.studentId || claimant?.student_id || claimant?.employeeId || '',
           };
         });
 
       setReviewList(needsReview);
     } catch (err) {
-      console.error('Error loading staff dashboard:', err);
+      setError(err.message || 'Không thể tải số liệu từ máy chủ.');
     } finally {
       setLoading(false);
     }
   };
+
+  if (error) return <div role="alert" className="surface p-6 text-red-700">{error}</div>;
 
   return (
     <div className="space-y-6">
@@ -140,7 +137,7 @@ export default function StaffDashboard() {
             <p className="text-3xl font-serif font-bold text-blue-700">
               {loading ? '...' : stats.todayNew}
             </p>
-            <p className="text-xs text-[#5B6574] font-mono mt-1">Gửi trong vòng 24h qua</p>
+            <p className="text-xs text-[#5B6574] font-mono mt-1">Gửi trong ngày hôm nay</p>
           </div>
           <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center border border-blue-200/80 shrink-0">
             <Calendar className="w-5 h-5" />
@@ -172,7 +169,7 @@ export default function StaffDashboard() {
             <p className="text-3xl font-serif font-bold text-[#AD222B]">
               {loading ? '...' : stats.itemsInStorage}
             </p>
-            <p className="text-xs text-[#5B6574] font-mono mt-1">Đang tại kho Lost &amp; Found</p>
+            <p className="text-xs text-[#5B6574] font-mono mt-1">Trong tối đa 50 vật phẩm lưu kho mới nhất</p>
           </div>
           <div className="w-11 h-11 rounded-xl bg-red-50 text-[#AD222B] flex items-center justify-center border border-red-200/80 shrink-0">
             <Package className="w-5 h-5" />

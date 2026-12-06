@@ -3,49 +3,70 @@ package jwt
 import (
 	"errors"
 	"os"
+	"strings"
 	"time"
 
 	"unifind-dntu/internal/models"
 
+	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 )
 
 type Claims struct {
-	UserID uint        `json:"user_id"`
-	Email  string      `json:"email"`
-	Role   models.Role `json:"role"`
+	UserID         uint        `json:"user_id"`
+	Email          string      `json:"email"`
+	Role           models.Role `json:"role"` // Informational only; authorization always uses the current database role.
+	SessionVersion uint        `json:"session_version"`
 	jwt.RegisteredClaims
 }
 
-func getSecretKey() []byte {
+var ErrSecretNotConfigured = errors.New("JWT signing secret not configured")
+
+func getSecretKey() ([]byte, error) {
 	secret := os.Getenv("JWT_SECRET")
-	if secret == "" {
-		secret = "unifind_dntu_secret_key_change_me_in_production"
+	ha := strings.EqualFold(os.Getenv("HA_MODE"), "true")
+	if ha && len(secret) < 32 {
+		return nil, ErrSecretNotConfigured
 	}
-	return []byte(secret)
+	if secret == "" {
+		// Never silently share a development key in release, test, or HA deployments.
+		if gin.Mode() != gin.DebugMode || ha {
+			return nil, ErrSecretNotConfigured
+		}
+		secret = "unifind-local-debug-only-signing-key"
+	}
+	return []byte(secret), nil
 }
 
 func GenerateToken(user *models.User) (string, error) {
+	key, err := getSecretKey()
+	if err != nil {
+		return "", err
+	}
+	if user == nil {
+		return "", errors.New("missing token subject")
+	}
+	now := time.Now()
 	claims := Claims{
-		UserID: user.ID,
-		Email:  user.Email,
-		Role:   user.Role,
+		UserID: user.ID, Email: user.Email, Role: user.Role, SessionVersion: user.SessionVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(24 * 7 * time.Hour)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
+			ExpiresAt: jwt.NewNumericDate(now.Add(7 * 24 * time.Hour)), IssuedAt: jwt.NewNumericDate(now),
 		},
 	}
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(getSecretKey())
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(key)
 }
 
 func ValidateToken(tokenStr string) (*Claims, error) {
+	key, err := getSecretKey()
+	if err != nil {
+		return nil, err
+	}
 	token, err := jwt.ParseWithClaims(tokenStr, &Claims{}, func(t *jwt.Token) (interface{}, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+		if t.Method != jwt.SigningMethodHS256 {
 			return nil, errors.New("unexpected signing method")
 		}
-		return getSecretKey(), nil
-	})
+		return key, nil
+	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
 	if err != nil {
 		return nil, err
 	}

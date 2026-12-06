@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { Toaster } from 'sonner'
+import { SavedItemsProvider } from './context/SavedItemsContext'
 import { AuthProvider } from './context/AuthContext'
 import { RealtimeProvider } from './context/RealtimeContext'
 import storageService from './services/storageService'
@@ -9,6 +10,7 @@ import ErrorBoundary from './components/common/ErrorBoundary'
 import RouteScrollManager from './components/common/RouteScrollManager'
 import './index.css'
 import App from './App.jsx'
+import SiteStatisticsTracker from './components/common/SiteStatisticsTracker'
 
 storageService.init()
 
@@ -45,11 +47,14 @@ createRoot(document.getElementById('root')).render(
     <ErrorBoundary>
       <BrowserRouter>
         <RouteScrollManager />
+        <SiteStatisticsTracker />
         <AuthProvider>
+          <SavedItemsProvider>
           <RealtimeProvider>
             <Toaster position="top-center" richColors visibleToasts={1} toastOptions={{ duration: 2200 }} />
             <App />
           </RealtimeProvider>
+          </SavedItemsProvider>
         </AuthProvider>
       </BrowserRouter>
     </ErrorBoundary>

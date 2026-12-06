@@ -8,8 +8,16 @@ import { useAuth } from '../../context/AuthContext';
 import { useRealtime } from '../../context/RealtimeContext';
 import notificationService from '../../services/notificationService';
 import ticketService from '../../services/ticketService';
+import { hasPermission, PERMISSIONS } from '../../routes/permissions';
 import { formatRelative } from '../../utils';
-import { toast } from 'sonner';
+import { toast as baseToast } from 'sonner';
+
+// FRONTEND UI ONLY: brand feedback in this workspace, without global toast changes.
+const toastStyle = { style: { background: '#FFF8F7', borderColor: '#981B1E', color: '#981B1E' } };
+const toast = {
+  success: message => baseToast.success(message, toastStyle),
+  error: message => baseToast.error(message, toastStyle),
+};
 
 const menuItems = [
   {
@@ -22,31 +30,36 @@ const menuItems = [
     to: '/staff/claims',
     label: 'Duyệt yêu cầu',
     icon: ClipboardCheck,
+    permission: PERMISSIONS.CLAIMS_REVIEW,
   },
   {
     to: '/staff/items',
     label: 'Vật phẩm lưu giữ',
     icon: Package,
+    permission: PERMISSIONS.INVENTORY_MANAGE,
   },
   {
     to: '/staff/handovers',
     label: 'Lịch sử bàn giao',
     icon: History,
+    permission: PERMISSIONS.HANDOVERS_COMPLETE,
   },
   {
     to: '/staff/tickets',
     label: 'Ticket Hỗ trợ',
     icon: Headphones,
+    permission: PERMISSIONS.TICKETS_RESPOND,
   },
 ];
 
 function SidebarContent({ onClose, user, handleLogout }) {
   const location = useLocation();
-  const [unreadTicketCount, setUnreadTicketCount] = useState(() => ticketService.getUnreadCountForStaff());
+  const [unreadTicketCount, setUnreadTicketCount] = useState(0);
 
   useEffect(() => {
+    ticketService.getUnreadCountForStaff().then(setUnreadTicketCount).catch(() => {});
     const unsubscribe = ticketService.subscribe(() => {
-      setUnreadTicketCount(ticketService.getUnreadCountForStaff());
+      ticketService.getUnreadCountForStaff().then(setUnreadTicketCount).catch(() => {});
     });
     return () => unsubscribe();
   }, []);
@@ -81,7 +94,7 @@ function SidebarContent({ onClose, user, handleLogout }) {
         <p className="px-[12px] mb-[12px] text-[11px] font-bold text-white/50 uppercase tracking-widest">
           CHỨC NĂNG CHÍNH
         </p>
-        {menuItems.map((item) => {
+        {menuItems.filter(item => !item.permission || hasPermission(user?.role, item.permission)).map((item) => {
           const Icon = item.icon;
           const isActive = item.end
             ? location.pathname === item.to || location.pathname === '/staff/dashboard'
@@ -133,18 +146,18 @@ function SidebarContent({ onClose, user, handleLogout }) {
       <div className="absolute inset-x-0 bottom-0 h-[72px] border-t border-white/10 bg-black/5 px-4 flex items-center justify-between shrink-0 z-10 backdrop-blur-sm">
         <div className="flex items-center gap-3.5 min-w-0">
           <div className="w-[42px] h-[42px] rounded-full bg-white text-[#981B1E] flex items-center justify-center font-bold text-sm shrink-0 shadow-sm">
-            {user?.fullName
+            {user?.avatar_url || user?.avatar ? <img src={user.avatar_url || user.avatar} alt="" className="h-full w-full rounded-full object-cover" /> : (user?.fullName
               ? user.fullName.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()
               : user?.name
               ? user.name.charAt(0)
-              : 'TM'}
+              : '?' )}
           </div>
           <div className="min-w-0">
             <p className="text-[14px] font-semibold text-white truncate leading-tight">
-              {user?.fullName || user?.name || 'Trần Minh Tuấn'}
+              {user?.fullName || user?.name || 'Nhân viên'}
             </p>
             <p className="text-[12px] text-white/70 truncate leading-tight mt-[3px]">
-              {user?.email || 'staff@dntu.edu.vn'}
+              {user?.email || ''}
             </p>
           </div>
         </div>
@@ -162,7 +175,7 @@ function SidebarContent({ onClose, user, handleLogout }) {
 
 export default function StaffLayout() {
   const { user, logout } = useAuth();
-  const { unreadNotifications, unreadNotificationsLabel } = useRealtime();
+  const { notifications, unreadNotifications, unreadNotificationsLabel } = useRealtime();
   const navigate = useNavigate();
 
   // Desktop sidebar state open by default
@@ -173,35 +186,12 @@ export default function StaffLayout() {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const [notifDropdownOpen, setNotifDropdownOpen] = useState(false);
-  const [notifications, setNotifications] = useState([]);
   const userMenuRef = useRef(null);
   const notifMenuRef = useRef(null);
 
   useEffect(() => {
     localStorage.setItem('dntu_staff_sidebar_open', sidebarOpen ? 'true' : 'false');
   }, [sidebarOpen]);
-
-  useEffect(() => {
-    let active = true;
-    const loadNotifications = () => {
-      if (!user?.id || document.visibilityState === 'hidden') return;
-      notificationService.getByUser(user.id).then((data) => {
-        if (active) setNotifications(data || []);
-      }).catch(() => {});
-    };
-
-    setNotifications([]);
-    loadNotifications();
-    const timer = window.setInterval(loadNotifications, 3000);
-    window.addEventListener('online', loadNotifications);
-    window.addEventListener('unifind:data-changed', loadNotifications);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-      window.removeEventListener('online', loadNotifications);
-      window.removeEventListener('unifind:data-changed', loadNotifications);
-    };
-  }, [user?.id]);
 
   const unreadCount = unreadNotifications;
 
@@ -233,9 +223,6 @@ export default function StaffLayout() {
     try {
       if (!notif.read) {
         await notificationService.markAsRead(notif.id);
-        setNotifications((prev) =>
-          prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
-        );
       }
       const relIdStr = String(notif.relatedId || '');
       if (relIdStr.startsWith('CL')) {
@@ -258,7 +245,6 @@ export default function StaffLayout() {
     if (!user?.id) return;
     try {
       await notificationService.markAllAsRead(user.id);
-      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
       toast.success('Đã đánh dấu tất cả thông báo là đã đọc');
     } catch {
       toast.error('Có lỗi xảy ra khi cập nhật thông báo');
@@ -323,7 +309,7 @@ export default function StaffLayout() {
         }`}
       >
         {/* Top Header Bar */}
-        <header className="relative sticky top-0 z-40 h-[72px] border-b border-[#E8E2DD] bg-white/97 shadow-xs">
+        <header className="sticky top-0 z-40 h-[72px] min-h-[72px] max-h-[72px] flex-none border-b border-[#E8E2DD] bg-white shadow-xs">
           {/* DNTU Campus Watermark Background Container */}
           <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
             <img
@@ -414,7 +400,7 @@ export default function StaffLayout() {
                       )}
                     </div>
 
-                    <div className="max-h-[360px] overflow-y-auto divide-y divide-[#E8E2DD]/50">
+                    <div className="max-h-[min(360px,calc(100dvh-160px))] overflow-y-auto overscroll-contain divide-y divide-[#E8E2DD]/50">
                       {notifications.length > 0 ? (
                         notifications.slice(0, 8).map((notif) => (
                           <button
@@ -499,15 +485,15 @@ export default function StaffLayout() {
                   className="flex items-center gap-2.5 rounded-xl p-1.5 pr-2.5 hover:bg-[#F8F6F3] transition-colors"
                 >
                   <div className="flex h-9 w-9 items-center justify-center rounded-full border border-[#981B1E]/15 bg-[#FBEDEE] text-sm font-bold text-[#981B1E] shrink-0">
-                    {user?.fullName
+                    {user?.avatar_url || user?.avatar ? <img src={user.avatar_url || user.avatar} alt="" className="h-full w-full rounded-full object-cover" /> : (user?.fullName
                       ? user.fullName.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()
                       : user?.name
                       ? user.name.charAt(0).toUpperCase()
-                      : 'TM'}
+                      : '?' )}
                   </div>
                   <div className="hidden sm:block text-left">
                     <p className="text-sm font-bold leading-tight text-[#18181B]">
-                      {user?.fullName || user?.name || 'Trần Minh Tuấn'}
+                      {user?.fullName || user?.name || 'Nhân viên'}
                     </p>
                     <p className="mt-0.5 text-[11px] leading-tight text-[#667085]">
                       Nhân viên

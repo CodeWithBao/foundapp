@@ -1,0 +1,40 @@
+# TEMPLATE ONLY. Never run until release approval and verified named tunnel/Access.
+name: unifind-secondary
+services:
+  secondary:
+    image: ${FAILOVER_BACKEND_IMAGE:?reviewed immutable image digest required}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      HA_MODE: 'true'
+      DB_DRIVER: postgres
+      DB_AUTO_MIGRATE: 'false'
+      DB_SEED: 'false'
+      PROXY_SECURITY_ENABLED: 'true'
+      GIN_MODE: release
+    secrets: [database_url, jwt_secret, proxy_secret]
+    healthcheck:
+      test: [CMD-SHELL, 'wget -q -O - http://127.0.0.1:8080/api/ready | grep -q ''"db":"ok"''']
+      interval: 10s
+      timeout: 2s
+      retries: 3
+  tunnel:
+    image: ${FAILOVER_TUNNEL_IMAGE:?reviewed cloudflared image digest required}
+    restart: unless-stopped
+    command: [tunnel, --no-autoupdate, run, --token-file, /run/secrets/tunnel_token]
+    secrets: [tunnel_token]
+    depends_on:
+      secondary:
+        condition: service_healthy
+secrets:
+  database_url:
+    file: ${FAILOVER_LIVE_PRIVATE_DIR:?external approved secrets required}/database_url
+  jwt_secret:
+    file: ${FAILOVER_LIVE_PRIVATE_DIR}/jwt_secret
+  proxy_secret:
+    file: ${FAILOVER_LIVE_PRIVATE_DIR}/proxy_secret
+  tunnel_token:
+    file: ${FAILOVER_LIVE_PRIVATE_DIR}/tunnel_token

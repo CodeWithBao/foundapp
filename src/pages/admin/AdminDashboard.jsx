@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Package, Users, Clock, Eye, ArrowUpRight, ShieldCheck, AlertCircle, RefreshCw } from 'lucide-react';
+import { Package, Users, FileText, ArrowUpRight, Search } from 'lucide-react';
 import {
   ResponsiveContainer,
   LineChart,
@@ -19,67 +19,31 @@ import StatCard from '../../components/common/StatCard';
 import Badge from '../../components/common/Badge';
 import { formatDateTime } from '../../utils';
 
-import claimService from '../../services/claimService';
-import itemService from '../../services/itemService';
+
 
 export default function AdminDashboard() {
   const [stats, setStats] = useState(null);
   const [monthlyData, setMonthlyData] = useState([]);
   const [recentLogs, setRecentLogs] = useState([]);
-  const [claimsData, setClaimsData] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     const load = async () => {
       setLoading(true);
       try {
-        const [s, m, logs, claimsRes, itemsRes] = await Promise.all([
+        // Governance statistics only: never fetch global operational claim records.
+        const [s, logs, monthly] = await Promise.all([
           adminService.getStats(),
-          adminService.getMonthlyStats().catch(() => []),
           adminService.getAuditLogs(),
-          claimService.getClaims(),
-          itemService.getItems()
+          adminService.getMonthlyStats(),
         ]);
-        
+
         setStats(s);
-        setClaimsData(claimsRes || []);
-
-        let dynamicMonthly = [];
-        if (itemsRes && itemsRes.length > 0) {
-          const now = new Date();
-          for (let i = 5; i >= 0; i--) {
-            const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-            const monthLabel = `T${d.getMonth() + 1}`;
-            const year = d.getFullYear();
-            const month = d.getMonth();
-            
-            const countLost = itemsRes.filter(item => {
-              const itemDate = new Date(item.createdAt || item.created_at);
-              return itemDate.getFullYear() === year && itemDate.getMonth() === month && (item.type === 'LOST' || item.type === 'lost');
-            }).length;
-
-            const countFound = itemsRes.filter(item => {
-              const itemDate = new Date(item.createdAt || item.created_at);
-              return itemDate.getFullYear() === year && itemDate.getMonth() === month && (item.type === 'FOUND' || item.type === 'found');
-            }).length;
-
-            dynamicMonthly.push({ month: monthLabel, lost: countLost, found: countFound });
-          }
-        } else {
-          dynamicMonthly = [
-            { month: 'T4', lost: 0, found: 0 },
-            { month: 'T5', lost: 0, found: 0 },
-            { month: 'T6', lost: 0, found: 0 },
-            { month: 'T7', lost: 0, found: 0 },
-            { month: 'T8', lost: 0, found: 0 },
-            { month: 'T9', lost: 0, found: 0 },
-          ];
-        }
-
-        setMonthlyData(m && m.length > 0 && m[0].lost !== undefined ? m.slice(-6) : dynamicMonthly);
+        setMonthlyData(Array.isArray(monthly) ? monthly : []);
         setRecentLogs(logs ? logs.slice(0, 5) : []);
       } catch (err) {
-        console.error(err);
+        setError(err.message || 'Không thể tải số liệu từ máy chủ.');
       } finally {
         setLoading(false);
       }
@@ -87,30 +51,11 @@ export default function AdminDashboard() {
     load();
   }, []);
 
-  const totalClaimsCount = claimsData.length;
-  let returnedCount = 0;
-  let pendingCount = 0;
-  let rejectedCount = 0;
-
-  claimsData.forEach(c => {
-    const st = (c.status || '').toUpperCase();
-    if (['COMPLETED', 'APPROVED', 'HANDOVER_COMPLETED'].includes(st)) {
-      returnedCount++;
-    } else if (['PENDING', 'UNDER_REVIEW'].includes(st)) {
-      pendingCount++;
-    } else if (['REJECTED', 'CANCELLED'].includes(st)) {
-      rejectedCount++;
-    }
-  });
-
-  const returnedPct = totalClaimsCount > 0 ? Math.round((returnedCount / totalClaimsCount) * 100) : 0;
-  const pendingPct = totalClaimsCount > 0 ? Math.round((pendingCount / totalClaimsCount) * 100) : 0;
-  const rejectedPct = totalClaimsCount > 0 ? Math.max(0, 100 - returnedPct - pendingPct) : 0;
-
+  const totalPosts = (stats?.lostItems ?? 0) + (stats?.foundItems ?? 0);
+  const foundPct = totalPosts > 0 ? Math.round(((stats?.foundItems ?? 0) / totalPosts) * 100) : 0;
   const donutData = [
-    { name: 'Đã hoàn trả', value: returnedPct, color: '#26965C' },
-    { name: 'Đang xử lý', value: pendingPct, color: '#D8B26A' },
-    { name: 'Từ chối', value: rejectedPct, color: '#8F1725' },
+    { name: 'Báo mất', value: stats?.lostItems ?? 0, color: '#8F1725' },
+    { name: 'Báo nhặt được', value: stats?.foundItems ?? 0, color: '#D8B26A' },
   ];
 
   if (loading) {
@@ -129,6 +74,8 @@ export default function AdminDashboard() {
       </div>
     );
   }
+
+  if (error) return <div role="alert" className="surface p-6 text-red-700">{error}</div>;
 
   return (
     <div className="space-y-6">
@@ -161,15 +108,15 @@ export default function AdminDashboard() {
           color="green"
         />
         <StatCard
-          title="Đang xử lý"
-          value={stats?.pendingClaims ?? 0}
-          icon={Clock}
+          title="Bài báo mất"
+          value={stats?.lostItems ?? 0}
+          icon={Search}
           color="gold"
         />
         <StatCard
-          title="Đã hoàn trả"
-          value={stats?.returnedItems ?? 0}
-          icon={ShieldCheck}
+          title="Bài báo nhặt được"
+          value={stats?.foundItems ?? 0}
+          icon={FileText}
           color="blue"
         />
       </div>
@@ -184,7 +131,7 @@ export default function AdminDashboard() {
               <h3 className="font-serif font-semibold text-lg text-[#1C2530] mt-0.5">Lượt bài đăng gần đây</h3>
               <p className="text-xs text-[#5B6574]">Thống kê so sánh bài báo mất vs báo nhặt được</p>
             </div>
-            <span className="text-xs font-mono font-medium text-[#5B6574] bg-[#FAF8F2] border border-[#E0E2E6] px-2.5 py-1 rounded-lg">6 tháng qua</span>
+            <span className="text-xs font-mono font-medium text-[#5B6574] bg-[#FAF8F2] border border-[#E0E2E6] px-2.5 py-1 rounded-lg">Năm hiện tại (UTC)</span>
           </div>
           <div className="h-72">
             <ResponsiveContainer width="100%" height="100%">
@@ -219,15 +166,15 @@ export default function AdminDashboard() {
           </div>
         </div>
 
-        {/* Chart 2: Tỷ lệ xử lý Donut PieChart */}
+        {/* Chart 2: Aggregate post type distribution */}
         <div className="surface p-5 sm:p-6 flex flex-col justify-between">
           <div className="flex items-center justify-between mb-2">
             <div>
-              <span className="label-micro text-[#AD222B]">Chỉ số hoàn tất</span>
-              <h3 className="font-serif font-semibold text-lg text-[#1C2530] mt-0.5">Tỷ lệ xử lý</h3>
+              <span className="label-micro text-[#AD222B]">Nội dung hệ thống</span>
+              <h3 className="font-serif font-semibold text-lg text-[#1C2530] mt-0.5">Phân bố bài đăng</h3>
             </div>
             <span className="text-xs font-mono font-semibold text-[#AD222B] bg-red-50 border border-red-200/80 px-2.5 py-1 rounded-lg">
-              {returnedPct}%
+              {foundPct}%
             </span>
           </div>
 
@@ -247,12 +194,12 @@ export default function AdminDashboard() {
                     <Cell key={`cell-${index}`} fill={entry.color} />
                   ))}
                 </Pie>
-                <Tooltip formatter={(val) => [`${val}%`, 'Tỷ lệ']} />
+                <Tooltip formatter={(val) => [`${val} bài đăng`, 'Số lượng']} />
               </PieChart>
             </ResponsiveContainer>
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-              <span className="text-3xl font-serif font-bold text-[#1C2530]">{returnedPct}%</span>
-              <span className="text-xs text-[#5B6574] font-mono">Thành công</span>
+              <span className="text-3xl font-serif font-bold text-[#1C2530]">{foundPct}%</span>
+              <span className="text-xs text-[#5B6574] font-mono">Báo nhặt được</span>
             </div>
           </div>
 
@@ -263,7 +210,7 @@ export default function AdminDashboard() {
                   <span className="w-2 h-2 rounded-full" style={{ backgroundColor: d.color }} />
                   <span className="text-xs font-medium text-[#5B6574]">{d.name}</span>
                 </div>
-                <p className="text-sm font-mono font-bold text-[#1C2530] mt-0.5">{d.value}%</p>
+                <p className="text-sm font-mono font-bold text-[#1C2530] mt-0.5">{d.value} bài</p>
               </div>
             ))}
           </div>

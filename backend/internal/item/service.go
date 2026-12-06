@@ -15,6 +15,24 @@ import (
 
 const maxItemImages = 8
 
+var (
+	ErrItemForbidden = errors.New("permission denied to mutate this item")
+	ErrItemConflict  = errors.New("item is locked or has business records")
+)
+
+func hasContentChanges(dto UpdateItemDTO) bool {
+	return dto.Title != "" || dto.CategoryID > 0 || dto.LocationID > 0 || dto.Date != "" || dto.Time != "" ||
+		dto.Description != "" || dto.Color != "" || dto.Brand != "" || dto.DistinctFeatures != "" ||
+		dto.ImageFingerprint != "" || len(dto.Images) > 0
+}
+
+func initialItemStatus(item *models.Item) models.ItemStatus {
+	if item.Type == models.ItemTypeFound {
+		return models.ItemStatusFound
+	}
+	return models.ItemStatusLost
+}
+
 func validateImageURLs(images []string) error {
 	if len(images) > maxItemImages {
 		return fmt.Errorf("mỗi bài đăng chỉ được có tối đa %d ảnh", maxItemImages)
@@ -49,6 +67,14 @@ func NewItemService(repo ItemRepository, notifier *observer.Subject) ItemService
 }
 
 func (s *itemService) CreateItem(userID uint, dto CreateItemDTO) (*models.Item, error) {
+	// Public reporting records a finder declaration, never verified warehouse custody.
+	// Inventory staff can record verified custody through the authorized update path.
+	if dto.CurrentStorageLocation != "" || dto.CustodyStatus != "" {
+		return nil, fmt.Errorf("%w: warehouse custody cannot be assigned when creating a personal post", ErrItemForbidden)
+	}
+	if dto.Type != models.ItemTypeLost && dto.Type != models.ItemTypeFound {
+		return nil, fmt.Errorf("invalid item type")
+	}
 	if err := validateImageURLs(dto.Images); err != nil {
 		return nil, err
 	}
@@ -177,8 +203,48 @@ func (s *itemService) UpdateItem(id, userID uint, userRole models.Role, dto Upda
 	if err != nil {
 		return nil, err
 	}
-	if item.UserID != userID && userRole != models.RoleStaff && userRole != models.RoleAdmin {
-		return nil, fmt.Errorf("permission denied to edit this item")
+	isOwner := userID > 0 && item.UserID == userID
+	canManageInventory := models.HasPermission(userRole, models.PermissionInventoryManage)
+	contentChanges := hasContentChanges(dto)
+	custodyChanges := dto.CurrentStorageLocation != "" || dto.CustodyStatus != ""
+	if (!isOwner && !canManageInventory) || (contentChanges && !isOwner) || (custodyChanges && !canManageInventory) {
+		return nil, ErrItemForbidden
+	}
+	// RETURNED is exclusively produced by a successfully completed handover.
+	if dto.Status == models.ItemStatusReturned {
+		return nil, fmt.Errorf("%w: complete a handover to mark an item returned", ErrItemForbidden)
+	}
+	if dto.Status != "" && dto.Status != models.ItemStatusClosed && dto.Status != initialItemStatus(item) {
+		if !canManageInventory {
+			return nil, ErrItemForbidden
+		}
+		return nil, fmt.Errorf("invalid item status for this item type")
+	}
+	if dto.CustodyStatus != "" && dto.CustodyStatus != "self" && dto.CustodyStatus != "handed_over" {
+		return nil, fmt.Errorf("invalid custody status")
+	}
+	if len(dto.CurrentStorageLocation) > 255 {
+		return nil, fmt.Errorf("storage location is too long")
+	}
+	activeClaims, _, err := s.repo.BusinessState(id)
+	if err != nil {
+		return nil, err
+	}
+	if item.Status == models.ItemStatusReturned {
+		return nil, ErrItemConflict
+	}
+	statusChanges := dto.Status != "" && dto.Status != item.Status
+	if item.IsLocked || activeClaims {
+		// A claim lock allows inventory staff to update custody only, never the post or workflow.
+		if !canManageInventory || contentChanges || statusChanges {
+			return nil, ErrItemConflict
+		}
+	}
+	if contentChanges && (item.IsHidden || item.Status != initialItemStatus(item)) {
+		return nil, ErrItemConflict
+	}
+	if !canManageInventory && (item.IsHidden || item.Status != initialItemStatus(item)) {
+		return nil, ErrItemConflict
 	}
 
 	if dto.Title != "" {
@@ -226,7 +292,7 @@ func (s *itemService) UpdateItem(id, userID uint, userRole models.Role, dto Upda
 			item.Images = append(item.Images, models.ItemImage{ItemID: item.ID, ImageURL: strings.TrimSpace(imageURL), IsPrimary: i == 0, SortOrder: i})
 		}
 	}
-	if err := s.repo.Update(item); err != nil {
+	if err := s.repo.Update(item, userID, canManageInventory && (custodyChanges || statusChanges)); err != nil {
 		return nil, err
 	}
 	go s.runMatching(item)
@@ -238,8 +304,17 @@ func (s *itemService) DeleteItem(id, userID uint, userRole models.Role) error {
 	if err != nil {
 		return err
 	}
-	if item.UserID != userID && userRole != models.RoleStaff && userRole != models.RoleAdmin {
-		return fmt.Errorf("permission denied to delete this item")
+	isOwner := userID > 0 && item.UserID == userID
+	canModerate := models.HasPermission(userRole, models.PermissionContentModerate)
+	if !isOwner && !canModerate {
+		return ErrItemForbidden
+	}
+	_, hasRecords, err := s.repo.BusinessState(id)
+	if err != nil {
+		return err
+	}
+	if item.IsLocked || hasRecords || item.Status != initialItemStatus(item) || (item.IsHidden && !canModerate) {
+		return ErrItemConflict
 	}
 	return s.repo.Delete(id)
 }

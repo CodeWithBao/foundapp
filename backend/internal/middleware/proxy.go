@@ -33,6 +33,8 @@ func ProxySecretMiddleware() gin.HandlerFunc {
 			return
 		}
 
+		c.Set("origin_verified", true)
+		c.Header("X-UniFind-Origin-Verified", "1")
 		c.Next()
 	}
 }
