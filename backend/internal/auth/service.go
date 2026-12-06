@@ -14,8 +14,9 @@ import (
 )
 
 var (
-	ErrAccountAlreadyExists = errors.New("ACCOUNT_ALREADY_EXISTS")
-	ErrInvalidCredentials   = errors.New("Invalid email/student ID or password")
+	ErrAccountAlreadyExists  = errors.New("ACCOUNT_ALREADY_EXISTS")
+	ErrAdminPasswordRequired = errors.New("ADMIN_PASSWORD_REQUIRED")
+	ErrInvalidCredentials    = errors.New("Invalid email/student ID or password")
 )
 
 // A valid bcrypt hash is checked when no account exists to reduce identifier-enumeration timing signals.
@@ -128,6 +129,9 @@ func (s *authService) GoogleLogin(ctx context.Context, idToken string) (*AuthRes
 	// 1. Check if user with GoogleSub already exists
 	user, err := s.userRepo.FindByGoogleSub(payload.Sub)
 	if err == nil && user != nil {
+		if user.Role == models.RoleAdmin {
+			return nil, ErrAdminPasswordRequired
+		}
 		if user.Status == "INACTIVE" || user.Status == "BANNED" {
 			return nil, errors.New("Account is deactivated or banned")
 		}
@@ -150,6 +154,9 @@ func (s *authService) GoogleLogin(ctx context.Context, idToken string) (*AuthRes
 	// 2. Check if user with Email exists
 	existingEmailUser, _ := s.userRepo.FindByEmail(payload.Email)
 	if existingEmailUser != nil {
+		if existingEmailUser.Role == models.RoleAdmin {
+			return nil, ErrAdminPasswordRequired
+		}
 		// If existing local account without GoogleSub -> Conflict
 		if existingEmailUser.GoogleSub == nil || *existingEmailUser.GoogleSub == "" {
 			return nil, ErrAccountAlreadyExists
