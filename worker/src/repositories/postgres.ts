@@ -11,7 +11,7 @@ export interface PostgresRuntimeOptions {
 }
 
 export interface PostgresClient {
-  query<T extends Record<string, unknown> = Record<string, unknown>>(text: string, values?: unknown[]): Promise<{ rows: T[]; rowCount: number | null }>;
+  query<T = Record<string, unknown>>(text: string, values?: unknown[]): Promise<{ rows: T[]; rowCount: number | null }>;
   connect(): Promise<void>;
   end(): Promise<void>;
 }
@@ -31,7 +31,7 @@ export class PostgresDatabase {
     private readonly options: Required<PostgresRuntimeOptions>,
   ) {}
 
-  async query<T extends Record<string, unknown> = Record<string, unknown>>(text: string, values: unknown[] = []) {
+  async query<T = Record<string, unknown>>(text: string, values: unknown[] = []) {
     return this.client.query<T>(text, values);
   }
 

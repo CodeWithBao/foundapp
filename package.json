@@ -12,7 +12,7 @@
     "lint": "oxlint",
     "test:production-guard": "node --test scripts/production/*.test.mjs",
     "test:release": "node --test scripts/production/release.test.mjs",
-    "test:worker-postgres": "node --experimental-test-module-mocks --experimental-transform-types --test worker/test/postgres.test.mjs",
+    "test:worker-postgres": "node --experimental-test-module-mocks --experimental-transform-types --test worker/test/postgres.test.mjs worker/test/postgres-auth.test.mjs",
     "typecheck:worker": "tsc -p worker/tsconfig.json --noEmit",
     "release:generate": "node scripts/production/release.mjs generate dist",
     "release:validate": "node scripts/production/release.mjs validate dist",
@@ -20,6 +20,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "bcryptjs": "^3.0.3",
     "date-fns": "^4.4.0",
     "jose": "^6.3.0",
     "lucide-react": "^1.46.0",

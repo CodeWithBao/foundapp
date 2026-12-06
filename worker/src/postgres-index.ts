@@ -1,3 +1,4 @@
+import { handlePostgresAuth } from './controllers/postgres-auth.ts';
 import { withPostgres, type HyperdriveBinding } from './repositories/postgres.ts';
 
 interface Env {
@@ -5,6 +6,8 @@ interface Env {
   ALLOWED_ORIGINS?: string;
   UNIFIND_RELEASE_ENV?: string;
   UNIFIND_RELEASE_SHA?: string;
+  JWT_SECRET?: string;
+  GOOGLE_CLIENT_ID?: string;
 }
 
 function response(body: unknown, status = 200) {
@@ -14,6 +17,10 @@ function response(body: unknown, status = 200) {
 export default {
   async fetch(request: Request, env: Env) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/api/v1/auth/')) {
+      return (await withPostgres(env.HYPERDRIVE, db => handlePostgresAuth(request, url.pathname, db, env)))
+        ?? response({ error: 'NOT_FOUND' }, 404);
+    }
     if (request.method !== 'GET') return response({ error: 'METHOD_NOT_ALLOWED' }, 405);
     if (url.pathname === '/health' || url.pathname === '/api/health') {
       if (!env.HYPERDRIVE?.connectionString) return response({ status: 'degraded', storage: 'hyperdrive', ready: false }, 503);
