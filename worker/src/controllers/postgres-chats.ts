@@ -15,8 +15,14 @@ export async function handlePostgresChats(request: Request, path: string, db: Po
   try {
     const current = await actor(request, db, env);
     if (request.method === 'GET' && path === '/api/v1/chats') {
-      const result = await db.query(`SELECT id, item_id, participant_a, participant_b, blocked_by_a, blocked_by_b, last_message_at, created_at, updated_at FROM chat_conversations WHERE ${participantClause(current.account.id)} ORDER BY last_message_at DESC NULLS LAST, updated_at DESC`, [current.account.id]);
-      return success(result.rows);
+      const url = new URL(request.url);
+      const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 20), 1), 50);
+      const page = Math.max(Number(url.searchParams.get('page') ?? 1), 1);
+      const offset = (page - 1) * limit;
+      const result = await db.query(`SELECT c.id, c.item_id, c.participant_a, c.participant_b, c.blocked_by_a, c.blocked_by_b, c.last_message_at, c.created_at, c.updated_at,
+        (SELECT COUNT(*) FROM chat_messages m WHERE m.conversation_id = c.id AND m.sender_id <> $1 AND m.read_at IS NULL) AS unread_count
+        FROM chat_conversations c WHERE ${participantClause(current.account.id)} ORDER BY c.last_message_at DESC NULLS LAST, c.updated_at DESC LIMIT $2 OFFSET $3`, [current.account.id, limit, offset]);
+      return success({ conversations: result.rows, page, limit });
     }
     const conversationId = path === '/api/v1/chats' ? null : id(path.replace(/\/messages$|\/(read|block)$/, ''));
     if (conversationId === null) {
@@ -36,8 +42,15 @@ export async function handlePostgresChats(request: Request, path: string, db: Po
     const row = conversation.rows[0];
     if (!row || (row.participant_a !== current.account.id && row.participant_b !== current.account.id)) throw new HttpError(404, 'CONVERSATION_NOT_FOUND', 'Cuộc trò chuyện không tồn tại.');
     if (request.method === 'GET' && path.endsWith(`/chats/${conversationId}`)) {
-      const messages = await db.query(`SELECT id, conversation_id, sender_id, text, image_url, read_at, created_at, updated_at FROM chat_messages WHERE conversation_id = $1 ORDER BY created_at ASC, id ASC`, [conversationId]);
-      return success({ ...row, messages: messages.rows });
+      const url = new URL(request.url);
+      const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 50), 1), 100);
+      const before = url.searchParams.get('before');
+      const values: unknown[] = [conversationId, limit];
+      const cursor = before ? identifier(before) : null;
+      const cursorClause = cursor === null ? '' : ' AND id < $3';
+      if (cursor !== null) values.push(cursor);
+      const messages = await db.query(`SELECT id, conversation_id, sender_id, text, image_url, read_at, created_at, updated_at FROM chat_messages WHERE conversation_id = $1${cursorClause} ORDER BY id DESC LIMIT $2`, values);
+      return success({ ...row, messages: messages.rows.reverse(), next_before: messages.rows.length === limit ? messages.rows[0]?.id ?? null : null });
     }
     if (request.method === 'POST' && path.endsWith('/messages')) {
       const body = await jsonObject(request);
