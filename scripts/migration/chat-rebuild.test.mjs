@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { reconcile } from './chat-rebuild.mjs';
+import { planChatImport, reconcile } from './chat-rebuild.mjs';
+import { projectionDigest, verifyProjectionManifest } from './projection-manifest.mjs';
 
 const t = n => `2026-01-01T00:00:0${n}.000Z`;
 function fixture() {
@@ -53,6 +54,17 @@ test('identity, timestamps and unsupported fields reject', () => {
   let f = fixture(); f.items[0].user_id = 2; f.chat_conversations[0].participant_b = 3; rejects(f);
   f = fixture(); f.chat_messages[0].read_at = t(0); rejects(f);
   f = fixture(); f.users[0].password_hash = 'secret'; rejects(f);
+});
+test('real source projection produces a deterministic resumable import artifact', () => {
+  const source = projectionDigest({ localRestore: 'checkpoint-v1' });
+  const first = planChatImport(fixture(), { sourceDigest: source, batchSize: 2 });
+  const second = planChatImport(fixture(), { sourceDigest: source, batchSize: 2 });
+  assert.deepEqual(first, second);
+  assert.equal(first.kind, 'unifind.chat-import-plan');
+  assert.equal(first.rows.length, 6);
+  assert.equal(first.rows[0].collection, 'users');
+  assert.equal(first.rows.at(-1).collection, 'chat_messages');
+  assert.equal(verifyProjectionManifest(first.manifest), first.manifest);
 });
 test('CLI help and errors never expose supplied paths', () => {
   const script = fileURLToPath(new URL('./chat-rebuild.mjs', import.meta.url));

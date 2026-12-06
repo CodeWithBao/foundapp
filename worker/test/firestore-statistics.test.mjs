@@ -61,8 +61,22 @@ test('public counts fail closed without global normalization evidence and spend 
     assert.equal(response.status, 503);
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.deepEqual(await response.json(), { error: 'statistics_unavailable' });
-    assert.equal(firestoreCalls, 0);
+    assert.equal(firestoreCalls, 1, 'only the marker/aggregate transaction is attempted; no collection counts run');
   }
+});
+
+test('versioned complete normalization marker exposes only its digest-bound aggregate', async t => {
+  const media = await database(t);
+  const fields = value => Object.fromEntries(Object.entries(value).map(([key, entry]) => [key,
+    typeof entry === 'number' ? { integerValue: String(entry) } : typeof entry === 'boolean' ? { booleanValue: entry } : { stringValue: entry }]));
+  const docs = {
+    'migration_manifests/statistics-v1': { fields: fields({ version: 1, complete: true, contract: 'statistics-normalization-v1', digest: 'manifest-digest' }) },
+    'statistics_aggregates/public-v1': { fields: fields({ version: 1, marker_digest: 'manifest-digest', members: 12, total_items: 8, returned_items: 3 }) },
+  };
+  const db = { transact: async fn => (await fn('snapshot')).result, get: (collection, id) => docs[`${collection}/${id}`] };
+  const response = await firestoreStatistics(() => 100_000)(get, base, db, media);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { members: 12, total_items: 8, returned_items: 3 });
 });
 
 test('missing presence binding is an error, not zero-filled statistics', async () => {

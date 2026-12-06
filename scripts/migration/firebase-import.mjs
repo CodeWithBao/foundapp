@@ -1,5 +1,6 @@
 import { readCheckpoint } from './dry-run.mjs';
 import { AUTH_BUCKETS } from './inventory.mjs';
+import { advanceProjectionManifest, createProjectionManifest, projectionDigest, verifyProjectionManifest } from './projection-manifest.mjs';
 
 const GOOGLE = 'google.com';
 const BCRYPT = 'BCRYPT';
@@ -299,5 +300,41 @@ export function simulateFirebaseImport(input) {
       }
     }
     return { ...report, simulation };
+  });
+}
+
+export function createFirebaseImportAdapter(input, { adminClient, emptyPreviewProof, batchSize = 100 } = {}) {
+  return guarded(() => {
+    if (!adminClient || typeof adminClient.createUser !== 'function' || Object.keys(adminClient).some(key => key !== 'createUser') ||
+        !shape(emptyPreviewProof, ['projectId', 'complete', 'totalAccounts', 'inventoryDigest']) || emptyPreviewProof.projectId !== input.projectId ||
+        emptyPreviewProof.complete !== true || emptyPreviewProof.totalAccounts !== 0 ||
+        emptyPreviewProof.inventoryDigest !== projectionDigest(input.targetInventory) || !Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 100) {
+      throw new SafeError('Create-only adapter requires an explicitly injected createUser client and matching empty Preview proof.');
+    }
+    const prepared = prepare(input);
+    if (prepared.report.status !== 'no_findings_in_checked_scope' || prepared.report.counts.existingFirebaseAccounts !== 0) {
+      throw new SafeError('Create-only adapter requires a clean plan and empty Preview inventory.');
+    }
+    const contract = projectionDigest({ version: 1, mode: 'firebase-create-only', projectId: input.projectId });
+    let manifest = createProjectionManifest({ projection: 'firebase-accounts-v1', contract,
+      source: projectionDigest({ checkpoint: readCheckpoint(input.sourceCheckpointPath), count: prepared.candidates.length }), batchSize,
+      totals: { sourceRows: prepared.candidates.length, writtenRows: prepared.candidates.length } });
+    return {
+      get manifest() { return manifest; },
+      async resume(checkpoint = manifest) {
+        verifyProjectionManifest(checkpoint);
+        if (checkpoint.contract !== contract || checkpoint.digest !== manifest.digest || checkpoint.complete) return checkpoint;
+        const start = checkpoint.checkpoint.sourceRows;
+        const batch = prepared.candidates.slice(start, start + batchSize);
+        for (const candidate of batch) {
+          const record = { uid: candidate.uid, email: candidate.email, disabled: candidate.disabled, emailVerified: false };
+          if (candidate.googleUid === null) record.passwordHash = Buffer.from(candidate.passwordHash, 'ascii');
+          else record.providerData = [{ providerId: GOOGLE, uid: candidate.googleUid }];
+          try { await adminClient.createUser(record); } finally { record.passwordHash?.fill(0); }
+        }
+        manifest = advanceProjectionManifest(checkpoint, { cursor: `account:${start + batch.length}`, sourceRows: batch.length, writtenRows: batch.length });
+        return manifest;
+      },
+    };
   });
 }

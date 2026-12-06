@@ -11,11 +11,7 @@ const unavailable = () => respond({ error: 'statistics_unavailable' }, 503);
 export function firestoreStatistics(now = Date.now) {
   type Firestore = ReturnType<typeof createFirestore>;
 
-  // Firestore filters omit missing fields. No trusted global normalization marker
-  // currently proves imported users and items have the fields these counts need.
-  // Keep public counts unavailable until such a marker and its lifecycle exist.
-
-  return async (request: Request, path: string, _db: Firestore, media?: D1Database) => {
+  return async (request: Request, path: string, db: Firestore, media?: D1Database) => {
     const pulse = request.method === 'POST' && path === `${base}/heartbeat`;
     if (!pulse && (request.method !== 'GET' || path !== base)) return undefined;
     if (!media) return unavailable();
@@ -49,7 +45,24 @@ export function firestoreStatistics(now = Date.now) {
         if (row.live === 0) return respond({ error: 'presence_capacity' }, 503);
         return respond({ active_sessions: row.active_sessions, window_seconds: presenceWindow });
       }
-      return unavailable();
+      if (!db) return unavailable();
+      const result = await db.transact(async transaction => {
+        const [marker, aggregate] = await Promise.all([
+          db.get('migration_manifests', 'statistics-v1', transaction),
+          db.get('statistics_aggregates', 'public-v1', transaction),
+        ]);
+        const m = marker?.fields, a = aggregate?.fields;
+        const integer = (field: unknown) => field && typeof field === 'object' && 'integerValue' in field
+          && typeof field.integerValue === 'string' && /^(0|[1-9]\d*)$/.test(field.integerValue) ? Number(field.integerValue) : NaN;
+        const string = (field: unknown) => field && typeof field === 'object' && 'stringValue' in field ? field.stringValue : null;
+        const boolean = (field: unknown) => field && typeof field === 'object' && 'booleanValue' in field ? field.booleanValue : null;
+        if (!m || !a || integer(m.version) !== 1 || boolean(m.complete) !== true || string(m.contract) !== 'statistics-normalization-v1' ||
+            string(a.marker_digest) !== string(m.digest) || integer(a.version) !== 1) throw new Error('invalid statistics contract');
+        const members = integer(a.members), totalItems = integer(a.total_items), returnedItems = integer(a.returned_items);
+        if (![members, totalItems, returnedItems].every(Number.isSafeInteger) || returnedItems > totalItems) throw new Error('invalid statistics aggregate');
+        return { result: { members, total_items: totalItems, returned_items: returnedItems }, writes: [] };
+      });
+      return respond(result);
     } catch {
       return unavailable();
     }

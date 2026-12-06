@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { MAPPING } from './transfer-map.mjs';
+import { createProjectionManifest, projectionDigest } from './projection-manifest.mjs';
 
 const help = `Offline synthetic chat reconciliation (no database, network, or writes)
 Usage: node chat-rebuild.mjs --fixture <local-json-file>
@@ -110,6 +111,20 @@ export function reconcile(fixture) {
     if (!c || ![c.participant_a, c.participant_b].includes(r.reporter_id) || !r.reason.trim() || !timestamp(r.created_at) || r.created_at < c.created_at) fail();
   }
   return totals;
+}
+
+// Produces a deterministic, offline source-to-import plan. The artifact contains
+// no credentials and performs no network or database I/O; an executor must verify
+// and advance its manifest after each create-only batch.
+export function planChatImport(fixture, { sourceDigest, batchSize = 100 } = {}) {
+  const counts = reconcile(fixture);
+  if (typeof sourceDigest !== 'string' || !/^[a-f0-9]{64}$/.test(sourceDigest) || !Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 200) fail();
+  const ordered = name => [...fixture[name]].sort((a, b) => a.id - b.id);
+  const rows = names.flatMap(collection => ordered(collection).map(row => ({ collection, id: String(row.id), source: row })));
+  const contract = projectionDigest({ version: 1, collections: names, mapping: MAPPING });
+  return { kind: 'unifind.chat-import-plan', version: 1, contract, sourceDigest,
+    manifest: createProjectionManifest({ projection: 'chat-import-v1', contract, source: sourceDigest, batchSize,
+      totals: { sourceRows: rows.length, writtenRows: rows.length } }), rows };
 }
 
 async function main(args) {
