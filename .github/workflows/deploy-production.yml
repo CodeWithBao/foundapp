@@ -77,6 +77,12 @@ jobs:
           cache: npm
       - name: Install pinned deployment tooling
         run: npm ci
+      - name: Deploy exact-SHA PostgreSQL Worker
+        run: |
+          set -euo pipefail
+          npx --no-install wrangler deploy --config worker/wrangler.production.jsonc \
+            --var "UNIFIND_BUSINESS_READY:true" \
+            --var "UNIFIND_RELEASE_SHA:$SOURCE_SHA"
       - name: Prepare isolated empty artifact directory
         run: |
           set -euo pipefail

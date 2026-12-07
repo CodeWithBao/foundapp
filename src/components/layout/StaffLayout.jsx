@@ -42,12 +42,12 @@ const menuItems = [
 
 function SidebarContent({ onClose, user, handleLogout }) {
   const location = useLocation();
-  const [unreadTicketCount, setUnreadTicketCount] = useState(() => ticketService.getUnreadCountForStaff());
+  const [unreadTicketCount, setUnreadTicketCount] = useState(0);
 
   useEffect(() => {
-    const unsubscribe = ticketService.subscribe(() => {
-      setUnreadTicketCount(ticketService.getUnreadCountForStaff());
-    });
+    const refresh = () => ticketService.getUnreadCountForStaff().then(setUnreadTicketCount).catch(() => {});
+    refresh();
+    const unsubscribe = ticketService.subscribe(refresh);
     return () => unsubscribe();
   }, []);
 

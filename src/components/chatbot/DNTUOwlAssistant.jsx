@@ -220,10 +220,11 @@ export default function DNTUOwlAssistant() {
 
   // Đồng bộ ticket đang mở của user
   useEffect(() => {
-    const existing = ticketService.getUserActiveTicket(user?.id || 'guest');
-    if (existing) {
-      setActiveTicket(existing);
-    }
+    let mounted = true;
+    ticketService.getUserActiveTicket(user?.id || 'guest').then(existing => {
+      if (mounted && existing) setActiveTicket(existing);
+    }).catch(() => {});
+    return () => { mounted = false; };
   }, [user?.id]);
 
   // Lắng nghe realtime phản hồi từ Staff qua ticketService
@@ -231,7 +232,7 @@ export default function DNTUOwlAssistant() {
     const unsubscribe = ticketService.subscribe((detail) => {
       if (!activeTicket) return;
       if (detail.ticketId === activeTicket.id) {
-        const fresh = ticketService.getTicketById(activeTicket.id);
+        ticketService.getTicketById(activeTicket.id).then(fresh => {
         if (fresh) {
           setActiveTicket(fresh);
           const lastMsg = fresh.messages?.[fresh.messages.length - 1];
@@ -255,6 +256,7 @@ export default function DNTUOwlAssistant() {
             ticketService.markAsRead(fresh.id, 'user');
           }
         }
+        });
       }
     });
 
@@ -263,7 +265,7 @@ export default function DNTUOwlAssistant() {
 
   const handleEndTicketSession = () => {
     if (!activeTicket) return;
-    ticketService.updateStatus(activeTicket.id, 'RESOLVED');
+    void ticketService.updateStatus(activeTicket.id, 'RESOLVED');
     setMessages((prev) => [
       ...prev,
       {
@@ -458,13 +460,13 @@ export default function DNTUOwlAssistant() {
   };
 
   // Chat với nhân viên - Tự động tạo Ticket cho Admin
-  const handleSelectSupportTopic = (topic) => {
+  const handleSelectSupportTopic = async (topic) => {
     setActiveTab('chat');
     const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
     const topicLabel = topic.label || topic.title || 'Hỗ trợ trực tiếp từ nhân viên';
 
     // Tạo ticket gửi Nhân viên (Staff)
-    const newTicket = ticketService.createTicket({
+    const newTicket = await ticketService.createTicket({
       userId: user?.id || 'guest',
       userName: user?.name || (user?.id ? 'Sinh viên DNTU' : 'Khách vãng lai'),
       userEmail: user?.email || '',
@@ -527,7 +529,7 @@ export default function DNTUOwlAssistant() {
     // Tự động đẩy tin nhắn vào Ticket của Admin để hiển thị realtime
     if (activeTicket) {
       setMascotState('staff');
-      ticketService.addMessage(activeTicket.id, {
+      void ticketService.addMessage(activeTicket.id, {
         sender: 'user',
         senderName: user?.name || 'Sinh viên',
         text: currentAttachedImage ? `${text} [Đính kèm ảnh: ${currentAttachedImage.name}]` : text,

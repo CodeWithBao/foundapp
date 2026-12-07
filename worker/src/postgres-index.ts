@@ -10,6 +10,8 @@ import { handlePostgresAdmin } from './controllers/postgres-admin.ts';
 import { handlePostgresReports } from './controllers/postgres-reports.ts';
 import { handlePostgresMatching } from './controllers/postgres-matching.ts';
 import { handlePostgresSavedItems } from './controllers/postgres-saved-items.ts';
+import { handlePostgresTickets } from './controllers/postgres-tickets.ts';
+import { handlePostgresInsights } from './controllers/postgres-insights.ts';
 import { handlePostgresChatbot } from './controllers/postgres-chatbot.ts';
 import { withPostgres, type HyperdriveBinding } from './repositories/postgres.ts';
 
@@ -51,18 +53,21 @@ export default {
     }
     if (request.method === 'GET' && url.pathname === '/health/db') {
       const database = await databaseHealth(env);
-      return response({ status: database ? 'ok' : 'degraded', liveness: true, database, business_ready: businessReady(env), ready: database && businessReady(env), release_sha: env.UNIFIND_RELEASE_SHA ?? null }, database ? 200 : 503);
+      return response({ status: database ? 'ok' : 'degraded', service: 'unifind-api', db: database ? 'ok' : 'unavailable', liveness: true, database, business_ready: businessReady(env), ready: database && businessReady(env), release_sha: env.UNIFIND_RELEASE_SHA ?? null }, database ? 200 : 503);
     }
     if (request.method === 'GET' && (url.pathname === '/health' || url.pathname === '/api/health')) {
       const database = await databaseHealth(env);
       const ready = database && businessReady(env);
-      return response({ status: ready ? 'ok' : 'degraded', liveness: true, database, business_ready: businessReady(env), ready, storage: 'hyperdrive', release_sha: env.UNIFIND_RELEASE_SHA ?? null }, ready ? 200 : 503);
+      return response({ status: ready ? 'ok' : 'degraded', service: 'unifind-api', db: database ? 'ok' : 'unavailable', liveness: true, database, business_ready: businessReady(env), ready, storage: 'hyperdrive', release_sha: env.UNIFIND_RELEASE_SHA ?? null }, ready ? 200 : 503);
+    }
+    if (url.pathname === '/api/v1/statistics' || url.pathname === '/api/v1/statistics/heartbeat') {
+      return (await withPostgres(env.HYPERDRIVE, db => handlePostgresInsights(request, url.pathname, db))) ?? response({ error: 'NOT_FOUND' }, 404);
     }
     if (!businessReady(env)) return response({ error: 'BUSINESS_NOT_READY', message: 'Business backend chưa được mở.' }, 503);
     if (url.pathname === '/api/v1/chatbot/status' || url.pathname === '/api/v1/chatbot/message') {
       return (await handlePostgresChatbot(request, url.pathname, env)) ?? response({ error: 'NOT_FOUND' }, 404);
     }
-    if (url.pathname.startsWith('/api/v1/auth/') || url.pathname.startsWith('/api/v1/categories') || url.pathname.startsWith('/api/v1/locations') || url.pathname === '/api/v1/users' || url.pathname === '/api/v1/users/profile' || url.pathname === '/api/v1/items' || url.pathname.startsWith('/api/v1/items/') || url.pathname === '/api/v1/chats' || url.pathname.startsWith('/api/v1/chats/') || url.pathname === '/api/v1/uploads' || url.pathname.startsWith('/api/v1/uploads/') || url.pathname === '/api/v1/notifications' || url.pathname === '/api/v1/notifications/read-all' || url.pathname.startsWith('/api/v1/notifications/') || url.pathname === '/api/v1/claims' || url.pathname.startsWith('/api/v1/claims/') || url.pathname.startsWith('/api/v1/admin/') || url.pathname === '/api/v1/reports' || url.pathname.startsWith('/api/v1/admin/reports') || url.pathname === '/api/v1/matches/user' || url.pathname.startsWith('/api/v1/matches/item/') || url.pathname === '/api/v1/saved-items' || url.pathname.startsWith('/api/v1/saved-items/')) {
+    if (url.pathname.startsWith('/api/v1/auth/') || url.pathname.startsWith('/api/v1/categories') || url.pathname.startsWith('/api/v1/locations') || url.pathname === '/api/v1/users' || url.pathname === '/api/v1/users/profile' || url.pathname === '/api/v1/items' || url.pathname.startsWith('/api/v1/items/') || url.pathname === '/api/v1/chats' || url.pathname.startsWith('/api/v1/chats/') || url.pathname === '/api/v1/uploads' || url.pathname.startsWith('/api/v1/uploads/') || url.pathname === '/api/v1/notifications' || url.pathname === '/api/v1/notifications/read-all' || url.pathname.startsWith('/api/v1/notifications/') || url.pathname === '/api/v1/claims' || url.pathname.startsWith('/api/v1/claims/') || url.pathname.startsWith('/api/v1/admin/') || url.pathname === '/api/v1/reports' || url.pathname.startsWith('/api/v1/admin/reports') || url.pathname === '/api/v1/matches/user' || url.pathname.startsWith('/api/v1/matches/item/') || url.pathname === '/api/v1/saved-items' || url.pathname.startsWith('/api/v1/saved-items/') || url.pathname === '/api/v1/tickets' || url.pathname.startsWith('/api/v1/tickets/')) {
       return (await withPostgres(env.HYPERDRIVE, async db =>
         await handlePostgresAuth(request, url.pathname, db, env)
           ?? await handlePostgresCatalog(request, url.pathname, db, env)
@@ -75,7 +80,8 @@ export default {
           ?? await handlePostgresAdmin(request, url.pathname, db, env)
           ?? await handlePostgresReports(request, url.pathname, db, env)
           ?? await handlePostgresMatching(request, url.pathname, db, env)
-          ?? await handlePostgresSavedItems(request, url.pathname, db, env)))
+          ?? await handlePostgresSavedItems(request, url.pathname, db, env)
+          ?? await handlePostgresTickets(request, url.pathname, db, env)))
         ?? response({ error: 'NOT_FOUND' }, 404);
     }
     if (request.method !== 'GET') return response({ error: 'METHOD_NOT_ALLOWED' }, 405);

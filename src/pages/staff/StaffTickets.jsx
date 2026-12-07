@@ -44,9 +44,9 @@ export default function StaffTickets() {
   const replyInputRef = useRef(null);
 
   // Load danh sách tickets
-  const loadTickets = () => {
+  const loadTickets = async () => {
     try {
-      const data = ticketService.getTickets({
+      const data = await ticketService.getTickets({
         status: statusFilter,
         search,
       });
@@ -77,7 +77,7 @@ export default function StaffTickets() {
     const unsubscribe = ticketService.subscribe((detail) => {
       loadTickets();
       if (detail?.action === 'new_message' && detail?.ticketId === selectedTicketId) {
-        ticketService.markAsRead(selectedTicketId, 'staff');
+        void ticketService.markAsRead(selectedTicketId, 'staff');
       }
     });
 
@@ -102,7 +102,7 @@ export default function StaffTickets() {
 
   // Thống kê nhanh
   const stats = useMemo(() => {
-    const all = ticketService.getTickets();
+    const all = tickets;
     return {
       total: all.length,
       open: all.filter((t) => t.status === 'OPEN').length,
@@ -120,24 +120,25 @@ export default function StaffTickets() {
     const replyText = staffReply.trim();
     setStaffReply('');
 
-    const updated = ticketService.addMessage(selectedTicket.id, {
+    void ticketService.addMessage(selectedTicket.id, {
       sender: 'staff',
       senderName: user?.name ? `${user.name} (Nhân viên DNTU)` : 'Nhân viên Tiếp nhận DNTU',
       text: replyText,
-    });
-
-    if (updated) {
-      loadTickets();
-      toast.success('Đã gửi phản hồi đến sinh viên!');
-    }
+    }).then(updated => {
+      if (updated) {
+        void loadTickets();
+        toast.success('Đã gửi phản hồi đến sinh viên!');
+      }
+    }).catch(error => toast.error(error.message || 'Không thể gửi phản hồi.'));
   };
 
   // Thay đổi trạng thái Ticket
   const handleChangeStatus = (newStatus) => {
     if (!selectedTicket) return;
-    ticketService.updateStatus(selectedTicket.id, newStatus);
-    loadTickets();
-    toast.success(`Đã cập nhật trạng thái ticket: ${STATUS_CONFIG[newStatus]?.label || newStatus}`);
+    void ticketService.updateStatus(selectedTicket.id, newStatus).then(() => {
+      void loadTickets();
+      toast.success(`Đã cập nhật trạng thái ticket: ${STATUS_CONFIG[newStatus]?.label || newStatus}`);
+    }).catch(error => toast.error(error.message || 'Không thể cập nhật ticket.'));
   };
 
   return (
