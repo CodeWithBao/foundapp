@@ -11,7 +11,7 @@ function normalizeUser(user = {}) {
     studentId: user.studentId ?? user.student_id,
     createdAt: user.createdAt ?? user.created_at,
     avatar: user.avatar ?? user.avatar_url,
-    status: String(user.status || '').toUpperCase() === 'BANNED' ? 'blocked' : 'active',
+    status: ['BANNED', 'BLOCKED', 'SUSPENDED', 'INACTIVE'].includes(String(user.status || '').toUpperCase()) ? 'blocked' : 'active',
   };
 }
 
@@ -79,10 +79,9 @@ const userService = {
     return withFallback(
       async () => {
         // Backend uses admin route: PUT /admin/users/:id/status
-        const users = await apiClient.get('/users');
-        const userList = Array.isArray(users) ? users : users.users || [];
-        const user = userList.find(u => u.id === id);
-        const newStatus = user?.status === 'BANNED' || user?.status === 'blocked' ? 'ACTIVE' : 'BANNED';
+        const user = await apiClient.get(`/users/${id}`);
+        if (!user) throw new Error('Không tìm thấy tài khoản cần thay đổi trạng thái.');
+        const newStatus = ['BANNED', 'BLOCKED', 'SUSPENDED', 'INACTIVE'].includes(String(user.status).toUpperCase()) ? 'ACTIVE' : 'BANNED';
         return await apiClient.put(`/admin/users/${id}/status`, { status: newStatus });
       },
       async () => {
@@ -100,8 +99,11 @@ const userService = {
   async changeRole(id, newRole) {
     return withFallback(
       async () => {
-        // Backend doesn't have a dedicated role endpoint yet; use admin status endpoint
-        return await apiClient.put(`/admin/users/${id}/status`, { status: 'ACTIVE', role: newRole });
+        // Preserve the current status; changing role must not silently reactivate a blocked account.
+        const user = await apiClient.get(`/users/${id}`);
+        const status = String(user.status || '').toUpperCase();
+        if (!['ACTIVE', 'BANNED', 'SUSPENDED'].includes(status)) throw new Error('Trạng thái tài khoản không hỗ trợ đổi vai trò.');
+        return await apiClient.put(`/admin/users/${id}/status`, { status, role: newRole });
       },
       async () => {
         await delay();

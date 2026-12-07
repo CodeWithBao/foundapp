@@ -33,7 +33,46 @@ export async function handlePostgresUsers(request: Request, path: string, db: Po
     }
     if (request.method === 'GET' && path === '/api/v1/users') {
       if (actor.account.role !== 'STAFF' && actor.account.role !== 'ADMIN') throw new HttpError(403, 'FORBIDDEN', 'Bạn không có quyền xem danh sách người dùng.');
-      const rows = await db.query(`SELECT id, name, email, role, phone, student_id, avatar, avatar_url, auth_provider, status, created_at, updated_at FROM users WHERE deleted_at IS NULL ORDER BY id ASC LIMIT 100`);
+      const url = new URL(request.url);
+      const search = field(url.searchParams.get('search') ?? '', 200);
+      const role = (url.searchParams.get('role') ?? '').toUpperCase();
+      const status = (url.searchParams.get('status') ?? '').toUpperCase();
+      const page = Number(url.searchParams.get('page') ?? 1);
+      const limit = Number(url.searchParams.get('limit') ?? 100);
+      if (!Number.isSafeInteger(page) || page < 1 || page > 100000 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new HttpError(400, 'INVALID_REQUEST', 'Tham số phân trang không hợp lệ.');
+      const where = ['deleted_at IS NULL'];
+      const values: unknown[] = [];
+      if (role && role !== 'ALL') {
+        if (!['USER', 'STAFF', 'ADMIN'].includes(role)) throw new HttpError(400, 'INVALID_REQUEST', 'Vai trò không hợp lệ.');
+        values.push(role); where.push(`role = ${values.length}`);
+      }
+      if (status && status !== 'ALL') {
+        if (!['ACTIVE', 'BANNED', 'SUSPENDED', 'INACTIVE'].includes(status)) throw new HttpError(400, 'INVALID_REQUEST', 'Trạng thái không hợp lệ.');
+        values.push(status); where.push(`status = ${values.length}`);
+      }
+      if (search) {
+        values.push(`%${search}%`); const p = '
+    }
+    if (request.method === 'PUT' && path === '/api/v1/users/profile') {
+      const body = await jsonObject(request);
+      const updated = await updateProfile(db, actor.account.id, {
+        name: body.name === undefined ? undefined : field(body.name, 100, true),
+        phone: body.phone === undefined ? undefined : field(body.phone, 20),
+        studentId: body.student_id === undefined ? undefined : field(body.student_id, 50),
+      });
+      if (!updated) throw new HttpError(401, 'INVALID_SESSION', 'Tài khoản không còn hoạt động.');
+      return success(publicAccount(updated));
+    }
+    throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'Phương thức không được hỗ trợ.');
+  } catch (error) {
+    if (error instanceof HttpError) return failure(error);
+    throw error;
+  }
+}
+ + values.length;
+        where.push(`(name ILIKE ${p} OR email ILIKE ${p} OR student_id ILIKE ${p})`);
+      }
+      const rows = await db.query(`SELECT id, name, email, role, phone, student_id, avatar, avatar_url, auth_provider, status, created_at, updated_at FROM users WHERE ${where.join(' AND ')} ORDER BY id ASC LIMIT ${values.length + 1} OFFSET ${values.length + 2}`, [...values, limit, (page - 1) * limit]);
       return success(rows.rows);
     }
     if (request.method === 'PUT' && path === '/api/v1/users/profile') {

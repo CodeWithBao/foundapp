@@ -1,4 +1,4 @@
-import { Client } from 'pg';
+import { Client, types as pgTypes } from 'pg';
 
 export interface HyperdriveBinding {
   connectionString: string;
@@ -23,7 +23,22 @@ type ClientFactory = (config: {
   query_timeout: number;
 }) => PostgresClient;
 
-const defaultClientFactory: ClientFactory = config => new Client(config) as unknown as PostgresClient;
+// PostgreSQL INT8 is returned as a string by pg. Domain IDs and epoch values
+// must be safe JS numbers for strict ownership, RBAC and session comparisons.
+// Scope this parser to the Worker client; never silently round an unsafe ID.
+function parseSafeInt8(value: string) {
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed)) throw new RangeError('PostgreSQL integer outside safe range');
+  return parsed;
+}
+const defaultClientFactory: ClientFactory = config => new Client({
+  ...config,
+  types: {
+    getTypeParser: (oid: number, format?: 'text' | 'binary') =>
+      format === 'binary' ? pgTypes.getTypeParser(oid, 'binary')
+        : oid === 20 ? parseSafeInt8 : pgTypes.getTypeParser(oid, 'text'),
+  },
+}) as unknown as PostgresClient;
 
 export class PostgresDatabase {
   constructor(
