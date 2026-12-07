@@ -58,6 +58,10 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.UNIFIND_PRODUCTION_CLOUDFLARE_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.UNIFIND_CLOUDFLARE_ACCOUNT_ID }}
       PRODUCTION_URL: https://unifind-dntu.pages.dev/
+      GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+      VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+      GEMINI_API_KEY: ${{ secrets.UNIFIND_PRODUCTION_GEMINI_API_KEY }}
     steps:
       - name: Check out exact candidate without credentials
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -70,6 +74,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test -n "$CLOUDFLARE_API_TOKEN" || { echo 'Production credential is unavailable.'; exit 1; }
           test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo 'UNIFIND_CLOUDFLARE_ACCOUNT_ID is unavailable.'; exit 1; }
+          test -n "$GEMINI_API_KEY" || { echo 'Production Gemini credential is unavailable.'; exit 1; }
+          test -n "$GEMINI_MODEL" || { echo 'Production Gemini model is unavailable.'; exit 1; }
+          test "$GOOGLE_CLIENT_ID" = "$VITE_GOOGLE_CLIENT_ID" || { echo 'Google OAuth IDs are not synchronized.'; exit 1; }
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -96,6 +103,27 @@ jobs:
           test ! -e dist
           node scripts/production/release.mjs validate "$RUNNER_TEMP/foundapp-release-artifact" "$SOURCE_SHA"
           node scripts/production/cloudflare.mjs preflight
+          curl --fail --silent --show-error --max-time 20 \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/unifind-dntu" \
+            | jq -e '.success == true and .result.deployment_configs.production.services.UNIFIND_API.service == "unifind-api-production"' >/dev/null \
+            || { echo 'Production Pages UNIFIND_API service binding missing or incorrect'; exit 1; }
+          [[ "$GOOGLE_CLIENT_ID" =~ ^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$ ]] || { echo 'Google OAuth client ID missing or invalid'; exit 1; }
+          [[ "$GOOGLE_CLIENT_ID" != *-demo.apps.googleusercontent.com ]] || exit 1
+          [[ "$GEMINI_MODEL" =~ ^gemini-[a-z0-9][a-z0-9._-]{0,72}$ ]] || { echo 'Gemini model missing or invalid'; exit 1; }
+          grep -R -F -q -- "$GOOGLE_CLIENT_ID" "$RUNNER_TEMP/foundapp-release-artifact/assets" || { echo 'Google OAuth ID differs from the frontend artifact'; exit 1; }
+      - name: Configure production Gemini secret
+        run: |
+          set -euo pipefail
+          printf '%s' "$GEMINI_API_KEY" | npx --no-install wrangler secret put GEMINI_API_KEY --config worker/wrangler.production.jsonc
+      - name: Deploy exact-SHA PostgreSQL Worker
+        run: |
+          set -euo pipefail
+          npx --no-install wrangler deploy --config worker/wrangler.production.jsonc \
+            --keep-vars --var "GOOGLE_CLIENT_ID:$GOOGLE_CLIENT_ID" \
+            --var "GEMINI_MODEL:$GEMINI_MODEL" \
+            --var "UNIFIND_BUSINESS_READY:true" \
+            --var "UNIFIND_RELEASE_SHA:$SOURCE_SHA"
       - name: Deploy the validated artifact once
         id: pages
         run: |
@@ -106,6 +134,12 @@ jobs:
           echo "deployment_url=$(jq -er '.deploymentUrl' deployment.json)" >> "$GITHUB_OUTPUT"
       - name: Verify deployment and production health
         run: node scripts/production/cloudflare.mjs verify "$SOURCE_SHA" "${{ steps.pages.outputs.deployment_id }}" "${{ steps.pages.outputs.deployment_url }}"
+      - name: Verify live Gemini response (not fallback)
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 30 -H 'Content-Type: application/json' \
+            --data '{"message":"Tôi làm mất thẻ sinh viên, cần làm gì?"}' "${PRODUCTION_URL%/}/api/v1/chatbot/message" \
+            | jq -e '.success == true and .data.source == "gemini" and (.data.reply | type == "string" and length > 0)' >/dev/null
       - name: Create release attestation
         run: |
           set -euo pipefail

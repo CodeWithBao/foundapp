@@ -1,0 +1,42 @@
+import { HttpError, failure, jsonObject, success } from '../http.ts';
+import { PostgresDatabase } from '../repositories/postgres.ts';
+import { authRequestBody, changePasswordPostgres, googlePostgres, issuePostgresToken, loginPostgres, registerPostgres, verifyPostgresToken, type PostgresAuthEnv } from '../services/postgres-auth.ts';
+
+function bearer(request: Request) {
+  const value = request.headers.get('authorization') ?? '';
+  if (!value.startsWith('Bearer ')) throw new HttpError(401, 'INVALID_SESSION', 'Thiếu phiên đăng nhập.');
+  return value.slice(7).trim();
+}
+
+export async function handlePostgresAuth(request: Request, path: string, db: PostgresDatabase, env: PostgresAuthEnv) {
+  if (!path.startsWith('/api/v1/auth/')) return undefined;
+  try {
+    if (request.method === 'POST' && path === '/api/v1/auth/login') {
+      const body = await authRequestBody(request);
+      return success(await loginPostgres(db, env, String(body.email ?? '').trim(), String(body.password ?? '')));
+    }
+    if (request.method === 'POST' && path === '/api/v1/auth/register') return success(await registerPostgres(db, env, await authRequestBody(request)), 201);
+    if (request.method === 'POST' && path === '/api/v1/auth/google') {
+      const body = await authRequestBody(request);
+      return success(await googlePostgres(db, env, String(body.credential ?? body.id_token ?? '')));
+    }
+    if (request.method === 'POST' && path === '/api/v1/auth/refresh') {
+      const identity = await verifyPostgresToken(db, bearer(request), env);
+      return success({ token: await issuePostgresToken(identity.account, env), user: identity.account });
+    }
+    if (request.method === 'POST' && path === '/api/v1/auth/logout') return success(null);
+    if (request.method === 'GET' && path === '/api/v1/auth/me') {
+      const identity = await verifyPostgresToken(db, bearer(request), env);
+      return success(identity.account);
+    }
+    if (request.method === 'POST' && path === '/api/v1/auth/change-password') {
+      const identity = await verifyPostgresToken(db, bearer(request), env);
+      await changePasswordPostgres(db, env, identity, await jsonObject(request));
+      return success(null);
+    }
+    return undefined;
+  } catch (error) {
+    if (error instanceof HttpError) return failure(error);
+    throw error;
+  }
+}

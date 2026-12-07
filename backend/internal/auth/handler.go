@@ -68,6 +68,10 @@ func (h *AuthHandler) GoogleLogin(c *gin.Context) {
 
 	res, err := h.authService.GoogleLogin(c.Request.Context(), token)
 	if err != nil {
+		if errors.Is(err, ErrAdminPasswordRequired) {
+			response.Error(c, http.StatusForbidden, "ADMIN_PASSWORD_REQUIRED")
+			return
+		}
 		if errors.Is(err, ErrAccountAlreadyExists) || err.Error() == "ACCOUNT_ALREADY_EXISTS" {
 			c.JSON(http.StatusConflict, gin.H{
 				"success": false,

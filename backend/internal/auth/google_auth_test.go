@@ -253,7 +253,26 @@ func TestGoogleAuth_LocalEmailConflict_Returns409(t *testing.T) {
 	}
 }
 
-// 6. TestGoogleAuth_BannedAccount_Blocked
+// 6. TestGoogleAuth_AdminAccount_RequiresPassword
+func TestGoogleAuth_AdminAccount_RequiresPassword(t *testing.T) {
+	repo := NewMockUserRepository()
+	sub := "sub-admin-555"
+	admin := &models.User{
+		Name: "Admin", Email: "admin@gmail.com", GoogleSub: &sub,
+		AuthProvider: "GOOGLE", Role: models.RoleAdmin, Status: "ACTIVE",
+	}
+	_ = repo.Create(admin)
+	verifier := &MockGoogleVerifier{PayloadFunc: func(context.Context, string, string) (*googleauth.GoogleTokenPayload, error) {
+		return &googleauth.GoogleTokenPayload{Sub: sub, Email: admin.Email, EmailVerified: true}, nil
+	}}
+	_, svc := setupTestApp(repo, verifier)
+	_, err := svc.GoogleLogin(context.Background(), "admin_token")
+	if !errors.Is(err, auth.ErrAdminPasswordRequired) {
+		t.Fatalf("Expected admin password guard, got: %v", err)
+	}
+}
+
+// 7. TestGoogleAuth_BannedAccount_Blocked
 func TestGoogleAuth_BannedAccount_Blocked(t *testing.T) {
 	repo := NewMockUserRepository()
 	sub := "sub-banned-666"

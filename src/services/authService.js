@@ -1,7 +1,7 @@
 import { STORAGE_KEYS } from '../constants';
 import storageService from './storageService';
 import apiClient, { withFallback } from './apiClient';
-import { beginAuthAttempt, clearSession, isLatestAuthAttempt, normalizeUser, persistSession, readSession } from './authSession';
+import { beginAuthAttempt, clearSession, getSessionToken, isLatestAuthAttempt, normalizeUser, persistSession, readSession } from './authSession';
 
 const delay = (ms = 300) => new Promise(r => setTimeout(r, ms));
 
@@ -97,8 +97,23 @@ const authService = {
     }
   },
 
-  getCurrentUser() {
-    return readSession();
+  async getCurrentUser() {
+    const cached = readSession();
+    const token = getSessionToken();
+    if (!token) return cached;
+    try {
+      const data = await apiClient.get('/auth/me');
+      const user = normalizeUser(data.user || data);
+      const remember = Boolean(localStorage.getItem('token'));
+      persistSession({ token, user }, remember, beginAuthAttempt());
+      return user;
+    } catch (error) {
+      if (error.status === 401) {
+        clearSession();
+        return null;
+      }
+      throw error;
+    }
   },
 
   async updateProfile(userId, data) {

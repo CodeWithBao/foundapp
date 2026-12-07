@@ -1,0 +1,119 @@
+import { hash } from 'bcryptjs';
+import { HttpError, failure, field, identifier, jsonObject, success } from '../http.ts';
+import { PostgresDatabase } from '../repositories/postgres.ts';
+import { verifyPostgresToken, type PostgresAuthEnv } from '../services/postgres-auth.ts';
+
+async function admin(request: Request, db: PostgresDatabase, env: PostgresAuthEnv) {
+  const header = request.headers.get('authorization') ?? '';
+  if (!header.startsWith('Bearer ')) throw new HttpError(401, 'INVALID_SESSION', 'Thiếu phiên đăng nhập.');
+  const identity = await verifyPostgresToken(db, header.slice(7).trim(), env);
+  if (identity.account.role !== 'ADMIN') throw new HttpError(403, 'FORBIDDEN', 'Chỉ ADMIN được thực hiện thao tác này.');
+  return identity;
+}
+
+async function audit(db: PostgresDatabase, userId: number, accountName: string, action: string, entity: string, entityId: number, description: string) {
+  await db.query('INSERT INTO audit_logs (user_id, user_name, action, entity, entity_id, description, created_at) VALUES ($1, $2, $3, $4, $5, $6, NOW())', [userId, accountName, action, entity, entityId, description]);
+}
+
+export async function handlePostgresAdmin(request: Request, path: string, db: PostgresDatabase, env: PostgresAuthEnv) {
+  if (!path.startsWith('/api/v1/admin/')) return undefined;
+  try {
+    const current = await admin(request, db, env);
+    if (request.method === 'GET' && path === '/api/v1/admin/stats') {
+      const [users, lost, found, returned, claims, pending] = await Promise.all([
+        db.query('SELECT COUNT(*)::int AS total_users FROM users WHERE deleted_at IS NULL'),
+        db.query("SELECT COUNT(*)::int AS total_lost_items FROM items WHERE type = 'LOST' AND deleted_at IS NULL"),
+        db.query("SELECT COUNT(*)::int AS total_found_items FROM items WHERE type = 'FOUND' AND deleted_at IS NULL"),
+        db.query("SELECT COUNT(*)::int AS total_returned_items FROM items WHERE status = 'RETURNED' AND deleted_at IS NULL"),
+        db.query('SELECT COUNT(*)::int AS total_claims FROM claims WHERE deleted_at IS NULL'),
+        db.query("SELECT COUNT(*)::int AS total_pending_claims FROM claims WHERE status = 'PENDING' AND deleted_at IS NULL"),
+      ]);
+      return success({ ...users.rows[0], ...lost.rows[0], ...found.rows[0], ...returned.rows[0], ...claims.rows[0], ...pending.rows[0] });
+    }
+    if (request.method === 'GET' && path === '/api/v1/admin/stats/monthly') {
+      const rows = await db.query(`WITH months AS (
+        SELECT date_trunc('month', CURRENT_DATE) - (n * INTERVAL '1 month') AS month_start
+        FROM generate_series(0, 11) AS n
+      ) SELECT to_char(month_start, '"T"MM') AS month,
+        COUNT(i.id) FILTER (WHERE i.type = 'LOST')::int AS lost,
+        COUNT(i.id) FILTER (WHERE i.type = 'FOUND')::int AS found
+        FROM months LEFT JOIN items i ON i.created_at >= month_start AND i.created_at < month_start + INTERVAL '1 month' AND i.deleted_at IS NULL
+        GROUP BY month_start ORDER BY month_start ASC`);
+      return success(rows.rows);
+    }
+    if (path === '/api/v1/admin/settings') {
+      if (request.method === 'GET') {
+        const result = await db.query<{ setting_key: string; setting_value: unknown }>('SELECT setting_key, setting_value FROM admin_settings ORDER BY setting_key ASC');
+        const settings = Object.fromEntries(result.rows.map(row => [row.setting_key, row.setting_value]));
+        return success(settings);
+      }
+      if (request.method === 'PUT') {
+        const body = await jsonObject(request);
+        const allowed = ['systemName', 'slogan', 'contactEmail', 'supportPhone', 'storageRetentionDays', 'requireProof'];
+        const entries = Object.entries(body).filter(([key]) => allowed.includes(key));
+        if (!entries.length) throw new HttpError(400, 'INVALID_REQUEST', 'Không có cài đặt hợp lệ.');
+        await db.transaction(async tx => {
+          for (const [key, value] of entries) {
+            if (key === 'storageRetentionDays' && (!Number.isInteger(value) || Number(value) < 1 || Number(value) > 3650)) throw new HttpError(400, 'INVALID_REQUEST', 'Thời gian lưu kho không hợp lệ.');
+            if (key === 'requireProof' && typeof value !== 'boolean') throw new HttpError(400, 'INVALID_REQUEST', 'Giá trị requireProof không hợp lệ.');
+            await tx.query('INSERT INTO admin_settings (setting_key, setting_value, updated_by, updated_at) VALUES ($1, $2::jsonb, $3, NOW()) ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_by = EXCLUDED.updated_by, updated_at = NOW()', [key, JSON.stringify(value), current.account.id]);
+          }
+        });
+        return success(null);
+      }
+    }
+    if (request.method === 'GET' && path === '/api/v1/admin/users') {
+      const url = new URL(request.url);
+      const page = Math.max(1, Number(url.searchParams.get('page') ?? 1));
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 20)));
+      const search = url.searchParams.get('search')?.trim() ?? '';
+      const values: unknown[] = [];
+      const where = ['deleted_at IS NULL'];
+      if (search) { values.push(`%${search}%`); where.push(`(name ILIKE $${values.length} OR email ILIKE $${values.length} OR student_id ILIKE $${values.length})`); }
+      const count = await db.query<{ count: string }>(`SELECT COUNT(*)::text AS count FROM users WHERE ${where.join(' AND ')}`, values);
+      const offset = (page - 1) * limit;
+      const rows = await db.query(`SELECT id, name, email, role, phone, student_id, auth_provider, status, created_at, updated_at FROM users WHERE ${where.join(' AND ')} ORDER BY id ASC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, limit, offset]);
+      return success({ users: rows.rows, total: Number(count.rows[0]?.count ?? 0), page, limit });
+    }
+    if (request.method === 'GET' && path === '/api/v1/admin/audit-logs') {
+      const rows = await db.query('SELECT id, user_id, user_name, action, entity, entity_id, description, ip_address, created_at FROM audit_logs ORDER BY created_at DESC, id DESC LIMIT 500');
+      return success(rows.rows);
+    }
+    const statusMatch = path.match(/^\/api\/v1\/admin\/users\/(\d+)\/status$/);
+    if (request.method === 'PUT' && statusMatch) {
+      const targetId = identifier(statusMatch[1]);
+      const body = await jsonObject(request);
+      const status = field(body.status, 20, true).toUpperCase();
+      const role = body.role === undefined ? undefined : field(body.role, 20, true).toUpperCase();
+      if (!['ACTIVE', 'BANNED', 'SUSPENDED'].includes(status)) throw new HttpError(400, 'INVALID_REQUEST', 'Trạng thái tài khoản không hợp lệ.');
+      if (role !== undefined && !['USER', 'STAFF', 'ADMIN'].includes(role)) throw new HttpError(400, 'INVALID_REQUEST', 'Vai trò tài khoản không hợp lệ.');
+      await db.transaction(async tx => {
+        const target = await tx.query<{ id: number; name: string; role: string; status: string }>('SELECT id, name, role, status FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [targetId]);
+        if (!target.rows[0]) throw new HttpError(404, 'USER_NOT_FOUND', 'Không tìm thấy tài khoản.');
+        const nextRole = role ?? target.rows[0].role;
+        if (targetId === current.account.id && (nextRole !== 'ADMIN' || status !== 'ACTIVE')) throw new HttpError(409, 'SELF_ADMIN_PROTECTED', 'Không thể tự hạ quyền hoặc khóa tài khoản quản trị hiện tại.');
+        if (target.rows[0].role === 'ADMIN' && (nextRole !== 'ADMIN' || status !== 'ACTIVE')) {
+          const count = await tx.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM users WHERE role = \'ADMIN\' AND status = \'ACTIVE\' AND deleted_at IS NULL');
+          if (Number(count.rows[0]?.count ?? 0) <= 1) throw new HttpError(409, 'LAST_ADMIN_PROTECTED', 'Không thể hạ quyền hoặc khóa quản trị viên cuối cùng.');
+        }
+        await tx.query('UPDATE users SET status = $1, role = COALESCE($2, role), auth_revoked_at = EXTRACT(EPOCH FROM NOW())::bigint, updated_at = NOW() WHERE id = $3', [status, role ?? null, targetId]);
+        await audit(tx, current.account.id, current.account.name, 'UPDATE_STATUS', 'USER', targetId, `status=${status}`);
+      });
+      return success(null);
+    }
+    const resetMatch = path.match(/^\/api\/v1\/admin\/users\/(\d+)\/reset-password$/);
+    if (request.method === 'PUT' && resetMatch) {
+      const targetId = identifier(resetMatch[1]);
+      const password = '123456';
+      const passwordHash = await hash(password, 10);
+      const updated = await db.query('UPDATE users SET password_hash = $1, auth_provider = \'LOCAL\', auth_revoked_at = EXTRACT(EPOCH FROM NOW())::bigint, updated_at = NOW() WHERE id = $2 AND deleted_at IS NULL', [passwordHash, targetId]);
+      if (!updated.rowCount) throw new HttpError(404, 'USER_NOT_FOUND', 'Không tìm thấy tài khoản.');
+      await audit(db, current.account.id, current.account.name, 'RESET_PASSWORD', 'USER', targetId, 'Administrator reset password');
+      return success(null);
+    }
+    throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'Phương thức không được hỗ trợ.');
+  } catch (error) {
+    if (error instanceof HttpError) return failure(error);
+    throw error;
+  }
+}

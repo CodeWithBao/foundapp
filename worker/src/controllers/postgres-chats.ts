@@ -1,0 +1,151 @@
+import { HttpError, failure, field, identifier, jsonObject, success } from '../http.ts';
+import { PostgresDatabase } from '../repositories/postgres.ts';
+import { verifyPostgresToken, type PostgresAuthEnv, type PostgresIdentity } from '../services/postgres-auth.ts';
+
+const base = '/api/v1/chats';
+
+async function actor(request: Request, db: PostgresDatabase, env: PostgresAuthEnv): Promise<PostgresIdentity> {
+  const header = request.headers.get('authorization') ?? '';
+  if (!header.startsWith('Bearer ')) throw new HttpError(401, 'INVALID_SESSION', 'Thiếu phiên đăng nhập.');
+  return verifyPostgresToken(db, header.slice(7).trim(), env);
+}
+
+function messageDigest(body: Record<string, unknown>) {
+  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([
+    body.text ?? '', body.image_url ?? '', body.reply_to_id ?? null, body.forward_source_id ?? body.forward_message_id ?? null,
+  ]))).then(bytes => Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, '0')).join(''));
+}
+
+function messageColumns(alias = 'm') {
+  return `${alias}.id, ${alias}.conversation_id, ${alias}.sender_id, ${alias}.client_message_id, ${alias}.reply_to_id,
+    ${alias}.forward_source_id, ${alias}.recalled_at, ${alias}.text, ${alias}.image_url, ${alias}.read_at, ${alias}.created_at, ${alias}.updated_at`;
+}
+
+async function conversation(db: PostgresDatabase, id: number, userId: number, limit = 100, before: number | null = null) {
+  const result = await db.query(`SELECT c.id, c.item_id, c.participant_a, c.participant_b, c.blocked_by_a, c.blocked_by_b,
+    c.archived_by_a, c.archived_by_b, c.pinned_by_a, c.pinned_by_b, c.manual_unread_by_a, c.manual_unread_by_b,
+    c.last_message_at, c.created_at, c.updated_at, i.title AS item_title
+    FROM chat_conversations c JOIN items i ON i.id = c.item_id
+    WHERE c.id = $1 AND (c.participant_a = $2 OR c.participant_b = $2)`, [id, userId]);
+  const row = result.rows[0] as Record<string, any> | undefined;
+  if (!row) throw new HttpError(404, 'CONVERSATION_NOT_FOUND', 'Cuộc trò chuyện không tồn tại.');
+  const values: unknown[] = [id, limit];
+  const cursorClause = before === null ? '' : ' AND id < $3';
+  if (before !== null) values.push(before);
+  const messages = await db.query(`SELECT ${messageColumns()} FROM chat_messages WHERE conversation_id = $1${cursorClause} ORDER BY id DESC LIMIT $2`, values);
+  return { ...row, messages: messages.rows.reverse(), next_before: messages.rows.length === limit ? messages.rows[0]?.id ?? null : null };
+}
+
+async function assertParticipant(db: PostgresDatabase, id: number, userId: number) {
+  const result = await db.query<{ id: number; participant_a: number; participant_b: number; blocked_by_a: boolean; blocked_by_b: boolean }>('SELECT id, participant_a, participant_b, blocked_by_a, blocked_by_b FROM chat_conversations WHERE id = $1 AND (participant_a = $2 OR participant_b = $2)', [id, userId]);
+  if (!result.rows[0]) throw new HttpError(404, 'CONVERSATION_NOT_FOUND', 'Cuộc trò chuyện không tồn tại.');
+  return result.rows[0];
+}
+
+export async function handlePostgresChats(request: Request, path: string, db: PostgresDatabase, env: PostgresAuthEnv) {
+  if (path !== base && !path.startsWith(`${base}/`)) return undefined;
+  try {
+    const current = await actor(request, db, env);
+    if (path === base && request.method === 'GET') {
+      const url = new URL(request.url);
+      const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 50), 1), 100);
+      const page = Math.max(Number(url.searchParams.get('page') ?? 1), 1);
+      const archived = url.searchParams.get('archived') === 'true';
+      const offset = (page - 1) * limit;
+      const rows = await db.query(`SELECT c.id, c.item_id, c.participant_a, c.participant_b, c.blocked_by_a, c.blocked_by_b,
+        CASE WHEN c.participant_a = $1 THEN c.archived_by_a ELSE c.archived_by_b END AS archived,
+        CASE WHEN c.participant_a = $1 THEN c.pinned_by_a ELSE c.pinned_by_b END AS pinned,
+        CASE WHEN c.participant_a = $1 THEN c.manual_unread_by_a ELSE c.manual_unread_by_b END AS manual_unread,
+        c.last_message_at, c.created_at, c.updated_at, i.title AS item_title,
+        (SELECT COUNT(*)::int FROM chat_messages m WHERE m.conversation_id = c.id AND m.sender_id <> $1 AND m.read_at IS NULL) AS unread_count,
+        (SELECT row_to_json(last_message) FROM (SELECT ${messageColumns('lm')} FROM chat_messages lm WHERE lm.conversation_id = c.id ORDER BY lm.id DESC LIMIT 1) last_message) AS last_message
+        FROM chat_conversations c JOIN items i ON i.id = c.item_id
+        WHERE (c.participant_a = $1 OR c.participant_b = $1)
+          AND (CASE WHEN c.participant_a = $1 THEN c.deleted_by_a_at IS NULL ELSE c.deleted_by_b_at IS NULL END)
+          AND (CASE WHEN c.participant_a = $1 THEN c.archived_by_a ELSE c.archived_by_b END) = $4
+        ORDER BY (CASE WHEN c.participant_a = $1 THEN c.pinned_by_a ELSE c.pinned_by_b END) DESC, c.last_message_at DESC NULLS LAST, c.updated_at DESC
+        LIMIT $2 OFFSET $3`, [current.account.id, limit, offset, archived]);
+      return success(rows.rows);
+    }
+    if (path === base && request.method === 'POST') {
+      const body = await jsonObject(request);
+      const itemId = identifier(String(body.item_id));
+      const recipientId = identifier(String(body.recipient_id));
+      if (recipientId === current.account.id) throw new HttpError(400, 'INVALID_REQUEST', 'Không thể tự tạo cuộc trò chuyện.');
+      const item = await db.query('SELECT user_id FROM items WHERE id = $1 AND deleted_at IS NULL', [itemId]);
+      if (!item.rows[0]) throw new HttpError(404, 'ITEM_NOT_FOUND', 'Vật phẩm không tồn tại.');
+      const a = Math.min(current.account.id, recipientId); const b = Math.max(current.account.id, recipientId);
+      const result = await db.query<{ id: number }>(`INSERT INTO chat_conversations (item_id, participant_a, participant_b, created_at, updated_at) VALUES ($1, $2, $3, NOW(), NOW()) ON CONFLICT (item_id, participant_a, participant_b) DO UPDATE SET updated_at = chat_conversations.updated_at RETURNING id`, [itemId, a, b]);
+      return success(await conversation(db, result.rows[0].id, current.account.id));
+    }
+    const detail = new RegExp(`^${base}/(\\d+)$`).exec(path);
+    if (detail) {
+      const id = identifier(detail[1]);
+      if (request.method === 'GET') {
+        const url = new URL(request.url);
+        const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 100), 1), 100);
+        const beforeRaw = url.searchParams.get('before');
+        const before = beforeRaw ? identifier(beforeRaw) : null;
+        return success(await conversation(db, id, current.account.id, limit, before));
+      }
+      if (request.method === 'DELETE') {
+        const row = await assertParticipant(db, id, current.account.id);
+        const column = row.participant_a === current.account.id ? 'deleted_by_a_at' : 'deleted_by_b_at';
+        await db.query(`UPDATE chat_conversations SET ${column} = NOW(), updated_at = NOW() WHERE id = $1`, [id]);
+        return success(null);
+      }
+    }
+    const read = new RegExp(`^${base}/(\\d+)/(read|pin|unread|block|archive)$`).exec(path);
+    if (read && request.method === 'PUT') {
+      const id = identifier(read[1]); const row = await assertParticipant(db, id, current.account.id); const body = await jsonObject(request);
+      if (read[2] === 'read') { await db.query('UPDATE chat_messages SET read_at = NOW() WHERE conversation_id = $1 AND sender_id <> $2 AND read_at IS NULL', [id, current.account.id]); return success(null); }
+      const value = body[read[2]] === true;
+      const suffix = row.participant_a === current.account.id ? '_by_a' : '_by_b';
+      const columnPrefix = read[2] === 'block' ? 'blocked' : read[2];
+      const column = `${columnPrefix}${suffix}`;
+      await db.query(`UPDATE chat_conversations SET ${column} = $1, updated_at = NOW() WHERE id = $2`, [value, id]);
+      return success(null);
+    }
+    const recall = new RegExp(`^${base}/(\\d+)/messages/(\\d+)/recall$`).exec(path);
+    if (recall && request.method === 'POST') {
+      const conversationId = identifier(recall[1]); const messageId = identifier(recall[2]);
+      await assertParticipant(db, conversationId, current.account.id);
+      const result = await db.query('UPDATE chat_messages SET recalled_at = NOW(), text = NULL, image_url = NULL, updated_at = NOW() WHERE id = $1 AND conversation_id = $2 AND sender_id = $3 AND recalled_at IS NULL RETURNING id', [messageId, conversationId, current.account.id]);
+      if (!result.rows[0]) throw new HttpError(404, 'MESSAGE_NOT_FOUND', 'Tin nhắn không tồn tại hoặc không thuộc về bạn.');
+      return success(null);
+    }
+    const forward = new RegExp(`^${base}/(\\d+)/(forward|report)$`).exec(path);
+    if (forward && request.method === 'POST') {
+      const conversationId = identifier(forward[1]); await assertParticipant(db, conversationId, current.account.id); const body = await jsonObject(request);
+      if (forward[2] === 'report') { const reason = field(body.reason, 500, true); const result = await db.query('INSERT INTO chat_reports (conversation_id, reporter_id, reason) VALUES ($1, $2, $3) RETURNING id, conversation_id, reporter_id, reason, created_at', [conversationId, current.account.id, reason]); return success(result.rows[0], 201); }
+      body.forward_source_id = body.forward_source_id ?? body.message_id;
+      return success(await sendMessage(db, conversationId, current.account.id, body), 201);
+    }
+    const messages = new RegExp(`^${base}/(\\d+)/messages$`).exec(path);
+    if (messages && request.method === 'POST') {
+      const conversationId = identifier(messages[1]); await assertParticipant(db, conversationId, current.account.id); const body = await jsonObject(request); return success(await sendMessage(db, conversationId, current.account.id, body), 201);
+    }
+    return undefined;
+  } catch (error) { if (error instanceof HttpError) return failure(error); throw error; }
+}
+
+async function sendMessage(db: PostgresDatabase, conversationId: number, senderId: number, body: Record<string, unknown>) {
+  const text = field(body.text, 5000); const image = field(body.image_url, 2000); const clientId = field(body.client_message_id, 128);
+  const replyTo = body.reply_to_id === undefined || body.reply_to_id === null || body.reply_to_id === '' ? null : identifier(String(body.reply_to_id));
+  const source = body.forward_source_id === undefined || body.forward_source_id === null || body.forward_source_id === '' ? null : identifier(String(body.forward_source_id));
+  if (!text && !image && !source) throw new HttpError(400, 'INVALID_REQUEST', 'Tin nhắn phải có nội dung hoặc ảnh.');
+  const digest = await messageDigest(body);
+  return db.transaction(async tx => {
+    const c = await tx.query<{ participant_a: number; participant_b: number; blocked_by_a: boolean; blocked_by_b: boolean }>('SELECT participant_a, participant_b, blocked_by_a, blocked_by_b FROM chat_conversations WHERE id = $1 FOR UPDATE', [conversationId]);
+    const row = c.rows[0]; if (!row || (row.participant_a !== senderId && row.participant_b !== senderId)) throw new HttpError(404, 'CONVERSATION_NOT_FOUND', 'Cuộc trò chuyện không tồn tại.');
+    const blocked = row.participant_a === senderId ? row.blocked_by_a : row.blocked_by_b; if (blocked) throw new HttpError(409, 'CONVERSATION_BLOCKED', 'Cuộc trò chuyện đã bị chặn.');
+    if (clientId) { const previous = await tx.query<{ request_digest: string; id: number }>('SELECT request_digest, id FROM chat_messages WHERE conversation_id = $1 AND sender_id = $2 AND client_message_id = $3', [conversationId, senderId, clientId]); if (previous.rows[0]) { if (previous.rows[0].request_digest && previous.rows[0].request_digest !== digest) throw new HttpError(409, 'IDEMPOTENCY_CONFLICT', 'Mã tin nhắn đã được dùng cho nội dung khác.'); return tx.query(`SELECT ${messageColumns()} FROM chat_messages WHERE id = $1`, [previous.rows[0].id]).then(result => result.rows[0]); } }
+    if (source) { const sourceRow = await tx.query('SELECT id, conversation_id, sender_id, text, image_url, recalled_at FROM chat_messages WHERE id = $1 AND recalled_at IS NULL AND (conversation_id = $2 OR EXISTS (SELECT 1 FROM chat_conversations sc WHERE sc.id = chat_messages.conversation_id AND (sc.participant_a = $3 OR sc.participant_b = $3)))', [source, conversationId, senderId]); if (!sourceRow.rows[0]) throw new HttpError(404, 'MESSAGE_NOT_FOUND', 'Tin nhắn nguồn không tồn tại.'); }
+    const result = await tx.query(`INSERT INTO chat_messages (conversation_id, sender_id, client_message_id, request_digest, reply_to_id, forward_source_id, text, image_url, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW()) RETURNING ${messageColumns()}`, [conversationId, senderId, clientId || null, digest, replyTo, source, text || null, image || null]);
+    await tx.query('UPDATE chat_conversations SET last_message_at = NOW(), updated_at = NOW() WHERE id = $1', [conversationId]);
+    await tx.query(`INSERT INTO notifications (user_id, title, message, type, related_id)
+      SELECT CASE WHEN participant_a = $2 THEN participant_b ELSE participant_a END, 'Tin nhắn mới', 'Bạn có tin nhắn mới trong cuộc trò chuyện.', 'CHAT_MESSAGE', $1
+      FROM chat_conversations WHERE id = $1`, [conversationId, senderId]);
+    return result.rows[0];
+  });
+}

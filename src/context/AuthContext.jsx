@@ -9,9 +9,15 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const u = authService.getCurrentUser();
-    if (u) setUser(u);
-    setLoading(false);
+    let mounted = true;
+    authService.getCurrentUser().then(u => {
+      if (mounted) setUser(u);
+    }).catch(() => {
+      if (mounted) setUser(null);
+    }).finally(() => {
+      if (mounted) setLoading(false);
+    });
+    return () => { mounted = false; };
   }, []);
 
   const login = useCallback(async (identifier, password, remember = false) => {

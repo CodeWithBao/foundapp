@@ -1,11 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { RotateCcw, Save, Settings, ShieldAlert, Bell, Globe } from 'lucide-react';
+import { Save, Bell, Globe } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader';
 import Button from '../../components/common/Button';
 import Input from '../../components/common/Input';
-import { ConfirmModal } from '../../components/common/Modal';
-import storageService from '../../services/storageService';
+import adminService from '../../services/adminService';
 
 export default function AdminSettings() {
   const [settings, setSettings] = useState({
@@ -17,7 +16,11 @@ export default function AdminSettings() {
     requireProof: true,
   });
 
-  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    adminService.getSettings().then(remote => setSettings(prev => ({ ...prev, ...remote }))).catch(error => toast.error(error.message || 'Không thể tải cài đặt.')).finally(() => setLoading(false));
+  }, []);
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
@@ -27,18 +30,14 @@ export default function AdminSettings() {
     }));
   };
 
-  const handleSave = (e) => {
+  const handleSave = async (e) => {
     e.preventDefault();
-    toast.success('Đã lưu cài đặt hệ thống!');
-  };
-
-  const handleResetData = () => {
-    storageService.reset();
-    toast.success('Đã khôi phục dữ liệu mẫu ban đầu!');
-    setIsResetModalOpen(false);
-    setTimeout(() => {
-      window.location.reload();
-    }, 500);
+    try {
+      await adminService.updateSettings({ ...settings, storageRetentionDays: Number(settings.storageRetentionDays) });
+      toast.success('Đã lưu cài đặt hệ thống!');
+    } catch (error) {
+      toast.error(error.message || 'Không thể lưu cài đặt.');
+    }
   };
 
   return (
@@ -115,41 +114,12 @@ export default function AdminSettings() {
         </div>
 
         <div className="flex justify-end">
-          <Button type="submit" variant="primary" icon={Save}>
+          <Button type="submit" variant="primary" icon={Save} disabled={loading}>
             Lưu thay đổi
           </Button>
         </div>
       </form>
 
-      {/* Dev Action Zone */}
-      <div className="bg-red-50 p-6 rounded-card border border-red-200 shadow-card">
-        <div className="flex items-center gap-2 mb-2">
-          <ShieldAlert className="w-5 h-5 text-dntu-danger" />
-          <h2 className="text-lg font-semibold text-dntu-danger">Vùng nguy hiểm (Dev Action)</h2>
-        </div>
-        <p className="text-sm text-warm-gray-600 mb-4">
-          Xóa toàn bộ dữ liệu hiện tại trong localStorage và khôi phục lại dữ liệu mẫu (Demo Data) ban đầu.
-        </p>
-        <Button
-          type="button"
-          variant="danger"
-          icon={RotateCcw}
-          onClick={() => setIsResetModalOpen(true)}
-        >
-          Reset Dữ liệu Mẫu (Demo Data)
-        </Button>
-      </div>
-
-      <ConfirmModal
-        isOpen={isResetModalOpen}
-        onClose={() => setIsResetModalOpen(false)}
-        onConfirm={handleResetData}
-        title="Xác nhận Reset Dữ Liệu"
-        message="Bạn có chắc chắn muốn xóa toàn bộ dữ liệu hiện tại và khôi phục dữ liệu mẫu ban đầu không? Thao tác này không thể hoàn tác."
-        confirmText="Reset Dữ Liệu"
-        cancelText="Hủy"
-        variant="danger"
-      />
     </div>
   );
 }

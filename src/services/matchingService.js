@@ -52,7 +52,7 @@ export function calculateMatch(lostItem, foundItem) {
   const breakdown = { category: 0, text: 0, image: 0, location: 0, date: 0, color: 0, brand: 0, total: 0 };
   const reasons = [];
 
-  if (String(itemCategory(lostItem)) === String(itemCategory(foundItem))) {
+  if (itemCategory(lostItem) != null && itemCategory(foundItem) != null && String(itemCategory(lostItem)).trim() !== '' && String(itemCategory(lostItem)) === String(itemCategory(foundItem))) {
     breakdown.category = 20;
     reasons.push('Cùng danh mục vật phẩm');
   }
@@ -69,7 +69,7 @@ export function calculateMatch(lostItem, foundItem) {
   if (imageSimilarity >= 0.82) reasons.push('Hình ảnh có độ tương đồng cao');
   else if (imageSimilarity >= 0.62) reasons.push('Hình ảnh có nét tương đồng');
 
-  if (String(itemLocation(lostItem)) === String(itemLocation(foundItem))) {
+  if (itemLocation(lostItem) != null && itemLocation(foundItem) != null && String(itemLocation(lostItem)).trim() !== '' && String(itemLocation(lostItem)) === String(itemLocation(foundItem))) {
     breakdown.location = 10;
     reasons.push('Cùng khu vực trong trường');
   }

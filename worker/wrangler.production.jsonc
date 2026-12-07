@@ -1,0 +1,20 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "unifind-api-production",
+  "main": "src/postgres-index.ts",
+  "compatibility_date": "2026-11-13",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "UNIFIND_STORAGE_MODE": "postgres",
+    "UNIFIND_RELEASE_ENV": "production",
+    "UNIFIND_BUSINESS_READY": "false"
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "b17df508bdb14ce7834e7af8faf14707"
+    }
+  ]
+}

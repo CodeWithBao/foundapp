@@ -106,10 +106,13 @@ export async function sendMessageToChatbot(message, history = []) {
 
   // LỚP 2: Thử gọi qua Backend API `/api/v1/chatbot/message`
   try {
-    const formattedHistory = history.map((item) => ({
-      role: item.sender === 'user' ? 'user' : 'assistant',
-      content: item.text,
-    }));
+    const formattedHistory = history
+      .filter(item => typeof item?.text === 'string' && item.text.trim())
+      .slice(-8)
+      .map(item => ({
+        role: item.sender === 'user' ? 'user' : 'assistant',
+        content: item.text.slice(0, 600),
+      }));
 
     const res = await apiFetch('/chatbot/message', {
       method: 'POST',
@@ -118,7 +121,7 @@ export async function sendMessageToChatbot(message, history = []) {
         history: formattedHistory,
         client_time: new Date().toISOString(),
       }),
-      timeout: 8000,
+      timeout: 22000,
     });
 
     if (res && res.reply) {
@@ -126,7 +129,8 @@ export async function sendMessageToChatbot(message, history = []) {
         reply: res.reply,
         isGuardrail: res.is_guardrail || false,
         actionButtons: res.action_buttons || [],
-        degraded: Boolean(res.degraded),
+        source: res.source || null,
+        degraded: Boolean(res.degraded || (res.source === 'fallback' && !res.is_guardrail)),
         degradationReason: res.degradation_reason || null,
       };
     }
