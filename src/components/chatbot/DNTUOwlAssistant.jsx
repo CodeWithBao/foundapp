@@ -573,7 +573,9 @@ export default function DNTUOwlAssistant() {
         {
           id: `bot-${Date.now()}`,
           sender: 'bot',
-          text: response.reply,
+          text: response.degraded && response.source === 'fallback' && !response.isGuardrail
+            ? `${response.reply}\n\n(Cú đang dùng hướng dẫn dự phòng, chưa kết nối được AI.)`
+            : response.reply,
           timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
           items: response.items,
           actionButtons: response.actionButtons,
@@ -588,7 +590,7 @@ export default function DNTUOwlAssistant() {
         {
           id: `bot-${Date.now()}`,
           sender: 'bot',
-          text: 'Cú đã ghi nhận câu hỏi của bạn. Nếu cần tìm đồ, bạn có thể tra cứu theo danh mục bên dưới nhé!',
+          text: 'Cú chưa thể trả lời câu hỏi này. Bạn hãy thử lại hoặc tra cứu theo danh mục bên dưới nhé!',
           timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
           actionButtons: [{ label: 'Mở danh mục', tab: 'categories' }],
         },

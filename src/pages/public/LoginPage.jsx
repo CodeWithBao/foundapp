@@ -30,6 +30,8 @@ export default function LoginPage() {
   const [googleUnavailable, setGoogleUnavailable] = useState(false);
   const googleBtnRef = useRef(null);
   const rememberMeRef = useRef(false);
+  const googlePendingRef = useRef(false);
+  const googleCallbackRef = useRef(null);
 
   useEffect(() => {
     rememberMeRef.current = rememberMe;
@@ -53,7 +55,8 @@ export default function LoginPage() {
   };
 
   const handleGoogleCallback = async (response) => {
-    if (!response?.credential || loading) return;
+    if (!response?.credential || googlePendingRef.current) return;
+    googlePendingRef.current = true;
     setLoading(true);
     setError('');
     setSuccessMessage('');
@@ -71,9 +74,12 @@ export default function LoginPage() {
         toast.error(msg);
       }
     } finally {
+      googlePendingRef.current = false;
       setLoading(false);
     }
   };
+
+  useEffect(() => { googleCallbackRef.current = handleGoogleCallback; });
 
   const isGoogleConfigured = import.meta.env.VITE_GOOGLE_CLIENT_ID && import.meta.env.VITE_GOOGLE_CLIENT_ID !== '1081395892804-demo.apps.googleusercontent.com';
 
@@ -89,7 +95,8 @@ export default function LoginPage() {
         window.google.accounts.id.disableAutoSelect();
         window.google.accounts.id.initialize({
           client_id: googleClientId,
-          callback: handleGoogleCallback,
+          callback: response => googleCallbackRef.current?.(response),
+          ux_mode: 'popup',
           auto_select: false,
           cancel_on_tap_outside: true,
         });
@@ -110,13 +117,19 @@ export default function LoginPage() {
       initializeGoogle();
       return undefined;
     }
+    const script = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
     const onLoad = () => initializeGoogle();
-    window.addEventListener('load', onLoad, { once: true });
+    const onError = () => setGoogleUnavailable(true);
+    script?.addEventListener('load', onLoad, { once: true });
+    script?.addEventListener('error', onError, { once: true });
+    // Check again after subscribing to avoid a race with the async SDK.
+    if (window.google?.accounts?.id) initializeGoogle();
     const timeout = window.setTimeout(() => {
       if (!window.google?.accounts?.id) setGoogleUnavailable(true);
-    }, 3000);
+    }, 15000);
     return () => {
-      window.removeEventListener('load', onLoad);
+      script?.removeEventListener('load', onLoad);
+      script?.removeEventListener('error', onError);
       window.clearTimeout(timeout);
     };
   }, []);
