@@ -1,5 +1,6 @@
 import { HttpError, failure, jsonObject, success } from '../http.ts';
 import { PostgresDatabase } from '../repositories/postgres.ts';
+import { publicAccount } from '../repositories/postgres-auth.ts';
 import { authRequestBody, changePasswordPostgres, googlePostgres, issuePostgresToken, loginPostgres, registerPostgres, verifyPostgresToken, type PostgresAuthEnv } from '../services/postgres-auth.ts';
 
 function bearer(request: Request) {
@@ -22,12 +23,12 @@ export async function handlePostgresAuth(request: Request, path: string, db: Pos
     }
     if (request.method === 'POST' && path === '/api/v1/auth/refresh') {
       const identity = await verifyPostgresToken(db, bearer(request), env);
-      return success({ token: await issuePostgresToken(identity.account, env), user: identity.account });
+      return success({ token: await issuePostgresToken(identity.account, env), user: publicAccount(identity.account) });
     }
     if (request.method === 'POST' && path === '/api/v1/auth/logout') return success(null);
     if (request.method === 'GET' && path === '/api/v1/auth/me') {
       const identity = await verifyPostgresToken(db, bearer(request), env);
-      return success(identity.account);
+      return success(publicAccount(identity.account));
     }
     if (request.method === 'POST' && path === '/api/v1/auth/change-password') {
       const identity = await verifyPostgresToken(db, bearer(request), env);
@@ -37,6 +38,11 @@ export async function handlePostgresAuth(request: Request, path: string, db: Pos
     return undefined;
   } catch (error) {
     if (error instanceof HttpError) return failure(error);
-    throw error;
+    // Never log SQL, credentials, JWTs, database error messages or user records.
+    const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && /^[0-9A-Z]{5}$/.test(error.code) ? error.code : 'UNKNOWN';
+    const requestId = crypto.randomUUID();
+    console.error(JSON.stringify({ event: 'postgres_auth_failure', route: path, sqlstate: code, request_id: requestId }));
+    const schemaMismatch = ['42703', '42P01', '42501'].includes(code);
+    return Response.json({ success: false, error: schemaMismatch ? 'AUTH_DATABASE_CONFIGURATION' : 'AUTH_BACKEND_ERROR', message: 'Máy chủ xác thực đang gặp lỗi. Vui lòng thử lại hoặc liên hệ hỗ trợ.', request_id: requestId }, { status: 503, headers: { 'cache-control': 'no-store' } });
   }
 }
