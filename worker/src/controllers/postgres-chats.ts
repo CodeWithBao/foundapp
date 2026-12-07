@@ -101,7 +101,8 @@ export async function handlePostgresChats(request: Request, path: string, db: Po
       if (read[2] === 'read') { await db.query('UPDATE chat_messages SET read_at = NOW() WHERE conversation_id = $1 AND sender_id <> $2 AND read_at IS NULL', [id, current.account.id]); return success(null); }
       const value = body[read[2]] === true;
       const suffix = row.participant_a === current.account.id ? '_by_a' : '_by_b';
-      const column = `${read[2]}${suffix}`;
+      const columnPrefix = read[2] === 'block' ? 'blocked' : read[2];
+      const column = `${columnPrefix}${suffix}`;
       await db.query(`UPDATE chat_conversations SET ${column} = $1, updated_at = NOW() WHERE id = $2`, [value, id]);
       return success(null);
     }

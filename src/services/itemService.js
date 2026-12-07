@@ -104,22 +104,56 @@ const itemService = {
 	},
 
   async getMapItems() {
-    try {
-      const first = await this.getItems({ page: 1, limit: 50 });
-      let list = Array.isArray(first) ? [...first] : [...(first?.items || [])];
-      const totalPages = Number(first?.totalPages || 1);
-      for (let p = 2; p <= Math.min(totalPages, 20); p += 1) {
-        const next = await this.getItems({ page: p, limit: 50 });
-        const nextList = Array.isArray(next) ? next : (next?.items || []);
-        list = list.concat(nextList);
-      }
-      return list;
-    } catch {
-      return (storageService.get(STORAGE_KEYS.ITEMS) || []).map(normalizeItem);
-    }
+    return withFallback(
+      async () => {
+        const first = await this.getItemsPage({ page: 1, limit: 50 });
+        let list = [...first.items];
+        for (let p = 2; p <= Math.min(first.totalPages, 20); p += 1) {
+          const next = await this.getItemsPage({ page: p, limit: 50 });
+          list = list.concat(next.items);
+        }
+        return list;
+      },
+      async () => (storageService.get(STORAGE_KEYS.ITEMS) || []).map(normalizeItem),
+    );
   },
 
-  async getItems(filters = {}) {
+  async getItemsPage(filters = {}) {
+    return withFallback(
+      async () => {
+        const queryParams = new URLSearchParams();
+        if (filters.status && filters.status !== 'all') queryParams.append('status', filters.status);
+        if (filters.type && filters.type !== 'all') queryParams.append('type', filters.type);
+        if (filters.category && filters.category !== 'all') queryParams.append('category', filters.category);
+        if (filters.location && filters.location !== 'all') queryParams.append('location', filters.location);
+        if (filters.search) queryParams.append('search', filters.search);
+        if (filters.page) queryParams.append('page', filters.page);
+        if (filters.limit) queryParams.append('limit', filters.limit);
+        if (filters.sort && filters.sort !== 'newest') queryParams.append('sort', filters.sort);
+        const queryString = queryParams.toString();
+        const res = await apiClient.get(`/items${queryString ? '?' + queryString : ''}`);
+        const rawItems = Array.isArray(res) ? res : (res.items || []);
+        const total = Number(res.total ?? rawItems.length);
+        const limit = Number(res.limit ?? filters.limit ?? rawItems.length) || 1;
+        return {
+          items: rawItems.map(normalizeItem),
+          total,
+          page: Number(res.page ?? filters.page ?? 1),
+          limit,
+          totalPages: Number(res.totalPages ?? Math.max(1, Math.ceil(total / limit))),
+        };
+      },
+      async () => {
+        const { page: requestedPage, limit: requestedLimit, ...localFilters } = filters;
+        const items = await this.getItems(localFilters);
+        const limit = Number(requestedLimit) || items.length || 1;
+        const page = Number(requestedPage) || 1;
+        return { items: items.slice((page - 1) * limit, page * limit), total: items.length, page, limit, totalPages: Math.max(1, Math.ceil(items.length / limit)) };
+      },
+    );
+  },
+
+	async getItems(filters = {}) {
     return withFallback(
       async () => {
         const queryParams = new URLSearchParams();

@@ -6,7 +6,10 @@ const itemColumns = `i.id, i.client_request_id, i.title, i.type, i.category_id, 
   i.description, i.color, i.brand, i.distinct_features, i.image_fingerprint, i.current_storage_location,
   i.custody_status, i.status, i.views, i.user_id, i.is_locked, i.is_hidden, i.created_at, i.updated_at`;
 const itemReturningColumns = itemColumns.replaceAll('i.', '');
-const itemSelectColumns = `${itemColumns}, (SELECT COALESCE(json_agg(json_build_object('id', ii.id, 'image_url', ii.image_url, 'is_primary', ii.is_primary, 'sort_order', ii.sort_order) ORDER BY ii.sort_order, ii.id), '[]'::json) FROM item_images ii WHERE ii.item_id = i.id) AS images`;
+const itemSelectColumns = `${itemColumns},
+  (SELECT name FROM categories c2 WHERE c2.id = i.category_id) AS category_name,
+  (SELECT name FROM locations l2 WHERE l2.id = i.location_id) AS location_name,
+  (SELECT COALESCE(json_agg(json_build_object('id', ii.id, 'image_url', ii.image_url, 'is_primary', ii.is_primary, 'sort_order', ii.sort_order) ORDER BY ii.sort_order, ii.id), '[]'::json) FROM item_images ii WHERE ii.item_id = i.id) AS images`;
 
 function optionalBearer(request: Request) {
   const header = request.headers.get('authorization');
@@ -63,7 +66,7 @@ export async function handlePostgresItems(request: Request, path: string, db: Po
     const id = path === '/api/v1/items' ? null : identifier(path.split('/').pop()!);
     if (request.method === 'GET') {
       if (id !== null) {
-        const result = await db.query(`SELECT ${itemSelectColumns}, c.name AS category_name, c.slug AS category_slug, l.name AS location_name, l.code AS location_code FROM items i LEFT JOIN categories c ON c.id = i.category_id LEFT JOIN locations l ON l.id = i.location_id WHERE i.id = $1 AND i.deleted_at IS NULL AND i.is_hidden = FALSE`, [id]);
+        const result = await db.query(`SELECT ${itemSelectColumns}, c.slug AS category_slug, l.code AS location_code FROM items i LEFT JOIN categories c ON c.id = i.category_id LEFT JOIN locations l ON l.id = i.location_id WHERE i.id = $1 AND i.deleted_at IS NULL AND i.is_hidden = FALSE`, [id]);
         if (!result.rows[0]) throw new HttpError(404, 'ITEM_NOT_FOUND', 'Vật phẩm không tồn tại.');
         return success(result.rows[0]);
       }
@@ -73,15 +76,25 @@ export async function handlePostgresItems(request: Request, path: string, db: Po
       const values: unknown[] = [];
       const where = ['i.deleted_at IS NULL', 'i.is_hidden = FALSE'];
       const add = (sql: string, value: unknown) => { values.push(value); where.push(sql.replace('?', `$${values.length}`)); };
+      const addPair = (sql: string, value: unknown) => {
+        const first = values.length + 1;
+        values.push(value, value);
+        where.push(sql.replace('?', `$${first}`).replace('?', `$${first + 1}`));
+      };
       if (url.searchParams.get('type')) add('i.type = ?', url.searchParams.get('type'));
       if (url.searchParams.get('status')) add('i.status = ?', url.searchParams.get('status'));
       if (url.searchParams.get('category_id')) add('i.category_id = ?', identifier(url.searchParams.get('category_id')!));
+      else if (url.searchParams.get('category')) addPair('EXISTS (SELECT 1 FROM categories cf WHERE cf.id = i.category_id AND (cf.name ILIKE ? OR cf.slug ILIKE ?))', `%${url.searchParams.get('category')!.trim()}%`);
       if (url.searchParams.get('location_id')) add('i.location_id = ?', identifier(url.searchParams.get('location_id')!));
+      else if (url.searchParams.get('location')) addPair('EXISTS (SELECT 1 FROM locations lf WHERE lf.id = i.location_id AND (lf.name ILIKE ? OR lf.code ILIKE ?))', `%${url.searchParams.get('location')!.trim()}%`);
       if (url.searchParams.get('search')) { const search = `%${url.searchParams.get('search')!.trim()}%`; add('(i.title ILIKE ? OR i.description ILIKE ?)', search); values.push(search); where[where.length - 1] = `(i.title ILIKE $${values.length - 1} OR i.description ILIKE $${values.length})`; }
       const count = await db.query<{ count: string }>(`SELECT COUNT(*)::text AS count FROM items i WHERE ${where.join(' AND ')}`, values);
       const offset = (page - 1) * limit;
-      const rows = await db.query(`SELECT ${itemSelectColumns} FROM items i WHERE ${where.join(' AND ')} ORDER BY i.created_at DESC, i.id DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, limit, offset]);
-      return success({ items: rows.rows, total: Number(count.rows[0]?.count ?? 0), page, limit });
+      const sort = url.searchParams.get('sort');
+      const order = sort === 'oldest' ? 'i.created_at ASC, i.id ASC' : sort === 'views' ? 'i.views DESC NULLS LAST, i.created_at DESC, i.id DESC' : 'i.created_at DESC, i.id DESC';
+      const rows = await db.query(`SELECT ${itemSelectColumns} FROM items i WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, limit, offset]);
+      const total = Number(count.rows[0]?.count ?? 0);
+      return success({ items: rows.rows, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) });
     }
     if (request.method === 'POST' && id === null) {
       if (!actor) throw new HttpError(401, 'INVALID_SESSION', 'Thiếu phiên đăng nhập.');

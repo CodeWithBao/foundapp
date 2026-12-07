@@ -108,8 +108,11 @@ const authService = {
       persistSession({ token, user }, remember, beginAuthAttempt());
       return user;
     } catch (error) {
-      if (error.status === 401) clearSession();
-      return error.status === 401 ? null : cached;
+      if (error.status === 401) {
+        clearSession();
+        return null;
+      }
+      throw error;
     }
   },
 

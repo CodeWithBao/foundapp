@@ -4,18 +4,29 @@ import apiClient, { withFallback } from './apiClient';
 
 const delay = (ms = 300) => new Promise(r => setTimeout(r, ms));
 
+function normalizeUser(user = {}) {
+  return {
+    ...user,
+    id: user.id,
+    studentId: user.studentId ?? user.student_id,
+    createdAt: user.createdAt ?? user.created_at,
+    avatar: user.avatar ?? user.avatar_url,
+    status: String(user.status || '').toUpperCase() === 'BANNED' ? 'blocked' : 'active',
+  };
+}
+
 const userService = {
   async getUsers(filters = {}) {
     return withFallback(
       async () => {
         const queryParams = new URLSearchParams();
         if (filters.role && filters.role !== 'all') queryParams.append('role', filters.role);
-        if (filters.status && filters.status !== 'all') queryParams.append('status', filters.status);
+        if (filters.status && filters.status !== 'all') queryParams.append('status', String(filters.status).toUpperCase() === 'BLOCKED' ? 'BANNED' : String(filters.status).toUpperCase());
         if (filters.search) queryParams.append('search', filters.search);
 
         const qs = queryParams.toString();
         const res = await apiClient.get(`/users${qs ? '?' + qs : ''}`);
-        return Array.isArray(res) ? res : res.users || [];
+        return (Array.isArray(res) ? res : res.users || []).map(normalizeUser);
       },
       async () => {
         await delay();
@@ -34,7 +45,7 @@ const userService = {
   async getUserById(id) {
     return withFallback(
       async () => {
-        return await apiClient.get(`/users/${id}`);
+        return normalizeUser(await apiClient.get(`/users/${id}`));
       },
       async () => {
         await delay();
@@ -50,7 +61,7 @@ const userService = {
   async updateUser(id, data) {
     return withFallback(
       async () => {
-        return await apiClient.put(`/users/${id}`, data);
+        return normalizeUser(await apiClient.put(`/users/${id}`, data));
       },
       async () => {
         await delay();

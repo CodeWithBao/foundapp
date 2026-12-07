@@ -42,6 +42,8 @@ export default function SearchPage() {
   }, [navType]);
   
   const [items, setItems] = useState([]);
+  const [totalResults, setTotalResults] = useState(0);
+  const [serverPaged, setServerPaged] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -88,23 +90,28 @@ export default function SearchPage() {
     else setLoading(true);
     setLoadError('');
     try {
-      const data = await itemService.getItems({
+      const data = await itemService.getItemsPage({
         ...filters,
         search: debouncedSearch,
+        page,
+        limit: perPage,
       });
       if (requestSequence !== requestSequenceRef.current) return;
-      setItems(data);
+      setItems(data.items);
+      setTotalResults(data.total);
+      setServerPaged(true);
     } catch (err) {
       if (requestSequence !== requestSequenceRef.current) return;
       console.error(err);
       setLoadError(err.message || 'Không thể tải kết quả tìm kiếm.');
     } finally {
-      if (requestSequence !== requestSequenceRef.current) return;
-      hasLoadedRef.current = true;
-      setLoading(false);
-      setRefreshing(false);
+      if (requestSequence === requestSequenceRef.current) {
+        hasLoadedRef.current = true;
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [debouncedSearch, filters.type, filters.category, filters.location, filters.sort]);
+  }, [debouncedSearch, filters, page, perPage]);
 
   useEffect(() => {
     fetchItems();
@@ -251,8 +258,8 @@ export default function SearchPage() {
         const q = filters.search.trim().toLowerCase();
         const title = (item.title || '').toLowerCase();
         const desc = (item.description || '').toLowerCase();
-        const cat = (typeof item.category === 'object' ? item.category?.name : (item.categoryName || item.category || '')).toLowerCase();
-        const loc = (typeof item.location === 'object' ? item.location?.name : (item.locationName || item.location || '')).toLowerCase();
+        const cat = String(typeof item.category === 'object' ? item.category?.name || '' : (item.categoryName || item.category || '')).toLowerCase();
+        const loc = String(typeof item.location === 'object' ? item.location?.name || '' : (item.locationName || item.location || '')).toLowerCase();
         if (!title.includes(q) && !desc.includes(q) && !cat.includes(q) && !loc.includes(q)) {
           return false;
         }
@@ -263,13 +270,13 @@ export default function SearchPage() {
   }, [items, filters]);
 
   // Statistics for Status checkboxes
-  const totalCount = items.length;
+  const totalCount = serverPaged ? totalResults : items.length;
   const foundCount = items.filter(i => (i.type || i.status) === 'FOUND').length;
   const lostCount = items.filter(i => (i.type || i.status) === 'LOST').length;
 
-  // Pagination calculation
-  const totalPages = Math.max(1, Math.ceil(filteredItems.length / perPage));
-  const paginatedItems = filteredItems.slice((page - 1) * perPage, page * perPage);
+  // The Worker owns page slicing; local slicing remains only for legacy/local fallback.
+  const totalPages = serverPaged ? Math.max(1, Math.ceil(totalResults / perPage)) : Math.max(1, Math.ceil(filteredItems.length / perPage));
+  const paginatedItems = serverPaged ? filteredItems : filteredItems.slice((page - 1) * perPage, page * perPage);
 
   return (
     <div className="min-h-screen bg-[#F8F6F3] pb-16 font-sans">
@@ -531,7 +538,7 @@ export default function SearchPage() {
                   {refreshing && <Loader2 className="h-4 w-4 animate-spin text-[#741216] motion-reduce:animate-none" aria-label="Đang cập nhật kết quả" />}
                 </h2>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Hiển thị {filteredItems.length === 0 ? 0 : (page - 1) * perPage + 1} - {Math.min(page * perPage, filteredItems.length)} trong {filteredItems.length} kết quả
+                  Hiển thị {filteredItems.length === 0 ? 0 : (page - 1) * perPage + 1} - {Math.min((page - 1) * perPage + filteredItems.length, totalResults)} trong {totalResults} kết quả
                 </p>
               </div>
 

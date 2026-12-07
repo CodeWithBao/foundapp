@@ -1,5 +1,8 @@
 const rawBase = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || '/api/v1';
-const BASE_URL = (typeof rawBase === 'string' && rawBase.startsWith('http')) ? '/api/v1' : rawBase;
+const isLegacyRenderOrigin = typeof rawBase === 'string' && /(?:^|\.)onrender\.com\b/i.test(rawBase);
+const BASE_URL = typeof rawBase === 'string' && rawBase.startsWith('http') && !isLegacyRenderOrigin
+  ? rawBase.replace(/\/$/, '')
+  : (isLegacyRenderOrigin ? '/api/v1' : rawBase);
 const READ_TIMEOUT = 15000;
 const MUTATION_TIMEOUT = 30000;
 const READ_RETRIES = 2;

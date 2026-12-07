@@ -1,9 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Search, Shield, ShieldOff, Lock, Unlock, UserCheck, ShieldAlert, Filter, UserCog } from 'lucide-react';
+import { Search, Lock, Unlock, UserCheck } from 'lucide-react';
 import userService from '../../services/userService';
 import itemService from '../../services/itemService';
 import Select from '../../components/common/Select';
-import Button from '../../components/common/Button';
 import Badge from '../../components/common/Badge';
 import Pagination from '../../components/common/Pagination';
 import Avatar from '../../components/common/Avatar';
@@ -20,14 +19,9 @@ export default function AdminUsers() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [page, setPage] = useState(1);
   const [actionUser, setActionUser] = useState(null);
-  const [changingRoleUser, setChangingRoleUser] = useState(null);
   const perPage = 10;
 
-  useEffect(() => {
-    loadData();
-  }, []);
-
-  const loadData = async () => {
+  async function loadData() {
     setLoading(true);
     try {
       const [uData, iData] = await Promise.all([
@@ -41,7 +35,11 @@ export default function AdminUsers() {
     } finally {
       setLoading(false);
     }
-  };
+  }
+
+  useEffect(() => {
+    loadData();
+  }, []);
 
   const handleToggleBlock = async () => {
     if (!actionUser) return;
@@ -66,7 +64,6 @@ export default function AdminUsers() {
         prev.map(u => (u.id === userId ? { ...u, role: newRole } : u))
       );
       toast.success(`Đã cập nhật vai trò thành công sang ${newRole}`);
-      setChangingRoleUser(null);
     } catch (err) {
       toast.error(err.message || 'Lỗi khi đổi vai trò');
     }
@@ -96,7 +93,7 @@ export default function AdminUsers() {
       }
       return true;
     });
-  }, [users, roleFilter, search]);
+  }, [users, roleFilter, statusFilter, search]);
 
   const totalPages = Math.ceil(filtered.length / perPage) || 1;
   const paginated = useMemo(() => {

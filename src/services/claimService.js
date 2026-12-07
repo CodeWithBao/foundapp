@@ -4,6 +4,69 @@ import apiClient, { withFallback } from './apiClient';
 
 const delay = (ms = 300) => new Promise(r => setTimeout(r, ms));
 
+function normalizeItemSnapshot(item) {
+  if (!item || typeof item !== 'object') return item;
+  return {
+    ...item,
+    userId: item.userId ?? item.user_id,
+    categoryId: item.categoryId ?? item.category_id,
+    locationId: item.locationId ?? item.location_id,
+    createdAt: item.createdAt ?? item.created_at,
+    updatedAt: item.updatedAt ?? item.updated_at,
+    images: Array.isArray(item.images)
+      ? item.images.map(image => typeof image === 'string' ? image : image.imageUrl ?? image.image_url).filter(Boolean)
+      : [],
+  };
+}
+
+function normalizeClaim(claim = {}) {
+  return {
+    ...claim,
+    itemId: claim.itemId ?? claim.item_id,
+    claimantId: claim.claimantId ?? claim.claimant_id,
+    reviewedBy: claim.reviewedBy ?? claim.reviewed_by,
+    reviewNote: claim.reviewNote ?? claim.review_note ?? claim.adminNote,
+    secretDetails: claim.secretDetails ?? claim.secret_details,
+    createdAt: claim.createdAt ?? claim.created_at,
+    updatedAt: claim.updatedAt ?? claim.updated_at,
+    item: normalizeItemSnapshot(claim.item),
+    claimant: claim.claimant ?? null,
+    reviewer: claim.reviewer ?? null,
+    evidences: Array.isArray(claim.evidences) ? claim.evidences : [],
+    proofImage: claim.proofImage ?? claim.proof_image ?? claim.evidences?.[0]?.image_url ?? claim.evidences?.[0]?.imageUrl ?? '',
+  };
+}
+
+function jsonArray(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value !== 'string' || !value.trim()) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function normalizeHandover(handover = {}) {
+  return {
+    ...handover,
+    claimId: handover.claimId ?? handover.claim_id,
+    itemId: handover.itemId ?? handover.item_id,
+    receiverId: handover.receiverId ?? handover.recipient_id,
+    staffId: handover.staffId ?? handover.staff_id,
+    date: handover.date ?? handover.handover_date ?? handover.created_at,
+    notes: handover.notes ?? handover.note ?? '',
+    evidenceImage: handover.evidenceImage ?? handover.evidence_image ?? '',
+    evidenceImages: jsonArray(handover.evidenceImages ?? handover.evidence_images),
+    item: normalizeItemSnapshot(handover.item),
+    recipient: handover.recipient ?? null,
+    staff: handover.staff ?? null,
+    claim: handover.claim ? normalizeClaim(handover.claim) : null,
+    createdAt: handover.createdAt ?? handover.created_at,
+  };
+}
+
 const addAuditLog = (userId, description, entity, entityId, action) => {
   const logs = storageService.get(STORAGE_KEYS.AUDIT_LOGS) || [];
   const users = storageService.get(STORAGE_KEYS.USERS) || [];
@@ -38,7 +101,7 @@ const claimService = {
 
         const qs = queryParams.toString();
         const res = await apiClient.get(`/claims${qs ? '?' + qs : ''}`);
-        return Array.isArray(res) ? res : res.claims || [];
+        return (Array.isArray(res) ? res : res.claims || []).map(normalizeClaim);
       },
       async () => {
         await delay();
@@ -60,7 +123,7 @@ const claimService = {
   async getClaimById(id) {
     return withFallback(
       async () => {
-        return await apiClient.get(`/claims/${id}`);
+        return normalizeClaim(await apiClient.get(`/claims/${id}`));
       },
       async () => {
         await delay();
@@ -75,12 +138,12 @@ const claimService = {
   async createClaim(data) {
     return withFallback(
       async () => {
-        return await apiClient.post('/claims', {
+        return normalizeClaim(await apiClient.post('/claims', {
           item_id: data.itemId,
           reason: data.reason,
           secret_details: data.secretDetails,
           evidences: data.evidences || [],
-        });
+        }));
       },
       async () => {
         await delay(400);
@@ -128,7 +191,7 @@ const claimService = {
   async reviewClaim(claimId, staffId, note) {
     return withFallback(
       async () => {
-        return await apiClient.put(`/claims/${claimId}/review`, { note: note || '' });
+        return normalizeClaim(await apiClient.put(`/claims/${claimId}/review`, { note: note || '' }));
       },
       async () => {
         await delay();
@@ -148,7 +211,7 @@ const claimService = {
   async approveClaim(claimId, staffId, note, evidenceImage = '') {
     return withFallback(
       async () => {
-        return await apiClient.put(`/claims/${claimId}/approve`, { note: note || 'Đã xác minh.', evidence_image: evidenceImage });
+        return normalizeClaim(await apiClient.put(`/claims/${claimId}/approve`, { note: note || 'Đã xác minh.', evidence_image: evidenceImage }));
       },
       async () => {
         await delay();
@@ -178,7 +241,7 @@ const claimService = {
   async rejectClaim(claimId, staffId, reason) {
     return withFallback(
       async () => {
-        return await apiClient.put(`/claims/${claimId}/reject`, { note: reason });
+        return normalizeClaim(await apiClient.put(`/claims/${claimId}/reject`, { note: reason }));
       },
       async () => {
         await delay();
@@ -198,10 +261,10 @@ const claimService = {
     );
   },
 
-  async setReadyForHandover(claimId, staffId) {
+  async setReadyForHandover(claimId) {
     return withFallback(
       async () => {
-        return await apiClient.put(`/claims/${claimId}/ready`, {});
+        return normalizeClaim(await apiClient.put(`/claims/${claimId}/ready`, {}));
       },
       async () => {
         await delay();
@@ -223,11 +286,16 @@ const claimService = {
   async completeHandover(claimId, handoverData) {
     return withFallback(
       async () => {
-        return await apiClient.post(`/claims/${claimId}/handover`, {
-          date: handoverData.date || new Date().toISOString(),
+        return normalizeHandover(await apiClient.post(`/claims/${claimId}/handover`, {
+          handover_date: handoverData.date || new Date().toISOString(),
           notes: handoverData.notes || '',
-          evidence_image: handoverData.evidenceImage || handoverData.handoverImage || ''
-        });
+          location: handoverData.location || '',
+          recipient_name: handoverData.recipientName || '',
+          recipient_student_id: handoverData.recipientStudentId || '',
+          evidence_images: handoverData.evidenceImage || handoverData.handoverImage ? [handoverData.evidenceImage || handoverData.handoverImage] : [],
+          evidence_image: handoverData.evidenceImage || handoverData.handoverImage || '',
+          client_request_id: handoverData.clientRequestId || '',
+        }));
       },
       async () => {
         await delay(400);
@@ -288,7 +356,7 @@ const claimService = {
     return withFallback(
       async () => {
         const res = await apiClient.get('/claims/handovers');
-        return Array.isArray(res) ? res : res.handovers || [];
+        return (Array.isArray(res) ? res : res.handovers || []).map(normalizeHandover);
       },
       async () => {
         await delay();
