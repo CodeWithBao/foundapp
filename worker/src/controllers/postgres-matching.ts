@@ -40,7 +40,7 @@ async function itemMatches(db: PostgresDatabase, item: Item) {
     const explanation = score(lost, found);
     if (explanation.score < 35) continue;
     const saved = await db.query<{ id: number; matched_at: string }>('SELECT id, matched_at FROM matches WHERE lost_item_id = $1 AND found_item_id = $2 LIMIT 1', [lost.id, found.id]);
-    results.push({ matchId: saved.rows[0]?.id ?? 0, lostItem: lost, foundItem: found, ...explanation, matchedAt: saved.rows[0]?.matched_at ?? new Date().toISOString() });
+    results.push({ matchId: saved.rows[0]?.id ?? `${lost.id}-${found.id}`, lostItem: lost, foundItem: found, ...explanation, matchedAt: saved.rows[0]?.matched_at ?? new Date().toISOString() });
   }
   return results.sort((a, b) => b.score - a.score);
 }
