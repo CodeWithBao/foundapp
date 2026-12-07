@@ -3,6 +3,7 @@ import test from 'node:test';
 import { hash } from 'bcryptjs';
 import { HttpError } from '../src/http.ts';
 import { PostgresDatabase } from '../src/repositories/postgres.ts';
+import { handlePostgresAuth } from '../src/controllers/postgres-auth.ts';
 import { loginPostgres, registerPostgres, verifyPostgresToken } from '../src/services/postgres-auth.ts';
 
 const base = {
@@ -58,4 +59,32 @@ test('PostgreSQL Auth rejects revoked and inactive sessions on every request', a
   const result = await loginPostgres(f.db, { JWT_SECRET: 'test-secret' }, base.email, 'secret123');
   f.state.account.auth_revoked_at = Math.floor(Date.now() / 1000) + 10;
   await assert.rejects(verifyPostgresToken(f.db, result.token, { JWT_SECRET: 'test-secret' }), error => error instanceof HttpError && error.code === 'INVALID_SESSION');
+});
+
+ test('auth me and refresh never return private account columns', async () => {
+  const f = fixture({ ...base, password_hash: await hash('secret123', 10), google_sub: 'synthetic-sub' });
+  const env = { JWT_SECRET: 'test-secret' };
+  const { token } = await loginPostgres(f.db, env, base.email, 'secret123');
+  for (const [method, path] of [['GET', '/api/v1/auth/me'], ['POST', '/api/v1/auth/refresh']]) {
+    const res = await handlePostgresAuth(new Request('https://example.test' + path, { method, headers: { authorization: 'Bearer ' + token } }), path, f.db, env);
+    assert.equal(res.status, 200);
+    const data = (await res.json()).data;
+    const account = data.user ?? data;
+    for (const key of ['password_hash', 'google_sub', 'auth_revoked_at']) assert.equal(Object.hasOwn(account, key), false);
+  }
+});
+
+test('auth returns safe diagnostics on a missing database column', async t => {
+  const log = t.mock.method(console, 'error', () => {});
+  const f = fixture();
+  t.mock.method(f.db, 'query', async () => { throw Object.assign(new Error('private synthetic database detail'), { code: '42703' }); });
+  const path = '/api/v1/auth/login';
+  const res = await handlePostgresAuth(new Request('https://example.test' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({email: base.email, password: 'secret123'}) }), path, f.db, { JWT_SECRET: 'test-secret' });
+  assert.equal(res.status, 503);
+  const body = await res.json();
+  assert.equal(body.error, 'AUTH_DATABASE_CONFIGURATION');
+  assert.ok(body.request_id);
+  assert.doesNotMatch(JSON.stringify(body), /private synthetic|secret123/);
+  assert.match(String(log.mock.calls[0].arguments[0]), /42703/);
+  assert.doesNotMatch(String(log.mock.calls[0].arguments[0]), /private synthetic|secret123/);
 });
