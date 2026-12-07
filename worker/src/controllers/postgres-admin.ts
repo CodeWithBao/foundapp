@@ -104,11 +104,15 @@ export async function handlePostgresAdmin(request: Request, path: string, db: Po
     const resetMatch = path.match(/^\/api\/v1\/admin\/users\/(\d+)\/reset-password$/);
     if (request.method === 'PUT' && resetMatch) {
       const targetId = identifier(resetMatch[1]);
-      const password = '123456';
+      const body = await jsonObject(request);
+      const password = field(body.new_password, 128, true);
+      if (password.length < 12 || !/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+        throw new HttpError(400, 'WEAK_PASSWORD', 'Mật khẩu mới phải dài ít nhất 12 ký tự và gồm chữ hoa, chữ thường, số và ký tự đặc biệt.');
+      }
       const passwordHash = await hash(password, 10);
       const updated = await db.query('UPDATE users SET password_hash = $1, auth_provider = \'LOCAL\', auth_revoked_at = EXTRACT(EPOCH FROM NOW())::bigint, updated_at = NOW() WHERE id = $2 AND deleted_at IS NULL', [passwordHash, targetId]);
       if (!updated.rowCount) throw new HttpError(404, 'USER_NOT_FOUND', 'Không tìm thấy tài khoản.');
-      await audit(db, current.account.id, current.account.name, 'RESET_PASSWORD', 'USER', targetId, 'Administrator reset password');
+      await audit(db, current.account.id, current.account.name, 'RESET_PASSWORD', 'USER', targetId, 'Administrator reset password with an administrator-supplied temporary credential');
       return success(null);
     }
     throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'Phương thức không được hỗ trợ.');
