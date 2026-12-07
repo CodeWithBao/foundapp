@@ -9,7 +9,7 @@ export async function onRequest({ request, env, params }) {
   headers.delete('X-Origin-Secret');
   headers.set('X-Forwarded-Host', requestUrl.host);
   headers.set('X-Forwarded-Proto', requestUrl.protocol.slice(0, -1));
-  const init = { method: request.method, headers, redirect: 'manual' };
+  const init = { method: request.method, headers, redirect: 'manual', duplex: 'half' };
   if (!['GET', 'HEAD'].includes(request.method)) init.body = request.body;
 
   try {
