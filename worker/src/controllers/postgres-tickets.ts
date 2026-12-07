@@ -87,6 +87,7 @@ export async function handlePostgresTickets(request: Request, path: string, db: 
           return load(tx, current, String(existing.rows[0].id));
         }
         await tx.query(`INSERT INTO support_tickets (id, client_request_id, request_digest, user_id, user_name, user_email, user_role, topic, status, unread_by_staff, unread_by_admin, unread_by_user) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'OPEN', TRUE, TRUE, FALSE)`, [id, key, requestDigest, current.account.id, current.account.name, current.account.email, current.account.role.toLowerCase(), topic]);
+        await tx.query(`INSERT INTO notifications (user_id, title, message, type, related_id) SELECT u.id, 'Ticket hỗ trợ mới', $1, 'TICKET_CREATED', 0 FROM users u WHERE u.role IN ('STAFF', 'ADMIN') AND u.status = 'ACTIVE' AND u.deleted_at IS NULL`, [`Ticket ${id} cần được tiếp nhận: ${topic}`]);
         if (text) await tx.query(`INSERT INTO support_ticket_messages (ticket_id, sender_id, client_request_id, request_digest, sender, sender_name, text) VALUES ($1, $2, $3, $4, 'user', $5, $6)`, [id, current.account.id, key, requestDigest, current.account.name, text]);
         return load(tx, current, id);
       });
@@ -117,6 +118,8 @@ export async function handlePostgresTickets(request: Request, path: string, db: 
         }
         await tx.query(`INSERT INTO support_ticket_messages (ticket_id, sender_id, client_request_id, request_digest, sender, sender_name, text) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [id, current.account.id, key, requestDigest, canRespond(current) ? 'staff' : 'user', current.account.name, text]);
         await tx.query(`UPDATE support_tickets SET updated_at = NOW(), unread_by_user = CASE WHEN user_id <> $2 THEN TRUE ELSE unread_by_user END, unread_by_staff = CASE WHEN user_id = $2 THEN TRUE ELSE unread_by_staff END, unread_by_admin = CASE WHEN user_id = $2 THEN TRUE ELSE unread_by_admin END, status = CASE WHEN $3 = TRUE AND status = 'OPEN' THEN 'IN_PROGRESS' ELSE status END WHERE id = $1`, [id, current.account.id, canRespond(current)]);
+        if (canRespond(current)) await tx.query(`INSERT INTO notifications (user_id, title, message, type, related_id) SELECT user_id, 'Phản hồi ticket', $1, 'TICKET_REPLY', 0 FROM support_tickets WHERE id = $2`, [text.slice(0, 500), id]);
+        else await tx.query(`INSERT INTO notifications (user_id, title, message, type, related_id) SELECT u.id, 'Tin nhắn ticket mới', $1, 'TICKET_REPLY', 0 FROM users u WHERE u.role IN ('STAFF', 'ADMIN') AND u.status = 'ACTIVE' AND u.deleted_at IS NULL`, [text.slice(0, 500)]);
         return load(tx, current, id);
       });
       return success(await result);

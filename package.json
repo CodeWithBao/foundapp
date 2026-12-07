@@ -12,7 +12,7 @@
     "lint": "oxlint",
     "test:production-guard": "node --test scripts/production/*.test.mjs",
     "test:release": "node --test scripts/production/release.test.mjs",
-    "test:worker-postgres": "node --experimental-test-module-mocks --experimental-transform-types --test worker/test/postgres.test.mjs worker/test/postgres-auth.test.mjs worker/test/postgres-chatbot.test.mjs worker/test/postgres-safety.test.mjs worker/test/postgres-uploads.test.mjs",
+    "test:worker-postgres": "node --experimental-test-module-mocks --experimental-transform-types --test worker/test/postgres.test.mjs worker/test/postgres-auth.test.mjs worker/test/postgres-chatbot.test.mjs worker/test/postgres-safety.test.mjs worker/test/postgres-uploads.test.mjs worker/test/postgres-runtime.test.mjs",
     "test:worker-postgres-integration": "node --experimental-test-module-mocks --experimental-transform-types --test worker/test/postgres-integration.test.mjs",
     "typecheck:worker": "tsc -p worker/tsconfig.json --noEmit",
     "release:generate": "node scripts/production/release.mjs generate dist",

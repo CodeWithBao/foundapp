@@ -4,10 +4,19 @@ import { PostgresDatabase } from '../repositories/postgres.ts';
 const windowSeconds = 90;
 const maxSessions = 10_000;
 
+async function takePublicQuota(db: PostgresDatabase, request: Request) {
+  const key = request.headers.get('cf-connecting-ip')?.trim() || 'anonymous';
+  const result = await db.query<{ hits: number }>(`INSERT INTO rate_limits (key, window_start, hits) VALUES ($1, $2, 1)
+    ON CONFLICT (key) DO UPDATE SET window_start = CASE WHEN rate_limits.window_start <= $2 - 60000 THEN $2 ELSE rate_limits.window_start END,
+      hits = CASE WHEN rate_limits.window_start <= $2 - 60000 THEN 1 ELSE rate_limits.hits + 1 END RETURNING hits`, [`statistics:${key}`, Date.now()]);
+  if (Number(result.rows[0]?.hits ?? 101) > 100) throw new HttpError(429, 'RATE_LIMITED', 'Bạn gửi yêu cầu quá nhanh.');
+}
+
 export async function handlePostgresInsights(request: Request, path: string, db: PostgresDatabase) {
   const heartbeat = request.method === 'POST' && path === '/api/v1/statistics/heartbeat';
   if (path !== '/api/v1/statistics' && !heartbeat) return undefined;
   try {
+    await takePublicQuota(db, request);
     if (path === '/api/v1/statistics' && request.method !== 'GET') throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'Phương thức không được hỗ trợ.');
     if (heartbeat) {
       const body = await jsonObject(request, 128);

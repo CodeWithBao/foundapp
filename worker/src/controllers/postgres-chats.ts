@@ -21,7 +21,7 @@ function messageColumns(alias = 'm') {
     ${alias}.forward_source_id, ${alias}.recalled_at, ${alias}.text, ${alias}.image_url, ${alias}.read_at, ${alias}.created_at, ${alias}.updated_at`;
 }
 
-async function conversation(db: PostgresDatabase, id: number, userId: number) {
+async function conversation(db: PostgresDatabase, id: number, userId: number, limit = 100, before: number | null = null) {
   const result = await db.query(`SELECT c.id, c.item_id, c.participant_a, c.participant_b, c.blocked_by_a, c.blocked_by_b,
     c.archived_by_a, c.archived_by_b, c.pinned_by_a, c.pinned_by_b, c.manual_unread_by_a, c.manual_unread_by_b,
     c.last_message_at, c.created_at, c.updated_at, i.title AS item_title
@@ -29,8 +29,11 @@ async function conversation(db: PostgresDatabase, id: number, userId: number) {
     WHERE c.id = $1 AND (c.participant_a = $2 OR c.participant_b = $2)`, [id, userId]);
   const row = result.rows[0] as Record<string, any> | undefined;
   if (!row) throw new HttpError(404, 'CONVERSATION_NOT_FOUND', 'Cuộc trò chuyện không tồn tại.');
-  const messages = await db.query(`SELECT ${messageColumns()} FROM chat_messages WHERE conversation_id = $1 ORDER BY id ASC`, [id]);
-  return { ...row, messages: messages.rows };
+  const values: unknown[] = [id, limit];
+  const cursorClause = before === null ? '' : ' AND id < $3';
+  if (before !== null) values.push(before);
+  const messages = await db.query(`SELECT ${messageColumns()} FROM chat_messages WHERE conversation_id = $1${cursorClause} ORDER BY id DESC LIMIT $2`, values);
+  return { ...row, messages: messages.rows.reverse(), next_before: messages.rows.length === limit ? messages.rows[0]?.id ?? null : null };
 }
 
 async function assertParticipant(db: PostgresDatabase, id: number, userId: number) {
@@ -78,7 +81,13 @@ export async function handlePostgresChats(request: Request, path: string, db: Po
     const detail = new RegExp(`^${base}/(\\d+)$`).exec(path);
     if (detail) {
       const id = identifier(detail[1]);
-      if (request.method === 'GET') return success(await conversation(db, id, current.account.id));
+      if (request.method === 'GET') {
+        const url = new URL(request.url);
+        const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 100), 1), 100);
+        const beforeRaw = url.searchParams.get('before');
+        const before = beforeRaw ? identifier(beforeRaw) : null;
+        return success(await conversation(db, id, current.account.id, limit, before));
+      }
       if (request.method === 'DELETE') {
         const row = await assertParticipant(db, id, current.account.id);
         const column = row.participant_a === current.account.id ? 'deleted_by_a_at' : 'deleted_by_b_at';
@@ -133,6 +142,9 @@ async function sendMessage(db: PostgresDatabase, conversationId: number, senderI
     if (source) { const sourceRow = await tx.query('SELECT id, conversation_id, sender_id, text, image_url, recalled_at FROM chat_messages WHERE id = $1 AND recalled_at IS NULL AND (conversation_id = $2 OR EXISTS (SELECT 1 FROM chat_conversations sc WHERE sc.id = chat_messages.conversation_id AND (sc.participant_a = $3 OR sc.participant_b = $3)))', [source, conversationId, senderId]); if (!sourceRow.rows[0]) throw new HttpError(404, 'MESSAGE_NOT_FOUND', 'Tin nhắn nguồn không tồn tại.'); }
     const result = await tx.query(`INSERT INTO chat_messages (conversation_id, sender_id, client_message_id, request_digest, reply_to_id, forward_source_id, text, image_url, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW()) RETURNING ${messageColumns()}`, [conversationId, senderId, clientId || null, digest, replyTo, source, text || null, image || null]);
     await tx.query('UPDATE chat_conversations SET last_message_at = NOW(), updated_at = NOW() WHERE id = $1', [conversationId]);
+    await tx.query(`INSERT INTO notifications (user_id, title, message, type, related_id)
+      SELECT CASE WHEN participant_a = $2 THEN participant_b ELSE participant_a END, 'Tin nhắn mới', 'Bạn có tin nhắn mới trong cuộc trò chuyện.', 'CHAT_MESSAGE', $1
+      FROM chat_conversations WHERE id = $1`, [conversationId, senderId]);
     return result.rows[0];
   });
 }

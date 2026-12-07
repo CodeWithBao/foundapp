@@ -10,9 +10,27 @@ async function identity(request: Request, db: PostgresDatabase, env: PostgresAut
 }
 
 export async function handlePostgresUsers(request: Request, path: string, db: PostgresDatabase, env: PostgresAuthEnv) {
-  if (path !== '/api/v1/users' && path !== '/api/v1/users/profile') return undefined;
+  if (path !== '/api/v1/users' && path !== '/api/v1/users/profile' && !/^\/api\/v1\/users\/\d+$/.test(path)) return undefined;
   try {
     const actor = await identity(request, db, env);
+    const detailMatch = path.match(/^\/api\/v1\/users\/(\d+)$/);
+    if (detailMatch) {
+      const targetId = Number(detailMatch[1]);
+      if (!Number.isSafeInteger(targetId) || targetId < 1) throw new HttpError(400, 'INVALID_REQUEST', 'Mã tài khoản không hợp lệ.');
+      if (actor.account.role !== 'STAFF' && actor.account.role !== 'ADMIN' && targetId !== actor.account.id) throw new HttpError(403, 'FORBIDDEN', 'Bạn không có quyền xem tài khoản này.');
+      if (request.method === 'GET') {
+        const row = await db.query('SELECT id, name, email, role, phone, student_id, avatar, avatar_url, auth_provider, status, created_at, updated_at FROM users WHERE id = $1 AND deleted_at IS NULL', [targetId]);
+        if (!row.rows[0]) throw new HttpError(404, 'USER_NOT_FOUND', 'Không tìm thấy tài khoản.');
+        return success(row.rows[0]);
+      }
+      if (request.method === 'PUT') {
+        if (actor.account.role !== 'ADMIN' && targetId !== actor.account.id) throw new HttpError(403, 'FORBIDDEN', 'Bạn không có quyền sửa tài khoản này.');
+        const body = await jsonObject(request);
+        const updated = await db.query('UPDATE users SET name = COALESCE($1, name), phone = COALESCE($2, phone), student_id = COALESCE($3, student_id), updated_at = NOW() WHERE id = $4 AND deleted_at IS NULL RETURNING id, name, email, role, phone, student_id, avatar, avatar_url, auth_provider, status, created_at, updated_at', [body.name === undefined ? null : field(body.name, 100, true), body.phone === undefined ? null : field(body.phone, 20), body.student_id === undefined ? null : field(body.student_id, 50), targetId]);
+        if (!updated.rows[0]) throw new HttpError(404, 'USER_NOT_FOUND', 'Không tìm thấy tài khoản.');
+        return success(updated.rows[0]);
+      }
+    }
     if (request.method === 'GET' && path === '/api/v1/users') {
       if (actor.account.role !== 'STAFF' && actor.account.role !== 'ADMIN') throw new HttpError(403, 'FORBIDDEN', 'Bạn không có quyền xem danh sách người dùng.');
       const rows = await db.query(`SELECT id, name, email, role, phone, student_id, avatar, avatar_url, auth_provider, status, created_at, updated_at FROM users WHERE deleted_at IS NULL ORDER BY id ASC LIMIT 100`);

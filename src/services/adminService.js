@@ -6,6 +6,14 @@ import { mergeCanonicalLocations } from '../data/locations';
 const delay = (ms = 300) => new Promise(r => setTimeout(r, ms));
 
 const adminService = {
+  async getSettings() {
+    return apiClient.get('/admin/settings');
+  },
+
+  async updateSettings(settings) {
+    return apiClient.put('/admin/settings', settings);
+  },
+
   async getStats() {
     return withFallback(
       async () => {

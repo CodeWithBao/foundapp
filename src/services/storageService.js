@@ -43,12 +43,12 @@ const storageService = {
   },
 
   init() {
-    if (!this.isInitialized()) {
-      this.seed();
-    }
+    if (import.meta.env.PROD) return;
+    if (!this.isInitialized()) this.seed();
   },
 
   reset() {
+    if (import.meta.env.PROD) throw new Error('Không thể reset dữ liệu trong Production.');
     Object.values(STORAGE_KEYS).forEach(key => localStorage.removeItem(key));
     this.seed();
   },

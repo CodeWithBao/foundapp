@@ -30,6 +30,38 @@ export async function handlePostgresAdmin(request: Request, path: string, db: Po
       ]);
       return success({ ...users.rows[0], ...lost.rows[0], ...found.rows[0], ...returned.rows[0], ...claims.rows[0], ...pending.rows[0] });
     }
+    if (request.method === 'GET' && path === '/api/v1/admin/stats/monthly') {
+      const rows = await db.query(`WITH months AS (
+        SELECT date_trunc('month', CURRENT_DATE) - (n * INTERVAL '1 month') AS month_start
+        FROM generate_series(0, 11) AS n
+      ) SELECT to_char(month_start, '"T"MM') AS month,
+        COUNT(i.id) FILTER (WHERE i.type = 'LOST')::int AS lost,
+        COUNT(i.id) FILTER (WHERE i.type = 'FOUND')::int AS found
+        FROM months LEFT JOIN items i ON i.created_at >= month_start AND i.created_at < month_start + INTERVAL '1 month' AND i.deleted_at IS NULL
+        GROUP BY month_start ORDER BY month_start ASC`);
+      return success(rows.rows);
+    }
+    if (path === '/api/v1/admin/settings') {
+      if (request.method === 'GET') {
+        const result = await db.query<{ setting_key: string; setting_value: unknown }>('SELECT setting_key, setting_value FROM admin_settings ORDER BY setting_key ASC');
+        const settings = Object.fromEntries(result.rows.map(row => [row.setting_key, row.setting_value]));
+        return success(settings);
+      }
+      if (request.method === 'PUT') {
+        const body = await jsonObject(request);
+        const allowed = ['systemName', 'slogan', 'contactEmail', 'supportPhone', 'storageRetentionDays', 'requireProof'];
+        const entries = Object.entries(body).filter(([key]) => allowed.includes(key));
+        if (!entries.length) throw new HttpError(400, 'INVALID_REQUEST', 'Không có cài đặt hợp lệ.');
+        await db.transaction(async tx => {
+          for (const [key, value] of entries) {
+            if (key === 'storageRetentionDays' && (!Number.isInteger(value) || Number(value) < 1 || Number(value) > 3650)) throw new HttpError(400, 'INVALID_REQUEST', 'Thời gian lưu kho không hợp lệ.');
+            if (key === 'requireProof' && typeof value !== 'boolean') throw new HttpError(400, 'INVALID_REQUEST', 'Giá trị requireProof không hợp lệ.');
+            await tx.query('INSERT INTO admin_settings (setting_key, setting_value, updated_by, updated_at) VALUES ($1, $2::jsonb, $3, NOW()) ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_by = EXCLUDED.updated_by, updated_at = NOW()', [key, JSON.stringify(value), current.account.id]);
+          }
+        });
+        return success(null);
+      }
+    }
     if (request.method === 'GET' && path === '/api/v1/admin/users') {
       const url = new URL(request.url);
       const page = Math.max(1, Number(url.searchParams.get('page') ?? 1));
