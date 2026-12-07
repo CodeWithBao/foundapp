@@ -1,79 +1,39 @@
-/**
- * Cloudflare Pages Function Catch-all Proxy for /api/*
- * File path: functions/api/[[path]].js
- */
+function jsonError(status, error, message) {
+  return Response.json({ error, message }, { status, headers: { 'cache-control': 'no-store' } });
+}
 
-export async function onRequest(context) {
-  const { request, env, params } = context;
-
-  // 1. Get backend origin and proxy secret from environment variables
-  const backendOrigin = env.BACKEND_ORIGIN ? env.BACKEND_ORIGIN.replace(/\/+$/, '') : '';
-  const proxySecret = env.ORIGIN_PROXY_SECRET || '';
-
-  if (!backendOrigin) {
-    return new Response(
-      JSON.stringify({
-        error: 'BACKEND_ORIGIN_NOT_CONFIGURED',
-        message: 'Server environment variable BACKEND_ORIGIN is missing.',
-      }),
-      {
-        status: 500,
-        headers: { 'Content-Type': 'application/json' },
-      }
-    );
-  }
-
-  // 2. Build backend URL
+export async function onRequest({ request, env, params }) {
   const requestUrl = new URL(request.url);
   const path = Array.isArray(params.path) ? params.path.join('/') : (params.path || '');
-  const targetUrl = `${backendOrigin}/api/${path}${requestUrl.search}`;
-
-  // 3. Prepare headers and inject X-Origin-Secret
   const headers = new Headers(request.headers);
-  if (proxySecret) {
-    headers.set('X-Origin-Secret', proxySecret);
-  }
-
-  // Preserve original host or proxy headers
+  headers.delete('X-Origin-Secret');
   headers.set('X-Forwarded-Host', requestUrl.host);
-  headers.set('X-Forwarded-Proto', requestUrl.protocol.replace(':', ''));
-
-  // 4. Proxy request options
-  const init = {
-    method: request.method,
-    headers: headers,
-    redirect: 'follow',
-  };
-
-  // Attach body for non-GET/HEAD methods
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method.toUpperCase())) {
-    init.body = request.body;
-  }
+  headers.set('X-Forwarded-Proto', requestUrl.protocol.slice(0, -1));
+  const init = { method: request.method, headers, redirect: 'manual' };
+  if (!['GET', 'HEAD'].includes(request.method)) init.body = request.body;
 
   try {
-    const response = await fetch(targetUrl, init);
+    let response;
+    if (env.UNIFIND_API && typeof env.UNIFIND_API.fetch === 'function') {
+      // Internal service binding preserves the /api path; never retry writes against a second backend.
+      response = await env.UNIFIND_API.fetch(new Request(requestUrl.href, init));
+    } else {
+      const origin = env.BACKEND_ORIGIN?.replace(/\/+$/, '');
+      if (!origin) return jsonError(503, 'BACKEND_NOT_CONFIGURED', 'Máy chủ chưa được cấu hình.');
+      if (env.ORIGIN_PROXY_SECRET) headers.set('X-Origin-Secret', env.ORIGIN_PROXY_SECRET);
+      response = await fetch(`${origin}/api/${path}${requestUrl.search}`, { ...init, signal: AbortSignal.timeout(25000) });
+    }
+    if (response.status >= 300 && response.status < 400) {
+      return jsonError(502, 'BACKEND_REDIRECT', 'Máy chủ chuyển hướng không hợp lệ.');
+    }
     const responseHeaders = new Headers(response.headers);
-
-    // Optional CORS pass-through header optimization
-    responseHeaders.set('Access-Control-Allow-Origin', '*');
-    responseHeaders.set('Access-Control-Allow-Credentials', 'true');
-
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: responseHeaders,
-    });
-  } catch (err) {
-    return new Response(
-      JSON.stringify({
-        error: 'PROXY_FETCH_ERROR',
-        message: 'Failed to connect to backend origin server.',
-        details: err.message,
-      }),
-      {
-        status: 502,
-        headers: { 'Content-Type': 'application/json' },
-      }
-    );
+    responseHeaders.delete('Access-Control-Allow-Origin');
+    responseHeaders.delete('Access-Control-Allow-Credentials');
+    return new Response(response.body, { status: response.status, headers: responseHeaders });
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      return jsonError(504, 'BACKEND_TIMEOUT', 'Máy chủ phản hồi chậm. Vui lòng thử lại.');
+    }
+    return jsonError(502, 'PROXY_FETCH_ERROR', 'Không thể kết nối máy chủ.');
   }
 }

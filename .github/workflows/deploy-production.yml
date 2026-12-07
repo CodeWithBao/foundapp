@@ -103,6 +103,11 @@ jobs:
           test ! -e dist
           node scripts/production/release.mjs validate "$RUNNER_TEMP/foundapp-release-artifact" "$SOURCE_SHA"
           node scripts/production/cloudflare.mjs preflight
+          curl --fail --silent --show-error --max-time 20 \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/unifind-dntu" \
+            | jq -e '.success == true and .result.deployment_configs.production.services.UNIFIND_API.service == "unifind-api-production"' >/dev/null \
+            || { echo 'Production Pages UNIFIND_API service binding missing or incorrect'; exit 1; }
           [[ "$GOOGLE_CLIENT_ID" =~ ^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$ ]] || { echo 'Google OAuth client ID missing or invalid'; exit 1; }
           [[ "$GOOGLE_CLIENT_ID" != *-demo.apps.googleusercontent.com ]] || exit 1
           [[ "$GEMINI_MODEL" =~ ^gemini-[a-z0-9][a-z0-9._-]{0,72}$ ]] || { echo 'Gemini model missing or invalid'; exit 1; }
