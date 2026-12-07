@@ -68,3 +68,16 @@ test('PostgreSQL chatbot enforces the per-key request limit', async () => {
     message: 'Bạn gửi yêu cầu quá nhanh.',
   });
 });
+
+test('PostgreSQL chatbot returns a Gemini answer instead of fallback when provider responds', async t => {
+  const call = t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    assert.equal(init.headers['x-goog-api-key'], 'synthetic-test-key');
+    return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'Bạn hãy đăng tin báo mất thẻ sinh viên.' }] } }] });
+  });
+  const response = await handlePostgresChatbot(messageRequest('gemini-test'), '/api/v1/chatbot/message', { GEMINI_API_KEY: 'synthetic-test-key' });
+  assert.equal(response.status, 200);
+  const body = await json(response);
+  assert.equal(body.data.source, 'gemini');
+  assert.match(body.data.reply, /thẻ sinh viên/);
+  assert.equal(call.mock.callCount(), 1);
+});
