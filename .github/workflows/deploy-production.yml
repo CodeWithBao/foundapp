@@ -77,12 +77,6 @@ jobs:
           cache: npm
       - name: Install pinned deployment tooling
         run: npm ci
-      - name: Deploy exact-SHA PostgreSQL Worker
-        run: |
-          set -euo pipefail
-          npx --no-install wrangler deploy --config worker/wrangler.production.jsonc \
-            --var "UNIFIND_BUSINESS_READY:true" \
-            --var "UNIFIND_RELEASE_SHA:$SOURCE_SHA"
       - name: Prepare isolated empty artifact directory
         run: |
           set -euo pipefail
@@ -102,6 +96,12 @@ jobs:
           test ! -e dist
           node scripts/production/release.mjs validate "$RUNNER_TEMP/foundapp-release-artifact" "$SOURCE_SHA"
           node scripts/production/cloudflare.mjs preflight
+      - name: Deploy exact-SHA PostgreSQL Worker
+        run: |
+          set -euo pipefail
+          npx --no-install wrangler deploy --config worker/wrangler.production.jsonc \
+            --var "UNIFIND_BUSINESS_READY:true" \
+            --var "UNIFIND_RELEASE_SHA:$SOURCE_SHA"
       - name: Deploy the validated artifact once
         id: pages
         run: |
