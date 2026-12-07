@@ -1,76 +1,86 @@
 const rawBase = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || '/api/v1';
 const BASE_URL = (typeof rawBase === 'string' && rawBase.startsWith('http')) ? '/api/v1' : rawBase;
-const DEFAULT_TIMEOUT = 5000;
+const READ_TIMEOUT = 15000;
+const MUTATION_TIMEOUT = 30000;
+const READ_RETRIES = 2;
 
 export function getAuthToken() {
   return sessionStorage.getItem('token') || localStorage.getItem('token');
 }
 
+const isRetryableRead = (method, error) =>
+  ['GET', 'HEAD', 'OPTIONS'].includes(method) &&
+  (error.isNetworkError || [502, 503, 504].includes(error.status));
+
+const wait = delay => new Promise(resolve => setTimeout(resolve, delay));
+
 export async function apiFetch(endpoint, options = {}) {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), options.timeout || DEFAULT_TIMEOUT);
   const method = String(options.method || 'GET').toUpperCase();
   const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(method);
-
+  const timeout = Number(options.timeout) || (isMutation ? MUTATION_TIMEOUT : READ_TIMEOUT);
+  const maxAttempts = isMutation ? 1 : READ_RETRIES + 1;
   const token = getAuthToken();
-
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
-
   const headers = {
     ...(!isFormData ? { 'Content-Type': 'application/json' } : {}),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...options.headers,
   };
 
-  try {
-    const response = await fetch(`${BASE_URL}${endpoint}`, {
-      ...options,
-      headers,
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeout);
+    try {
+      const response = await fetch(`${BASE_URL}${endpoint}`, {
+        ...options,
+        headers,
+        signal: controller.signal,
+      });
 
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      const error = new Error(data.message || data.error || `HTTP Error ${response.status}`);
-      error.status = response.status;
-      error.code = data.error;
-      error.method = method;
-      error.endpoint = endpoint;
-      error.retryAfter = response.headers.get('Retry-After');
-      if (response.status >= 500) {
-        error.isServerError = true;
-        error.isNetworkError = true;
-        error.isUncertain = isMutation;
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        const error = new Error(data.message || data.error || `HTTP Error ${response.status}`);
+        error.status = response.status;
+        error.code = data.error;
+        error.method = method;
+        error.endpoint = endpoint;
+        error.retryAfter = response.headers.get('Retry-After');
+        if (response.status >= 500) {
+          error.isServerError = true;
+          error.isNetworkError = true;
+          error.isUncertain = isMutation;
+        }
+        throw error;
       }
-      throw error;
-    }
 
-    const data = await response.json();
-    return data.data !== undefined ? data.data : data;
-  } catch (err) {
-    clearTimeout(timeoutId);
-    if (err.name === 'AbortError') {
-      const timeoutErr = new Error('Network timeout');
-      timeoutErr.isNetworkError = true;
-      timeoutErr.isTimeout = true;
-      timeoutErr.isUncertain = isMutation;
-      timeoutErr.method = method;
-      timeoutErr.endpoint = endpoint;
-      throw timeoutErr;
+      const data = await response.json();
+      return data.data !== undefined ? data.data : data;
+    } catch (err) {
+      const requestError = err.name === 'AbortError'
+        ? Object.assign(new Error('Network timeout'), {
+          isNetworkError: true,
+          isTimeout: true,
+          isUncertain: isMutation,
+          method,
+          endpoint,
+        })
+        : err;
+      if (
+        requestError.message === 'Failed to fetch' ||
+        requestError.message?.includes('NetworkError') ||
+        requestError.message?.includes('fetch') ||
+        requestError.isServerError
+      ) {
+        requestError.isNetworkError = true;
+        if (isMutation) requestError.isUncertain = true;
+      }
+      requestError.method ||= method;
+      requestError.endpoint ||= endpoint;
+      if (!isRetryableRead(method, requestError) || attempt === maxAttempts) throw requestError;
+      await wait(250 * attempt);
+    } finally {
+      clearTimeout(timeoutId);
     }
-    if (
-      err.message === 'Failed to fetch' ||
-      err.message?.includes('NetworkError') ||
-      err.message?.includes('fetch') ||
-      err.isServerError
-    ) {
-      err.isNetworkError = true;
-      if (isMutation) err.isUncertain = true;
-    }
-    err.method ||= method;
-    err.endpoint ||= endpoint;
-    throw err;
   }
 }
 
