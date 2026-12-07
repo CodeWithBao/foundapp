@@ -31,3 +31,15 @@ test('legacy upload route is still blocked by readiness gate', async () => {
   const response = await postgresWorker.fetch(request('/api/v1/uploads', 'POST'), { UNIFIND_BUSINESS_READY: 'false' });
   assert.equal(response.status, 503);
 });
+
+
+test('database failure outside auth returns bounded JSON and does not leak connection details', async t => {
+  const log = t.mock.method(console, 'error', () => {});
+  const res = await postgresWorker.fetch(request('/api/v1/items'), { UNIFIND_BUSINESS_READY: 'true' });
+  assert.equal(res.status, 503);
+  const body = await res.json();
+  assert.equal(body.error, 'BACKEND_UNAVAILABLE');
+  assert.ok(body.request_id);
+  assert.doesNotMatch(JSON.stringify(body), /connectionString|HYPERDRIVE binding/);
+  assert.equal(log.mock.callCount(), 1);
+});

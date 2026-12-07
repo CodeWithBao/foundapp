@@ -47,6 +47,7 @@ async function databaseHealth(env: Env) {
 
 export default {
   async fetch(request: Request, env: Env) {
+    try {
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/health/live') {
       return response({ status: 'ok', liveness: true, database: false, business_ready: businessReady(env), ready: false });
@@ -86,5 +87,12 @@ export default {
     }
     if (request.method !== 'GET') return response({ error: 'METHOD_NOT_ALLOWED' }, 405);
     return response({ error: 'POSTGRES_API_NOT_READY' }, 503);
+    } catch (error) {
+      // Keep the public error contract stable for all domains without exposing SQL or secrets.
+      const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && /^[0-9A-Z]{5}$/.test(error.code) ? error.code : 'UNKNOWN';
+      const requestId = crypto.randomUUID();
+      console.error(JSON.stringify({ event: 'postgres_request_failure', method: request.method, sqlstate: code, request_id: requestId }));
+      return response({ success: false, error: 'BACKEND_UNAVAILABLE', message: 'Máy chủ đang gặp lỗi. Vui lòng thử lại hoặc liên hệ hỗ trợ.', request_id: requestId }, 503);
+    }
   },
 };

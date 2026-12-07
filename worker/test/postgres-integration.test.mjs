@@ -69,3 +69,10 @@ test('real PostgreSQL fixture serializes concurrent conversation uniqueness', { 
   const count = await sql(`SELECT COUNT(*)::int AS count FROM ${conversations}`);
   assert.equal(count.rows[0].count, 1);
 });
+
+
+test('Worker client preserves safe bigint IDs and epoch values as numbers, without rounding unsafe IDs', { skip }, async () => {
+  const result = await withPostgres({ connectionString }, db => db.query("SELECT 7::bigint AS id, 8::bigint AS user_id, 0::bigint AS auth_revoked_at, '7'::text AS text_id"));
+  assert.deepEqual(result.rows[0], { id: 7, user_id: 8, auth_revoked_at: 0, text_id: '7' });
+  await assert.rejects(withPostgres({ connectionString }, db => db.query('SELECT 9007199254740993::bigint AS id')), /outside safe range/);
+});

@@ -59,7 +59,7 @@ export async function handlePostgresItems(request: Request, path: string, db: Po
       if (!actor) throw new HttpError(401, 'INVALID_SESSION', 'Thiếu phiên đăng nhập.');
       if (request.method !== 'GET') throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'Phương thức không được hỗ trợ.');
       const contactId = identifier(path.split('/').at(-2)!);
-      const result = await db.query<{ phone: string | null; email: string }>('SELECT u.phone, u.email FROM items i JOIN users u ON u.id = i.user_id WHERE i.id = $1 AND i.deleted_at IS NULL', [contactId]);
+      const result = await db.query<{ phone: string | null; email: string }>('SELECT u.phone, u.email FROM items i JOIN users u ON u.id = i.user_id WHERE i.id = $1 AND i.deleted_at IS NULL AND i.is_hidden = FALSE AND u.deleted_at IS NULL AND u.status = \'ACTIVE\'', [contactId]);
       if (!result.rows[0]) throw new HttpError(404, 'ITEM_NOT_FOUND', 'Vật phẩm không tồn tại.');
       return success({ phone: result.rows[0].phone ?? '', email: result.rows[0].email });
     }
@@ -71,8 +71,10 @@ export async function handlePostgresItems(request: Request, path: string, db: Po
         return success(result.rows[0]);
       }
       const url = new URL(request.url);
-      const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 20), 1), 50);
-      const page = Math.max(Number(url.searchParams.get('page') ?? 1), 1);
+      const requestedLimit = Number(url.searchParams.get('limit') ?? 20);
+      const page = Number(url.searchParams.get('page') ?? 1);
+      if (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1 || !Number.isSafeInteger(page) || page < 1 || page > 100000) throw new HttpError(400, 'INVALID_REQUEST', 'Tham số phân trang không hợp lệ.');
+      const limit = Math.min(requestedLimit, 50);
       const values: unknown[] = [];
       const where = ['i.deleted_at IS NULL', 'i.is_hidden = FALSE'];
       const add = (sql: string, value: unknown) => { values.push(value); where.push(sql.replace('?', `$${values.length}`)); };
