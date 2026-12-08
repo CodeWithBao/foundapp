@@ -273,3 +273,17 @@ test('database failures cannot commit an account change or an orphaned audit row
     sql.exec('DROP TRIGGER reject_change');
   }
 });
+
+test('settings are ADMIN-only, validated, persisted and audited', async t => {
+  const { sql, request } = fixture(t);
+  assert.equal((await request('GET', '/settings', { actor: 2 })).status, 403);
+  assert.deepEqual(await data(await request('GET', '/settings')), {});
+  const saved = await data(await request('PUT', '/settings', {
+    body: { systemName: ' UniFind DNTU ', storageRetentionDays: 90, requireProof: false },
+  }));
+  assert.deepEqual(saved, { systemName: 'UniFind DNTU', storageRetentionDays: 90, requireProof: false });
+  assert.deepEqual(await data(await request('GET', '/settings')), saved);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'UPDATE_SETTINGS'").get().n, 1);
+  assert.equal((await request('PUT', '/settings', { body: { unknown: true } })).status, 400);
+  assert.equal((await request('PUT', '/settings', { body: { storageRetentionDays: 0 } })).status, 400);
+});
