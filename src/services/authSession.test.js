@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { beginAuthAttempt, clearSession, normalizeUser, persistSession, readSession } from './authSession.js';
+import { beginAuthAttempt, clearSession, getAuthAttempt, getSessionToken, isLatestAuthAttempt, isRememberedSession, normalizeUser, persistSession, readSession } from './authSession.js';
 
 class MemoryStorage {
   #values = new Map();
@@ -45,4 +45,31 @@ test('a stale auth response cannot overwrite a newer attempt', () => {
   assert.equal(persistSession({ token: 'old', user: { id: 1 } }, true, first), false);
   assert.equal(sessionStorage.getItem('token'), 'new');
   assert.equal(localStorage.getItem('token'), null);
+});
+
+
+test('logout invalidates an in-flight session validation or profile response', () => {
+  const attempt = beginAuthAttempt();
+  persistSession({ token: 'session-token', user: { id: 1 } }, false, attempt);
+  const snapshot = getAuthAttempt();
+  clearSession();
+  assert.equal(isLatestAuthAttempt(snapshot), false);
+  assert.equal(persistSession({ token: 'session-token', user: { id: 1 } }, false, snapshot), false);
+  assert.equal(getSessionToken(), null);
+  assert.equal(readSession(), null);
+});
+
+test('tokenless local demo session never retains a previous real token', () => {
+  persistSession({ token: 'previous-token', user: { id: 1 } }, true, beginAuthAttempt());
+  persistSession({ user: { id: 2 } }, true, beginAuthAttempt());
+  assert.equal(getSessionToken(), null);
+  assert.equal(readSession().id, 2);
+});
+
+test('session restoration follows the actual token storage', () => {
+  persistSession({ token: 'remembered-token', user: { id: 1 } }, true, beginAuthAttempt());
+  assert.equal(isRememberedSession(), true);
+  sessionStorage.setItem('token', 'other-token');
+  assert.equal(isRememberedSession(), false);
+  assert.equal(readSession(), null);
 });
