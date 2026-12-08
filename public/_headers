@@ -1,0 +1,5 @@
+# Google Identity Services needs opener communication for its popup callback.
+# Keep this narrow: no CSP, COEP, or frame-policy relaxation is introduced.
+/*
+  Cross-Origin-Opener-Policy: same-origin-allow-popups
+  Permissions-Policy: identity-credentials=(self "https://accounts.google.com")
