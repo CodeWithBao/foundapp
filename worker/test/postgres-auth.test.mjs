@@ -158,3 +158,31 @@ test('public statistics and heartbeat do not disclose online totals', async () =
   assert.equal(beat.status,200);
   assert.equal(Object.hasOwn(await beat.json(),'active_sessions'),false);
 });
+
+
+test('dedicated ADMIN login checks stored role before issuing JWT and preserves ordinary login', async () => {
+  const env = { JWT_SECRET: 'test-secret' };
+  const password = 'synthetic-admin-test-password';
+  const password_hash = await hash(password, 10);
+  const route = (db, path, supplied = password) => handlePostgresAuth(new Request('https://example.test'+path, {
+    method:'POST', headers:{'content-type':'application/json'},
+    body:JSON.stringify({email:base.email,password:supplied,role:'ADMIN'}),
+  }),path,db,env);
+  const path = '/api/v1/auth/admin/login';
+  for (const role of ['USER','STAFF','ADMIN']) {
+    const {db} = fixture({...base,role,password_hash});
+    const response = await route(db,path);
+    const body = await response.json();
+    assert.equal(response.status,role==='ADMIN'?200:401);
+    if(role==='ADMIN') {
+      assert.equal(body.data.user.role,'ADMIN');
+      assert.equal((await verifyPostgresToken(db,body.data.token,env)).account.role,'ADMIN');
+    } else {
+      assert.equal(body.error,'INVALID_CREDENTIALS');
+      assert.equal(Object.hasOwn(body,'data'),false);
+    }
+    assert.equal((await route(db,'/api/v1/auth/login')).status,200);
+  }
+  const {db}=fixture({...base,role:'ADMIN',password_hash});
+  assert.equal((await route(db,path,'wrong')).status,401);
+});

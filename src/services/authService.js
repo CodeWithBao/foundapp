@@ -1,4 +1,4 @@
-import { STORAGE_KEYS } from '../constants';
+import { STORAGE_KEYS, ROLES } from '../constants';
 import storageService from './storageService';
 import apiClient, { withFallback } from './apiClient';
 import { beginAuthAttempt, clearSession, getAuthAttempt, getSessionToken, isLatestAuthAttempt, isRememberedSession, normalizeUser, persistSession, readSession } from './authSession';
@@ -43,6 +43,17 @@ const authService = {
         return isLatestAuthAttempt(attempt) ? normalizeUser(safeUser) : null;
       }
     );
+  },
+
+  async adminLogin(identifier, password, remember = false) {
+    const attempt = beginAuthAttempt();
+    // Never fall back to mock users or persist a non-admin response.
+    const data = await apiClient.post('/auth/admin/login', { email: identifier, password });
+    if (!isLatestAuthAttempt(attempt)) return null;
+    if (normalizeUser(data?.user)?.role !== ROLES.ADMIN) {
+      throw new Error('Thông tin đăng nhập quản trị không hợp lệ.');
+    }
+    return acceptOnlineSession(data, remember, attempt);
   },
 
   async googleLogin(idToken, remember = false) {

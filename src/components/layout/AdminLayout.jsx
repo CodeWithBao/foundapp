@@ -233,7 +233,7 @@ export default function AdminLayout() {
 
   const handleLogout = () => {
     logout();
-    navigate('/login');
+    navigate('/admin/login', { replace: true });
   };
 
   const toggleSidebar = () => {
