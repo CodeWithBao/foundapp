@@ -98,7 +98,7 @@ export async function handlePostgresAdmin(request: Request, path: string, db: Po
       const where = ['deleted_at IS NULL'];
       if (role !== 'all') {
         if (!['USER', 'STAFF', 'ADMIN'].includes(role)) throw new HttpError(400, 'INVALID_REQUEST', 'Vai trò không hợp lệ.');
-        values.push(role); where.push(`role = ${values.length}`);
+        values.push(role); where.push(`role = $${values.length}`);
       }
       if (status === 'active') where.push("status = 'ACTIVE'");
       else if (status === 'blocked') where.push("status <> 'ACTIVE'");
