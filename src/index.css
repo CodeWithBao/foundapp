@@ -717,7 +717,7 @@
   .mobile-grid-card .item-card-meta svg { width: 12px; height: 12px; }
   .mobile-grid-card .item-card-meta span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mobile-grid-card .item-card-description { display: none; }
-  .mobile-grid-card .item-card-actions { padding-top: 7px; gap: 6px; }
+  .mobile-grid-card .item-card-actions { position: relative; z-index: 31; padding-top: 7px; gap: 6px; }
   .mobile-grid-card .item-card-counters { gap: 9px; }
   .mobile-grid-card .item-card-counters > * { min-height: 26px; gap: 4px; }
   .mobile-grid-card .item-card-counters svg { width: 12px; height: 12px; }
