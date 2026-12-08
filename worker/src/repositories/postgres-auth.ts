@@ -79,6 +79,28 @@ export async function updatePassword(db: PostgresDatabase, id: number, passwordH
   await db.query('UPDATE users SET password_hash = $1, auth_provider = \'LOCAL\', updated_at = NOW(), auth_revoked_at = GREATEST(auth_revoked_at, EXTRACT(EPOCH FROM NOW())::bigint) WHERE id = $2', [passwordHash, id]);
 }
 
+export async function createPasswordResetOtp(db: PostgresDatabase, userId: number, otpHash: string, expiresAt: Date) {
+  await db.query('UPDATE password_reset_otps SET consumed_at = NOW() WHERE user_id = $1 AND consumed_at IS NULL', [userId]);
+  const result = await db.query<{ id: number }>('INSERT INTO password_reset_otps (user_id, otp_hash, expires_at, created_at) VALUES ($1, $2, $3, NOW()) RETURNING id', [userId, otpHash, expiresAt]);
+  return result.rows[0].id;
+}
+
+export async function findLatestPasswordResetOtp(db: PostgresDatabase, userId: number, lock = false) {
+  const result = await db.query<{ id: number; otp_hash: string; expires_at: string; attempts: number; created_at: string }>(
+    `SELECT id, otp_hash, expires_at, attempts, created_at FROM password_reset_otps WHERE user_id = $1 AND consumed_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1${lock ? ' FOR UPDATE' : ''}`,
+    [userId],
+  );
+  return result.rows[0] ?? null;
+}
+
+export async function incrementPasswordResetOtpAttempt(db: PostgresDatabase, id: number) {
+  await db.query('UPDATE password_reset_otps SET attempts = attempts + 1 WHERE id = $1 AND consumed_at IS NULL', [id]);
+}
+
+export async function consumePasswordResetOtp(db: PostgresDatabase, id: number) {
+  await db.query('UPDATE password_reset_otps SET consumed_at = NOW() WHERE id = $1 AND consumed_at IS NULL', [id]);
+}
+
 export async function updateProfile(db: PostgresDatabase, id: number, changes: { name?: string; phone?: string; studentId?: string }) {
   const result = await db.query<PostgresAccount>(
     `UPDATE users SET name = COALESCE($1, name), phone = COALESCE($2, phone), student_id = COALESCE($3, student_id), updated_at = NOW()

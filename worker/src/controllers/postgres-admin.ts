@@ -2,6 +2,7 @@ import { hash } from 'bcryptjs';
 import { HttpError, failure, field, identifier, jsonObject, success } from '../http.ts';
 import { PostgresDatabase } from '../repositories/postgres.ts';
 import { verifyPostgresToken, type PostgresAuthEnv } from '../services/postgres-auth.ts';
+import { checkPasswordResetEmailReadiness } from '../services/password-reset-email.ts';
 
 async function admin(request: Request, db: PostgresDatabase, env: PostgresAuthEnv) {
   const header = request.headers.get('authorization') ?? '';
@@ -19,6 +20,13 @@ export async function handlePostgresAdmin(request: Request, path: string, db: Po
   if (!path.startsWith('/api/v1/admin/')) return undefined;
   try {
     const current = await admin(request, db, env);
+    if (request.method === 'GET' && path === '/api/v1/admin/password-reset/email-readiness') {
+      try {
+        return success(await checkPasswordResetEmailReadiness(env));
+      } catch {
+        throw new HttpError(503, 'PASSWORD_RESET_EMAIL_UNAVAILABLE', 'Không thể xác minh dịch vụ gửi email đặt lại mật khẩu.');
+      }
+    }
     if (request.method === 'GET' && path === '/api/v1/admin/stats/presence') {
       const result = await db.query<{ active_sessions: number }>("SELECT COUNT(*)::int AS active_sessions FROM site_presence WHERE seen_at > NOW() - INTERVAL '90 seconds'");
       if (!result.rows[0]) throw new HttpError(503, 'statistics_unavailable', 'Không tải được thống kê online.');
@@ -157,10 +165,13 @@ export async function handlePostgresAdmin(request: Request, path: string, db: Po
       if (password.length < 12 || !/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
         throw new HttpError(400, 'WEAK_PASSWORD', 'Mật khẩu mới phải dài ít nhất 12 ký tự và gồm chữ hoa, chữ thường, số và ký tự đặc biệt.');
       }
+      const target = await db.query<{ auth_provider: string; google_sub: string | null }>('SELECT auth_provider, google_sub FROM users WHERE id = $1 AND deleted_at IS NULL', [targetId]);
+      if (!target.rows[0]) throw new HttpError(404, 'USER_NOT_FOUND', 'Không tìm thấy tài khoản.');
+      if (target.rows[0].auth_provider === 'GOOGLE' || target.rows[0].google_sub) throw new HttpError(409, 'GOOGLE_ACCOUNT_RESET_VIA_OTP', 'Tài khoản Google phải đặt lại mật khẩu bằng mã OTP gửi đến email.');
       const passwordHash = await hash(password, 10);
       const updated = await db.query('UPDATE users SET password_hash = $1, auth_provider = \'LOCAL\', auth_revoked_at = EXTRACT(EPOCH FROM NOW())::bigint, updated_at = NOW() WHERE id = $2 AND deleted_at IS NULL', [passwordHash, targetId]);
       if (!updated.rowCount) throw new HttpError(404, 'USER_NOT_FOUND', 'Không tìm thấy tài khoản.');
-      await audit(db, current.account.id, current.account.name, 'RESET_PASSWORD', 'USER', targetId, 'Administrator reset password with an administrator-supplied temporary credential');
+      await audit(db, current.account.id, current.account.name, 'RESET_PASSWORD', 'USER', targetId, 'Administrator reset password for a local-password account');
       return success(null);
     }
     throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'Phương thức không được hỗ trợ.');

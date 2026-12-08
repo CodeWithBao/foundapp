@@ -163,6 +163,14 @@ const authService = {
       new_password: newPassword,
     }, { timeout: 12000 });
   },
+
+  async requestPasswordReset(email) {
+    return apiClient.post('/auth/password-reset/request', { email }, { timeout: 12000 });
+  },
+
+  async verifyPasswordReset(email, otp, newPassword) {
+    return apiClient.post('/auth/password-reset/verify', { email, otp, new_password: newPassword }, { timeout: 12000 });
+  },
 };
 
 export default authService;

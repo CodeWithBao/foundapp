@@ -30,6 +30,9 @@ const adminService = {
   async changeUserStatus(id, status, role) {
     return apiClient.put('/admin/users/' + encodeURIComponent(id) + '/status', {status, ...(role ? {role} : {})});
   },
+  async resetLocalUserPassword(id, newPassword) {
+    return apiClient.put('/admin/users/' + encodeURIComponent(id) + '/reset-password', { new_password: newPassword });
+  },
   async getSettings() {
     return apiClient.get('/admin/settings');
   },

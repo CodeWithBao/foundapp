@@ -24,6 +24,9 @@ interface Env {
   GOOGLE_CLIENT_ID?: string;
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
+  RESEND_API_KEY?: string;
+  PASSWORD_RESET_FROM_EMAIL?: string;
+  PASSWORD_RESET_OTP_TTL_MINUTES?: string;
   UNIFIND_BUSINESS_READY?: string;
 }
 

@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react';
-import { Search, Lock, Unlock, UserCheck } from 'lucide-react';
+import { Search, Lock, Unlock, UserCheck, KeyRound } from 'lucide-react';
 import adminService from '../../services/adminService';
 import { useAuth } from '../../context/AuthContext';
 import Select from '../../components/common/Select';
 import Badge from '../../components/common/Badge';
 import Pagination from '../../components/common/Pagination';
 import Avatar from '../../components/common/Avatar';
-import { ConfirmModal } from '../../components/common/Modal';
+import { ConfirmModal, Modal } from '../../components/common/Modal';
+import Input from '../../components/common/Input';
+import Button from '../../components/common/Button';
 import { formatDate } from '../../utils';
 import { toast } from 'sonner';
 
@@ -23,6 +25,9 @@ export default function AdminUsers() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [page, setPage] = useState(1);
   const [actionUser, setActionUser] = useState(null);
+  const [resetUser, setResetUser] = useState(null);
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetConfirmation, setResetConfirmation] = useState('');
   const perPage = 10;
 
   useEffect(() => {
@@ -62,6 +67,28 @@ export default function AdminUsers() {
       toast.success('Đã cập nhật vai trò.');
       setReload(v => v+1);
     } catch (err) { toast.error(err.message || 'Không thể đổi vai trò'); }
+    finally { setMutating(false); }
+  };
+
+  const handleResetPassword = async event => {
+    event.preventDefault();
+    if (!resetUser || mutating) return;
+    if (resetPassword.length < 12 || !/[a-z]/.test(resetPassword) || !/[A-Z]/.test(resetPassword) || !/[0-9]/.test(resetPassword) || !/[^A-Za-z0-9]/.test(resetPassword)) {
+      toast.error('Mật khẩu phải dài ít nhất 12 ký tự và gồm chữ hoa, chữ thường, số, ký tự đặc biệt.');
+      return;
+    }
+    if (resetPassword !== resetConfirmation) {
+      toast.error('Mật khẩu xác nhận không khớp.');
+      return;
+    }
+    setMutating(true);
+    try {
+      await adminService.resetLocalUserPassword(resetUser.id, resetPassword);
+      toast.success('Đã reset mật khẩu và thu hồi các phiên cũ.');
+      setResetUser(null);
+      setResetPassword('');
+      setResetConfirmation('');
+    } catch (err) { toast.error(err.message || 'Không thể reset mật khẩu'); }
     finally { setMutating(false); }
   };
 
@@ -227,6 +254,17 @@ export default function AdminUsers() {
                             <option value="ADMIN">ADMIN</option>
                           </select>
 
+                          {user.auth_provider === 'LOCAL' && String(user.id) !== String(currentUser?.id) && (
+                            <button
+                              disabled={mutating}
+                              onClick={() => setResetUser(user)}
+                              className="p-1.5 rounded text-burgundy-800 hover:bg-cream-200 transition-colors disabled:opacity-50"
+                              title="Reset mật khẩu tài khoản local"
+                              aria-label={`Reset mật khẩu cho ${user.name}`}
+                            >
+                              <KeyRound className="w-4 h-4" />
+                            </button>
+                          )}
                           <button
                             disabled={mutating || String(user.id) === String(currentUser?.id)}
                             onClick={() => setActionUser(user)}
@@ -285,6 +323,19 @@ export default function AdminUsers() {
         confirmText={actionUser?.status === 'blocked' ? 'Mở khóa ngay' : 'Khóa tài khoản'}
         variant={actionUser?.status === 'blocked' ? 'primary' : 'danger'}
       />
+
+      <Modal isOpen={!!resetUser} onClose={() => { if (!mutating) setResetUser(null); }} title="Reset mật khẩu tài khoản" size="sm" closeDisabled={mutating}>
+        <form onSubmit={handleResetPassword} className="space-y-4">
+          <p className="text-sm text-warm-gray-600">Đặt mật khẩu mới cho <strong>{resetUser?.name}</strong> ({resetUser?.email}). Các phiên đăng nhập hiện tại sẽ bị thu hồi.</p>
+          <Input label="Mật khẩu mới" type="password" value={resetPassword} onChange={event => setResetPassword(event.target.value)} autoComplete="new-password" disabled={mutating} />
+          <Input label="Xác nhận mật khẩu mới" type="password" value={resetConfirmation} onChange={event => setResetConfirmation(event.target.value)} autoComplete="new-password" disabled={mutating} />
+          <p className="text-xs text-warm-gray-500">Tối thiểu 12 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt.</p>
+          <div className="flex justify-end gap-3">
+            <Button type="button" variant="ghost" onClick={() => setResetUser(null)} disabled={mutating}>Hủy</Button>
+            <Button type="submit" loading={mutating} loadingText="Đang reset...">Reset mật khẩu</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { HttpError, failure, jsonObject, success } from '../http.ts';
 import { PostgresDatabase } from '../repositories/postgres.ts';
 import { publicAccount } from '../repositories/postgres-auth.ts';
-import { authRequestBody, changePasswordPostgres, googlePostgres, issuePostgresToken, loginPostgres, registerPostgres, verifyPostgresToken, type PostgresAuthEnv } from '../services/postgres-auth.ts';
+import { authRequestBody, changePasswordPostgres, googlePostgres, issuePostgresToken, loginPostgres, registerPostgres, requestGooglePasswordReset, verifyGooglePasswordReset, verifyPostgresToken, type PostgresAuthEnv } from '../services/postgres-auth.ts';
 
 function bearer(request: Request) {
   const value = request.headers.get('authorization') ?? '';
@@ -20,6 +20,14 @@ export async function handlePostgresAuth(request: Request, path: string, db: Pos
     if (request.method === 'POST' && path === '/api/v1/auth/google') {
       const body = await authRequestBody(request);
       return success(await googlePostgres(db, env, String(body.credential ?? body.id_token ?? '')));
+    }
+    if (request.method === 'POST' && path === '/api/v1/auth/password-reset/request') {
+      const body = await authRequestBody(request);
+      return success(await requestGooglePasswordReset(db, env, body.email));
+    }
+    if (request.method === 'POST' && path === '/api/v1/auth/password-reset/verify') {
+      const body = await authRequestBody(request);
+      return success(await verifyGooglePasswordReset(db, body.email, body.otp, body.new_password));
     }
     if (request.method === 'POST' && path === '/api/v1/auth/refresh') {
       const identity = await verifyPostgresToken(db, bearer(request), env);

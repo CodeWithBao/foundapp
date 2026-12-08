@@ -2,7 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
 export const PRODUCTION_WORKER_NAME = 'unifind-api-production';
-export const REQUIRED_PRODUCTION_SECRETS = ['JWT_SECRET', 'GEMINI_API_KEY'];
+export const REQUIRED_PRODUCTION_SECRETS = [
+  'JWT_SECRET',
+  'GEMINI_API_KEY',
+  'RESEND_API_KEY',
+  'PASSWORD_RESET_FROM_EMAIL',
+];
 
 export function validateWorkerSecretMetadata(metadata, workerName = PRODUCTION_WORKER_NAME) {
   if (workerName !== PRODUCTION_WORKER_NAME) throw new Error('unexpected Production Worker name');
