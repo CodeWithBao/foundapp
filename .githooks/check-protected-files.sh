@@ -12,8 +12,8 @@ is_protected_path() {
   base=${path##*/}
 
   case "$path" in
-    agents.md)
-      # Root repository policy is intentionally versioned.
+    readme.md|agents.md)
+      # README is the maintained documentation; allow removal of the old policy file.
       return 1
       ;;
     worker/migrations/*)

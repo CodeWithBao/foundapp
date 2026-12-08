@@ -35,5 +35,5 @@ test('blocks SQL outside approved migration paths and invalid migration names', 
 
 test('continues protecting sensitive non-SQL files', () => {
   assert.throws(run(['private/data.json', 'credentials.json', 'private-key.pem', 'notes.md']));
-  assert.doesNotThrow(run(['.env.example', 'AGENTS.md']));
+  assert.doesNotThrow(run(['.env.example', 'README.md', 'AGENTS.md']));
 });
