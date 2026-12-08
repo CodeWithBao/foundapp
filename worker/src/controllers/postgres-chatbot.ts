@@ -1,6 +1,8 @@
 import { jsonObject, success, failure, HttpError } from '../http.ts';
 import { chatbotBodyLimit, chatReply, geminiModel, parseChat, type GeminiConfig } from '../services/chatbot.ts';
 import type { PostgresDatabase } from '../repositories/postgres.ts';
+import { searchPublicItems, itemSearchPlan, itemSearchReply } from '../services/chatbot-item-search.ts';
+import { isGuarded } from '../services/chatbot.ts';
 
 const quotaWindow = 60_000;
 const quotaLimit = 20;
@@ -32,6 +34,16 @@ export async function handlePostgresChatbot(request: Request, path: string, conf
   try {
     await takeQuota(db, request);
     const input = parseChat(await jsonObject(request, chatbotBodyLimit));
+    if (db && !isGuarded(input.message)) {
+      const plan = itemSearchPlan(input.message, input.history.filter(turn => turn.role === 'user').flatMap(turn => turn.parts.map(part => part.text)));
+      if (plan) {
+        try {
+          return success(itemSearchReply(plan, await searchPublicItems(db, plan)), 200, 'Thành công');
+        } catch {
+          throw new HttpError(503, 'ITEM_SEARCH_UNAVAILABLE', 'Chưa thể tra cứu vật phẩm. Vui lòng thử lại.');
+        }
+      }
+    }
     return success(await chatReply(config, input, request.signal, async () => true), 200, 'Thành công');
   } catch (error) {
     if (error instanceof HttpError) return failure(error);

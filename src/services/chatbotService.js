@@ -127,6 +127,7 @@ export async function sendMessageToChatbot(message, history = []) {
     if (res && res.reply) {
       return {
         reply: res.reply,
+        items: Array.isArray(res.items) ? res.items.filter(item => Number.isSafeInteger(item?.id) && item.id > 0).slice(0, 5) : [],
         isGuardrail: res.is_guardrail || false,
         actionButtons: res.action_buttons || [],
         source: res.source || null,
@@ -137,8 +138,8 @@ export async function sendMessageToChatbot(message, history = []) {
   } catch (err) {
     const reason = err.isTimeout ? 'timeout' : err.isNetworkError ? 'network' : err.status ? `http_${err.status}` : 'unknown';
     return {
-      reply: 'Cú DNTU hiện không thể kết nối dịch vụ hỗ trợ. Tin nhắn của bạn chưa được ghi nhận thành yêu cầu. Vui lòng thử lại hoặc dùng chức năng tìm kiếm bên dưới.',
-      actionButtons: [{ label: 'Xem trang tìm kiếm', path: `/search?search=${encodeURIComponent(message)}` }],
+      reply: err.status === 429 ? 'Cú đang nhận quá nhiều yêu cầu. Bạn hãy thử lại sau một phút nhé.' : err.code === 'ITEM_SEARCH_UNAVAILABLE' ? 'Cú chưa thể tra cứu dữ liệu vật phẩm. Đây không phải kết quả không tìm thấy đồ. Bạn có thể thử lại hoặc mở trang tìm kiếm.' : 'Cú DNTU hiện không thể kết nối dịch vụ hỗ trợ. Tin nhắn của bạn chưa được ghi nhận thành yêu cầu. Vui lòng thử lại hoặc dùng chức năng tìm kiếm bên dưới.',
+      actionButtons: [{ label: 'Xem trang tìm kiếm', path: `/search?q=${encodeURIComponent(message)}` }],
       degraded: true,
       degradationReason: reason,
       errorCategory: 'service_unavailable',
@@ -221,7 +222,7 @@ export async function sendMessageToChatbot(message, history = []) {
     recorded: false,
     actionButtons: [
       { label: 'Chọn danh mục đồ', tab: 'categories' },
-      { label: 'Xem trang tìm kiếm', path: `/search?search=${encodeURIComponent(message)}` },
+      { label: 'Xem trang tìm kiếm', path: `/search?q=${encodeURIComponent(message)}` },
     ],
     state: 'welcome',
   };
