@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import authService from '../services/authService';
+import { getAuthAttempt, isLatestAuthAttempt } from '../services/authSession';
 import { ROLES } from '../constants';
 
 const AuthContext = createContext(null);
@@ -10,10 +11,11 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     let mounted = true;
+    const attempt = getAuthAttempt();
     authService.getCurrentUser().then(u => {
-      if (mounted) setUser(u);
+      if (mounted && isLatestAuthAttempt(attempt)) setUser(u);
     }).catch(() => {
-      if (mounted) setUser(null);
+      if (mounted && isLatestAuthAttempt(attempt)) setUser(null);
     }).finally(() => {
       if (mounted) setLoading(false);
     });
@@ -34,7 +36,7 @@ export function AuthProvider({ children }) {
 
   const register = useCallback(async (data) => {
     const u = await authService.register(data);
-    setUser(u);
+    if (u) setUser(u);
     return u;
   }, []);
 
@@ -46,7 +48,7 @@ export function AuthProvider({ children }) {
   const updateProfile = useCallback(async (data) => {
     if (!user) return;
     const updated = await authService.updateProfile(user.id, data);
-    setUser(updated);
+    if (updated) setUser(updated);
     return updated;
   }, [user]);
 

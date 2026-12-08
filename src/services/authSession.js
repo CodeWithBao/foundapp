@@ -14,6 +14,10 @@ export function beginAuthAttempt() {
   return latestAttempt;
 }
 
+export function getAuthAttempt() {
+  return latestAttempt;
+}
+
 export function isLatestAuthAttempt(attempt) {
   return attempt === latestAttempt;
 }
@@ -25,12 +29,16 @@ export function persistSession({ token, user }, remember, attempt) {
   other.removeItem(TOKEN_KEY);
   other.removeItem(STORAGE_KEYS.CURRENT_USER);
   if (token) target.setItem(TOKEN_KEY, token);
+  else target.removeItem(TOKEN_KEY);
   target.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(normalizeUser(user)));
   return true;
 }
 
 export function readSession() {
-  for (const storage of [sessionStorage, localStorage]) {
+  const storages = getSessionToken()
+    ? [sessionStorage, localStorage].filter(storage => storage.getItem(TOKEN_KEY) === getSessionToken())
+    : [sessionStorage, localStorage];
+  for (const storage of storages) {
     try {
       const raw = storage.getItem(STORAGE_KEYS.CURRENT_USER);
       if (raw) return normalizeUser(JSON.parse(raw));
@@ -51,4 +59,8 @@ export function clearSession() {
 
 export function getSessionToken() {
   return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY);
+}
+
+export function isRememberedSession() {
+  return !sessionStorage.getItem(TOKEN_KEY) && Boolean(localStorage.getItem(TOKEN_KEY));
 }

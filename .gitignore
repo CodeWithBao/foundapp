@@ -87,3 +87,13 @@ tailieu/
 tailieu
 .reference-site.*
 UniFind_DNTU_FINAL_SELECTED_DESIGNS/
+
+# Local workspaces and generated test/build artifacts
+/.local-5173/
+/.staging-context/
+/foundapp-migration/
+/test-results/
+/UniFind-DNTU-AI-DevKit/
+/.ai-work/
+/playwright-report/
+.wrangler/

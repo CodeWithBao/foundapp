@@ -1,7 +1,7 @@
 import { STORAGE_KEYS } from '../constants';
 import storageService from './storageService';
 import apiClient, { withFallback } from './apiClient';
-import { beginAuthAttempt, clearSession, getSessionToken, isLatestAuthAttempt, normalizeUser, persistSession, readSession } from './authSession';
+import { beginAuthAttempt, clearSession, getAuthAttempt, getSessionToken, isLatestAuthAttempt, isRememberedSession, normalizeUser, persistSession, readSession } from './authSession';
 
 const delay = (ms = 300) => new Promise(r => setTimeout(r, ms));
 
@@ -12,15 +12,22 @@ function normalizePayload(data = {}) {
   return payload;
 }
 
+function acceptOnlineSession(data, remember, attempt) {
+  if (!isLatestAuthAttempt(attempt)) return null;
+  const user = normalizeUser(data?.user || data);
+  if (typeof data?.token !== 'string' || !data.token.trim() || !user?.id) {
+    throw new Error('Máy chủ không trả về phiên đăng nhập hợp lệ.');
+  }
+  return persistSession({ token: data.token, user }, remember, attempt) ? user : null;
+}
+
 const authService = {
   async login(identifier, password, remember = false) {
     const attempt = beginAuthAttempt();
     return withFallback(
       async () => {
         const data = await apiClient.post('/auth/login', { email: identifier, password });
-        const user = normalizeUser(data.user || data);
-        persistSession({ token: data.token, user }, remember, attempt);
-        return isLatestAuthAttempt(attempt) ? user : null;
+        return acceptOnlineSession(data, remember, attempt);
       },
       async () => {
         await delay();
@@ -43,9 +50,7 @@ const authService = {
     return withFallback(
       async () => {
         const data = await apiClient.post('/auth/google', { credential: idToken });
-        const user = normalizeUser(data.user || data);
-        persistSession({ token: data.token, user }, remember, attempt);
-        return isLatestAuthAttempt(attempt) ? user : null;
+        return acceptOnlineSession(data, remember, attempt);
       },
       async () => {
         await delay();
@@ -55,15 +60,11 @@ const authService = {
   },
 
   async register(data) {
+    const attempt = beginAuthAttempt();
     return withFallback(
       async () => {
         const res = await apiClient.post('/auth/register', normalizePayload(data));
-        if (res.token) {
-          localStorage.setItem('token', res.token);
-        }
-        const user = normalizeUser(res.user || res);
-        storageService.set(STORAGE_KEYS.CURRENT_USER, user);
-        return user;
+        return acceptOnlineSession(res, true, attempt);
       },
       async () => {
         await delay();
@@ -84,8 +85,7 @@ const authService = {
         users.push(newUser);
         storageService.set(STORAGE_KEYS.USERS, users);
         const { password: _, ...safeUser } = newUser;
-        storageService.set(STORAGE_KEYS.CURRENT_USER, safeUser);
-        return safeUser;
+        return persistSession({ user: safeUser }, true, attempt) ? normalizeUser(safeUser) : null;
       }
     );
   },
@@ -98,16 +98,23 @@ const authService = {
   },
 
   async getCurrentUser() {
-    const cached = readSession();
+    const attempt = getAuthAttempt();
     const token = getSessionToken();
-    if (!token) return cached;
+    if (!token) {
+      if (!import.meta.env.PROD) return readSession();
+      // A cached user without a token cannot authenticate in Production.
+      clearSession();
+      return null;
+    }
+    const remember = isRememberedSession();
     try {
       const data = await apiClient.get('/auth/me');
+      if (!isLatestAuthAttempt(attempt) || getSessionToken() !== token) return null;
       const user = normalizeUser(data.user || data);
-      const remember = Boolean(localStorage.getItem('token'));
-      persistSession({ token, user }, remember, beginAuthAttempt());
+      persistSession({ token, user }, remember, attempt);
       return user;
     } catch (error) {
+      if (!isLatestAuthAttempt(attempt) || getSessionToken() !== token) return null;
       if (error.status === 401) {
         clearSession();
         return null;
@@ -117,11 +124,14 @@ const authService = {
   },
 
   async updateProfile(userId, data) {
+    const attempt = getAuthAttempt();
+    const token = getSessionToken();
+    const remember = isRememberedSession();
     return withFallback(
       async () => {
         const user = normalizeUser(await apiClient.put('/users/profile', normalizePayload(data)));
-        storageService.set(STORAGE_KEYS.CURRENT_USER, user);
-        return user;
+        if (!isLatestAuthAttempt(attempt) || getSessionToken() !== token) return null;
+        return persistSession({ token, user }, remember, attempt) ? user : null;
       },
       async () => {
         await delay();
@@ -131,8 +141,7 @@ const authService = {
         users[idx] = { ...users[idx], ...data };
         storageService.set(STORAGE_KEYS.USERS, users);
         const { password: _, ...safeUser } = users[idx];
-        storageService.set(STORAGE_KEYS.CURRENT_USER, safeUser);
-        return safeUser;
+        return persistSession({ user: safeUser }, remember, attempt) ? normalizeUser(safeUser) : null;
       }
     );
   },
