@@ -6,6 +6,30 @@ import { mergeCanonicalLocations } from '../data/locations';
 const delay = (ms = 300) => new Promise(r => setTimeout(r, ms));
 
 const adminService = {
+  async getOverview() {
+    const data = await apiClient.get('/admin/stats/overview');
+    const fields = ['total_items','total_users','total_lost_items','total_found_items','total_returned_items'];
+    if (!data || !fields.every(key => Number.isSafeInteger(data[key]) && data[key] >= 0)) throw new Error('Dữ liệu tổng quan không hợp lệ.');
+    return { totalItems: data.total_items, totalUsers: data.total_users, returnedItems: data.total_returned_items };
+  },
+  async getClaimCounts() {
+    const rows = await apiClient.get('/admin/stats/claims');
+    if (!Array.isArray(rows) || !rows.every(row => typeof row.status === 'string' && Number.isSafeInteger(row.value) && row.value >= 0)) throw new Error('Dữ liệu yêu cầu không hợp lệ.');
+    return rows;
+  },
+  async getDistribution() {
+    const data = await apiClient.get('/admin/stats/distribution');
+    if (!Array.isArray(data?.categories) || !Array.isArray(data?.locations)) throw new Error('Dữ liệu phân bố không hợp lệ.');
+    return data;
+  },
+  async getUsersPage({page = 1, limit = 10, search = '', role = 'all', status = 'all'} = {}) {
+    const result = await apiClient.get('/admin/users?' + new URLSearchParams({page,limit,search,role,status}));
+    if (!Array.isArray(result?.users) || !Number.isSafeInteger(result.total) || result.total < 0) throw new Error('Dữ liệu tài khoản không hợp lệ.');
+    return { total: result.total, users: result.users.map(u => ({...u, studentId: u.student_id, createdAt: u.created_at, avatar: u.avatar || u.avatar_url, status: u.status === 'ACTIVE' ? 'active' : 'blocked'})) };
+  },
+  async changeUserStatus(id, status, role) {
+    return apiClient.put('/admin/users/' + encodeURIComponent(id) + '/status', {status, ...(role ? {role} : {})});
+  },
   async getSettings() {
     return apiClient.get('/admin/settings');
   },
@@ -200,7 +224,9 @@ const adminService = {
         if (filters.search) queryParams.append('search', filters.search);
         const qs = queryParams.toString();
         const res = await apiClient.get(`/admin/audit-logs${qs ? '?' + qs : ''}`);
-        return Array.isArray(res) ? res : res.logs || [];
+        const rows = Array.isArray(res) ? res : res.logs;
+        if (!Array.isArray(rows)) throw new Error('Dữ liệu nhật ký không hợp lệ.');
+        return rows.map(row => ({ ...row, userName: row.userName ?? row.user_name, entityId: row.entityId ?? row.entity_id, createdAt: row.createdAt ?? row.created_at, ip: row.ip ?? row.ip_address }));
       },
       async () => {
         await delay();

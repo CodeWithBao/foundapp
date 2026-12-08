@@ -76,7 +76,9 @@ export async function handlePostgresItems(request: Request, path: string, db: Po
       if (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1 || !Number.isSafeInteger(page) || page < 1 || page > 100000) throw new HttpError(400, 'INVALID_REQUEST', 'Tham số phân trang không hợp lệ.');
       const limit = Math.min(requestedLimit, 50);
       const values: unknown[] = [];
-      const where = ['i.deleted_at IS NULL', 'i.is_hidden = FALSE'];
+      const administration = url.searchParams.get('administration') === '1';
+      if (administration && actor?.account.role !== 'ADMIN') throw new HttpError(403, 'FORBIDDEN', 'Chỉ ADMIN được xem danh sách quản trị.');
+      const where = ['i.deleted_at IS NULL', ...(administration ? [] : ['i.is_hidden = FALSE'])];
       const add = (sql: string, value: unknown) => { values.push(value); where.push(sql.replace('?', `$${values.length}`)); };
       const addPair = (sql: string, value: unknown) => {
         const first = values.length + 1;
@@ -102,7 +104,8 @@ export async function handlePostgresItems(request: Request, path: string, db: Po
       const offset = (page - 1) * limit;
       const sort = url.searchParams.get('sort');
       const order = sort === 'oldest' ? 'i.created_at ASC, i.id ASC' : sort === 'views' ? 'i.views DESC NULLS LAST, i.created_at DESC, i.id DESC' : 'i.created_at DESC, i.id DESC';
-      const rows = await db.query(`SELECT ${itemSelectColumns} FROM items i WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, limit, offset]);
+      const author = administration ? ', (SELECT name FROM users u WHERE u.id = i.user_id AND u.deleted_at IS NULL) AS user_name' : '';
+      const rows = await db.query(`SELECT ${itemSelectColumns}${author} FROM items i WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, limit, offset]);
       const total = Number(count.rows[0]?.count ?? 0);
       return success({ items: rows.rows, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) });
     }

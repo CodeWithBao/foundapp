@@ -13,8 +13,6 @@ import {
   Legend
 } from 'recharts';
 import adminService from '../../services/adminService';
-import claimService from '../../services/claimService';
-import itemService from '../../services/itemService';
 import { BarChart3, PieChart as PieChartIcon, TrendingUp, MapPin, Tag } from 'lucide-react';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 
@@ -34,106 +32,22 @@ export default function AdminStatistics() {
       setLoading(true);
       setLoadError('');
       try {
-        const [monthly, items, claims] = await Promise.all([
-          adminService.getMonthlyStats(),
-          itemService.getItems(),
-          claimService.getClaims ? claimService.getClaims() : Promise.resolve([])
+        const results = await Promise.allSettled([
+          adminService.getMonthlyStats(), adminService.getClaimCounts(), adminService.getDistribution()
         ]);
-
-        let dynamicMonthly = [];
-        if (items && items.length > 0) {
-          const now = new Date();
-          for (let i = 5; i >= 0; i--) {
-            const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-            const monthLabel = `Tháng ${d.getMonth() + 1}`;
-            const year = d.getFullYear();
-            const month = d.getMonth();
-
-            const countLost = items.filter(item => {
-              const itemDate = new Date(item.createdAt || item.created_at);
-              return itemDate.getFullYear() === year && itemDate.getMonth() === month && (item.type === 'LOST' || item.type === 'lost');
-            }).length;
-
-            const countFound = items.filter(item => {
-              const itemDate = new Date(item.createdAt || item.created_at);
-              return itemDate.getFullYear() === year && itemDate.getMonth() === month && (item.type === 'FOUND' || item.type === 'found');
-            }).length;
-
-            dynamicMonthly.push({ month: monthLabel, lost: countLost, found: countFound });
-          }
-        } else {
-          dynamicMonthly = [
-            { month: 'Tháng 1', lost: 0, found: 0 },
-            { month: 'Tháng 2', lost: 0, found: 0 },
-            { month: 'Tháng 3', lost: 0, found: 0 },
-            { month: 'Tháng 4', lost: 0, found: 0 },
-            { month: 'Tháng 5', lost: 0, found: 0 },
-            { month: 'Tháng 6', lost: 0, found: 0 },
-          ];
-        }
-
-        setMonthlyData(monthly && monthly.length > 0 && monthly[0].lost !== undefined ? monthly : dynamicMonthly);
-
-        // 1. Claim status distribution
-        const statusMap = { PENDING: 0, UNDER_REVIEW: 0, APPROVED: 0, REJECTED: 0, READY_FOR_HANDOVER: 0, COMPLETED: 0 };
-        (claims || []).forEach(c => {
-          if (c.status) statusMap[c.status] = (statusMap[c.status] || 0) + 1;
-        });
-
-        const statusLabels = {
-          PENDING: 'Chờ xử lý',
-          UNDER_REVIEW: 'Đang xem xét',
-          APPROVED: 'Đã duyệt',
-          REJECTED: 'Từ chối',
-          READY_FOR_HANDOVER: 'Chờ bàn giao',
-          COMPLETED: 'Hoàn tất bàn giao'
-        };
-        const statusColors = {
-          COMPLETED: '#26965C',
-          APPROVED: '#26965C',
-          READY_FOR_HANDOVER: '#527BA8',
-          UNDER_REVIEW: '#D8B26A',
-          PENDING: '#7C746E',
-          REJECTED: '#8F1725'
-        };
-
-        const claimFormatted = Object.entries(statusMap)
-          .filter(([_, count]) => count > 0)
-          .map(([key, value]) => ({
-            name: statusLabels[key] || key,
-            value,
-            color: statusColors[key] || '#7C746E'
-          }));
-
-        setClaimStatusData(claimFormatted.length ? claimFormatted : [
-          { name: 'Chưa có yêu cầu', value: 1, color: '#E6E1DA' }
-        ]);
-
-        // 2. Category distribution
-        const catMap = {};
-        (items || []).forEach(i => {
-          const catName = i.category?.name || i.category || 'Khác';
-          catMap[catName] = (catMap[catName] || 0) + 1;
-        });
-        const catSorted = Object.entries(catMap)
-          .map(([name, value]) => ({ name, value }))
-          .sort((a, b) => b.value - a.value)
-          .slice(0, 7);
-
-        setCategoryData(catSorted);
-
-        // 3. Location distribution
-        const locMap = {};
-        (items || []).forEach(i => {
-          const locName = i.location?.name || i.location || 'Khác';
-          locMap[locName] = (locMap[locName] || 0) + 1;
-        });
-        const locSorted = Object.entries(locMap)
-          .map(([name, value]) => ({ name, value }))
-          .sort((a, b) => b.value - a.value)
-          .slice(0, 6);
-
-        setLocationData(locSorted);
+        const errors = [];
+        if (results[0].status === 'fulfilled') setMonthlyData(results[0].value);
+        else { setMonthlyData([]); errors.push('Thống kê theo tháng'); }
+        if (results[1].status === 'fulfilled') {
+          const labels = { PENDING:'Chờ xử lý', UNDER_REVIEW:'Đang xem xét', APPROVED:'Đã duyệt', REJECTED:'Từ chối', READY_FOR_HANDOVER:'Chờ bàn giao', COMPLETED:'Hoàn tất bàn giao' };
+          const colors = { COMPLETED:'#26965C', APPROVED:'#26965C', READY_FOR_HANDOVER:'#527BA8', UNDER_REVIEW:'#D8B26A', PENDING:'#7C746E', REJECTED:'#8F1725' };
+          setClaimStatusData(results[1].value.filter(row=>row.value>0).map(row=>({name:labels[row.status] || row.status,value:row.value,color:colors[row.status]})));
+        } else { setClaimStatusData([]); errors.push('Trạng thái yêu cầu'); }
+        if (results[2].status === 'fulfilled') {
+          setCategoryData(results[2].value.categories);
+          setLocationData(results[2].value.locations);
+        } else { setCategoryData([]); setLocationData([]); errors.push('Danh mục và địa điểm'); }
+        if (errors.length) setLoadError('Không tải được: '+errors.join(', '));
 
       } catch (err) {
         console.error(err);

@@ -17,10 +17,10 @@ export function normalizeItem(item) {
   if (!item || typeof item !== 'object') return item;
   const locationName = typeof item.location === 'object' && item.location !== null
     ? item.location.name
-    : (item.locationName || item.location || '');
+    : (item.locationName || item.location_name || item.location || '');
   const categoryName = typeof item.category === 'object' && item.category !== null
     ? item.category.name
-    : (item.categoryName || item.category || '');
+    : (item.categoryName || item.category_name || item.category || '');
   
   let images = [];
   if (Array.isArray(item.images)) {
@@ -37,6 +37,7 @@ export function normalizeItem(item) {
   return {
     ...item,
     userId: item.userId ?? item.user_id ?? item.user?.id,
+    userName: item.userName ?? item.user_name ?? item.user?.name,
     location: locationName,
     locationName: locationName,
     category: categoryName,
@@ -49,6 +50,18 @@ export function normalizeItem(item) {
 }
 
 const itemService = {
+  async getAdminItemsPage({page = 1, limit = 10, type = 'all', status = 'all', search = ''} = {}) {
+    const params = new URLSearchParams({administration:'1',page,limit});
+    if (type !== 'all') params.set('type',type);
+    if (status !== 'all') params.set('status',status);
+    if (search.trim()) params.set('search',search.trim());
+    const data = await apiClient.get('/items?' + params);
+    if (!Array.isArray(data?.items) || !Number.isSafeInteger(data.total)) throw new Error('Dữ liệu bài đăng không hợp lệ.');
+    return {items:data.items.map(normalizeItem),total:data.total};
+  },
+  async setAdminHidden(id, hidden) {
+    return apiClient.put('/admin/posts/'+encodeURIComponent(id)+'/visibility',{is_hidden:hidden});
+  },
 	async uploadSelectedImages(images, onUpdate) {
 		const ordered = normalizeImageOrder(images || []);
 		if (ordered.length > MAX_IMAGES) throw new Error(`Chỉ được tải tối đa ${MAX_IMAGES} ảnh.`);

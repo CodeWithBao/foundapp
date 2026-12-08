@@ -24,6 +24,25 @@ export async function handlePostgresAdmin(request: Request, path: string, db: Po
       if (!result.rows[0]) throw new HttpError(503, 'statistics_unavailable', 'Không tải được thống kê online.');
       return success({ active_sessions: result.rows[0].active_sessions, window_seconds: 90, updated_at: new Date().toISOString() });
     }
+    if (request.method === 'GET' && path === '/api/v1/admin/stats/overview') {
+      const result = await db.query(`SELECT
+        (SELECT COUNT(*)::int FROM users WHERE deleted_at IS NULL) AS total_users,
+        COUNT(*)::int AS total_items,
+        COUNT(*) FILTER (WHERE type = 'LOST')::int AS total_lost_items,
+        COUNT(*) FILTER (WHERE type = 'FOUND')::int AS total_found_items,
+        COUNT(*) FILTER (WHERE status = 'RETURNED')::int AS total_returned_items
+        FROM items WHERE deleted_at IS NULL`);
+      return success(result.rows[0]);
+    }
+    if (request.method === 'GET' && path === '/api/v1/admin/stats/claims') {
+      const rows = await db.query("SELECT status, COUNT(*)::int AS value FROM claims WHERE deleted_at IS NULL GROUP BY status ORDER BY status");
+      return success(rows.rows);
+    }
+    if (request.method === 'GET' && path === '/api/v1/admin/stats/distribution') {
+      const categories = await db.query(`SELECT COALESCE(c.name, 'Khác') AS name, COUNT(*)::int AS value FROM items i LEFT JOIN categories c ON c.id=i.category_id WHERE i.deleted_at IS NULL GROUP BY 1 ORDER BY value DESC, name LIMIT 7`);
+      const locations = await db.query(`SELECT COALESCE(l.name, 'Khác') AS name, COUNT(*)::int AS value FROM items i LEFT JOIN locations l ON l.id=i.location_id WHERE i.deleted_at IS NULL GROUP BY 1 ORDER BY value DESC, name LIMIT 6`);
+      return success({ categories: categories.rows, locations: locations.rows });
+    }
     if (request.method === 'GET' && path === '/api/v1/admin/stats') {
       const [users, lost, found, returned, claims, pending] = await Promise.all([
         db.query('SELECT COUNT(*)::int AS total_users FROM users WHERE deleted_at IS NULL'),
@@ -69,20 +88,42 @@ export async function handlePostgresAdmin(request: Request, path: string, db: Po
     }
     if (request.method === 'GET' && path === '/api/v1/admin/users') {
       const url = new URL(request.url);
-      const page = Math.max(1, Number(url.searchParams.get('page') ?? 1));
-      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 20)));
-      const search = url.searchParams.get('search')?.trim() ?? '';
+      const page = Number(url.searchParams.get('page') ?? 1);
+      const limit = Number(url.searchParams.get('limit') ?? 20);
+      if (!Number.isSafeInteger(page) || page < 1 || page > 100000 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new HttpError(400, 'INVALID_REQUEST', 'Phân trang không hợp lệ.');
+      const search = field(url.searchParams.get('search') ?? '', 200);
+      const role = url.searchParams.get('role') ?? 'all';
+      const status = url.searchParams.get('status') ?? 'all';
       const values: unknown[] = [];
       const where = ['deleted_at IS NULL'];
+      if (role !== 'all') {
+        if (!['USER', 'STAFF', 'ADMIN'].includes(role)) throw new HttpError(400, 'INVALID_REQUEST', 'Vai trò không hợp lệ.');
+        values.push(role); where.push(`role = ${values.length}`);
+      }
+      if (status === 'active') where.push("status = 'ACTIVE'");
+      else if (status === 'blocked') where.push("status <> 'ACTIVE'");
+      else if (status !== 'all') throw new HttpError(400, 'INVALID_REQUEST', 'Trạng thái không hợp lệ.');
       if (search) { values.push(`%${search}%`); where.push(`(name ILIKE $${values.length} OR email ILIKE $${values.length} OR student_id ILIKE $${values.length})`); }
       const count = await db.query<{ count: string }>(`SELECT COUNT(*)::text AS count FROM users WHERE ${where.join(' AND ')}`, values);
       const offset = (page - 1) * limit;
-      const rows = await db.query(`SELECT id, name, email, role, phone, student_id, auth_provider, status, created_at, updated_at FROM users WHERE ${where.join(' AND ')} ORDER BY id ASC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, limit, offset]);
+      const rows = await db.query(`SELECT id, name, email, role, phone, student_id, avatar, avatar_url, auth_provider, status, created_at, updated_at, (SELECT COUNT(*)::int FROM items i WHERE i.user_id=users.id AND i.deleted_at IS NULL) AS post_count FROM users WHERE ${where.join(' AND ')} ORDER BY id ASC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, limit, offset]);
       return success({ users: rows.rows, total: Number(count.rows[0]?.count ?? 0), page, limit });
     }
     if (request.method === 'GET' && path === '/api/v1/admin/audit-logs') {
       const rows = await db.query('SELECT id, user_id, user_name, action, entity, entity_id, description, ip_address, created_at FROM audit_logs ORDER BY created_at DESC, id DESC LIMIT 500');
       return success(rows.rows);
+    }
+    const visibilityMatch = path.match(/^\/api\/v1\/admin\/posts\/(\d+)\/visibility$/);
+    if (request.method === 'PUT' && visibilityMatch) {
+      const id = identifier(visibilityMatch[1]);
+      const body = await jsonObject(request);
+      if (typeof body.is_hidden !== 'boolean') throw new HttpError(400, 'INVALID_REQUEST', 'Trạng thái hiển thị không hợp lệ.');
+      await db.transaction(async tx => {
+        const updated = await tx.query('UPDATE items SET is_hidden=$1, updated_at=NOW() WHERE id=$2 AND deleted_at IS NULL', [body.is_hidden,id]);
+        if (!updated.rowCount) throw new HttpError(404,'ITEM_NOT_FOUND','Không tìm thấy bài đăng.');
+        await audit(tx,current.account.id,current.account.name,'UPDATE','ITEM',id,body.is_hidden?'Ẩn bài đăng':'Hiện bài đăng');
+      });
+      return success(null);
     }
     const statusMatch = path.match(/^\/api\/v1\/admin\/users\/(\d+)\/status$/);
     if (request.method === 'PUT' && statusMatch) {
