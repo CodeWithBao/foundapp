@@ -18,7 +18,7 @@ import {
   MicOff,
   Volume2,
   VolumeX,
-  QrCode,
+  Package,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
@@ -109,7 +109,6 @@ export default function DNTUOwlAssistant() {
   });
   const [isListening, setIsListening] = useState(false);
   const [attachedImage, setAttachedImage] = useState(null);
-  const [qrModalItem, setQrModalItem] = useState(null);
 
   const drag = useRef(null);
   const inactivityTimer = useRef(null);
@@ -464,6 +463,13 @@ export default function DNTUOwlAssistant() {
     setActiveTab('chat');
     const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
     const topicLabel = topic.label || topic.title || 'Hỗ trợ trực tiếp từ nhân viên';
+    if (!user?.id) {
+      setMessages(prev => [...prev, { id: `bot-${Date.now()}`, sender: 'bot', text: 'Bạn cần đăng nhập để gửi yêu cầu hỗ trợ cho nhân viên.', timestamp: timeStr, actionButtons: [{ label: 'Đăng nhập', path: '/login' }] }]);
+      return;
+    }
+    if (isTyping) return;
+    setIsTyping(true);
+    try {
 
     // Tạo ticket gửi Nhân viên (Staff)
     const newTicket = await ticketService.createTicket({
@@ -499,12 +505,16 @@ export default function DNTUOwlAssistant() {
         },
       ]);
     }, 800);
+    } catch (_) {
+      setIsTyping(false);
+      setMessages(prev => [...prev, { id: `bot-${Date.now()}`, sender: 'bot', text: 'Chưa xác nhận được yêu cầu hỗ trợ đã được lưu. Hãy kiểm tra lại hoặc thử sau.', timestamp: timeStr }]);
+    }
   };
 
   // Gửi tin nhắn tự do (hỗ trợ kèm ảnh và voice input)
   const handleSendMessage = async (e) => {
     e?.preventDefault();
-    if (!inputMessage.trim() && !attachedImage) return;
+    if (isTyping || (!inputMessage.trim() && !attachedImage)) return;
 
     const text = inputMessage.trim() || (attachedImage ? 'Tôi gửi hình ảnh này nhờ Cú DNTU hỗ trợ kiểm tra đồ thất lạc' : '');
     const currentAttachedImage = attachedImage;
@@ -529,16 +539,18 @@ export default function DNTUOwlAssistant() {
     // Tự động đẩy tin nhắn vào Ticket của Admin để hiển thị realtime
     if (activeTicket) {
       setMascotState('staff');
-      void ticketService.addMessage(activeTicket.id, {
-        sender: 'user',
-        senderName: user?.name || 'Sinh viên',
-        text: currentAttachedImage ? `${text} [Đính kèm ảnh: ${currentAttachedImage.name}]` : text,
-      });
-
       setIsTyping(true);
-      setTimeout(() => {
+      try {
+        await ticketService.addMessage(activeTicket.id, {
+          sender: 'user',
+          senderName: user?.name || 'Sinh viên',
+          text: currentAttachedImage ? text + ' (Ảnh chưa được gửi; vui lòng bổ sung qua bài đăng.)' : text,
+        });
+      } catch (_) {
+        setMessages(prev => [...prev, { id: 'ticket-error-'+Date.now(), sender: 'bot', text: 'Chưa xác nhận tin nhắn đã được gửi cho nhân viên. Hãy kiểm tra lại trước khi gửi lại.', timestamp: timeStr }]);
+      } finally {
         setIsTyping(false);
-      }, 500);
+      }
       return;
     }
 
@@ -546,7 +558,9 @@ export default function DNTUOwlAssistant() {
     setIsTyping(true);
 
     try {
-      const response = await chatbotService.sendMessage(text, messages);
+      const response = currentAttachedImage && !inputMessage.trim()
+        ? { reply: 'Cú chưa hỗ trợ nhận dạng ảnh trong cuộc trò chuyện này. Bạn hãy mô tả loại đồ, màu sắc và địa điểm để Cú tra cứu, hoặc đính kèm ảnh trong bài đăng chính thức.', actionButtons: [{ label: 'Đăng tin báo mất', path: '/report-lost' }, { label: 'Đăng tin nhặt được', path: '/report-found' }] }
+        : await chatbotService.sendMessage(text, messages);
       setIsTyping(false);
 
       if (response.tab) {
@@ -575,7 +589,8 @@ export default function DNTUOwlAssistant() {
           sender: 'bot',
           text: response.degraded && response.source === 'fallback' && !response.isGuardrail
             ? `${response.reply}\n\n(Cú đang dùng hướng dẫn dự phòng, chưa kết nối được AI.)`
-            : response.reply,
+            : `${response.reply}${currentAttachedImage && inputMessage.trim() ? '\n\nẢnh chưa được AI phân tích; kết quả dựa trên phần mô tả văn bản.' : ''}`,
+          source: response.source,
           timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
           items: response.items,
           actionButtons: response.actionButtons,
@@ -599,6 +614,7 @@ export default function DNTUOwlAssistant() {
   };
 
   const handleResetConversation = () => {
+    if (isTyping) return;
     setMessages(INITIAL_MESSAGES);
     setActiveTab('chat');
     setMascotState('welcome');
@@ -976,14 +992,11 @@ export default function DNTUOwlAssistant() {
                               navigate(`/items/${item.id}`);
                             }}
                           >
-                            <img
-                              src={
-                                item.images?.[0] ||
-                                '/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit/items/sample/wallet.webp'
-                              }
-                              alt={item.title}
-                              className="w-12 h-12 rounded-lg object-cover border border-stone-200 shrink-0 group-hover:scale-105 transition-transform"
-                            />
+                            {item.images?.[0] ? (
+                              <img src={item.images[0]} alt={item.title} loading="lazy" className="w-12 h-12 rounded-lg object-cover border border-stone-200 shrink-0" onError={event => { event.currentTarget.hidden = true; }} />
+                            ) : (
+                              <div className="w-12 h-12 rounded-lg bg-stone-100 border border-stone-200 shrink-0 grid place-items-center text-stone-500" aria-label="Không có ảnh"><Package size={22} /></div>
+                            )}
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center justify-between gap-1">
                                 <h5 className="text-xs font-bold text-stone-900 truncate group-hover:text-[#981B1E]">
@@ -991,12 +1004,12 @@ export default function DNTUOwlAssistant() {
                                 </h5>
                                 <span
                                   className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                                    item.type === 'lost'
+                                    String(item.type).toUpperCase() === 'LOST'
                                       ? 'bg-rose-100 text-rose-700'
                                       : 'bg-emerald-100 text-emerald-700'
                                   }`}
                                 >
-                                  {item.type === 'lost' ? 'Đang tìm' : 'Đã nhặt'}
+                                  {String(item.type).toUpperCase() === 'LOST' ? 'Đang tìm' : 'Đã nhặt'}
                                 </span>
                               </div>
                               <p className="text-[10px] text-stone-500 truncate mt-0.5">
@@ -1007,17 +1020,6 @@ export default function DNTUOwlAssistant() {
                                   <span>Xem chi tiết</span>
                                   <ExternalLink size={10} />
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setQrModalItem(item);
-                                  }}
-                                  className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-stone-100 text-stone-700 hover:bg-[#981B1E]/10 hover:text-[#981B1E] flex items-center gap-0.5 transition-colors"
-                                  title="Mã QR xác minh nhận lại đồ"
-                                >
-                                  <QrCode size={10} /> QR
-                                </button>
                               </div>
                             </div>
                           </div>
@@ -1028,7 +1030,7 @@ export default function DNTUOwlAssistant() {
                             type="button"
                             onClick={() => {
                               setOpen(false);
-                              navigate(`/search?search=${encodeURIComponent(msg.categoryName)}`);
+                              navigate(`/search?q=${encodeURIComponent(msg.categoryName)}`);
                             }}
                             className="w-full text-center py-1.5 rounded-lg border border-[#981B1E]/20 text-[#981B1E] hover:bg-[#981B1E]/5 text-[11px] font-bold transition-all"
                           >
@@ -1218,62 +1220,6 @@ export default function DNTUOwlAssistant() {
           draggable="false"
         />
       </button>
-
-      {/* DIALOG XÁC MINH QR TỪ ASSET KIT */}
-      {qrModalItem && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-stone-200 space-y-4 text-center relative animate-scaleUp">
-            <button
-              type="button"
-              onClick={() => setQrModalItem(null)}
-              className="absolute top-3 right-3 p-1 rounded-full text-stone-400 hover:bg-stone-100 hover:text-stone-700 transition-colors"
-              aria-label="Đóng"
-            >
-              <X size={18} />
-            </button>
-            <div className="w-14 h-14 mx-auto rounded-full bg-[#981B1E]/10 flex items-center justify-center text-[#981B1E]">
-              <QrCode size={30} />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-stone-900">Xác minh nhận lại đồ</h3>
-              <p className="text-xs text-stone-500 mt-1">
-                Xuất trình mã này cho nhân viên quản lý tại phòng Hành chính DNTU
-              </p>
-            </div>
-            <div className="p-4 bg-stone-50 border border-stone-200 rounded-xl space-y-1">
-              <div className="text-[11px] font-bold text-stone-400 uppercase tracking-wider">Mã hồ sơ xác thực</div>
-              <div className="text-2xl font-black text-[#981B1E] tracking-widest font-mono">
-                {qrModalItem.code || `LF-${String(qrModalItem.id).padStart(4, '0')}`}
-              </div>
-              <div className="text-xs font-semibold text-stone-700 truncate">{qrModalItem.title}</div>
-            </div>
-            <div className="text-[11px] text-stone-400">
-              Vui lòng mang theo Thẻ sinh viên hoặc CCCD để nhân viên đối soát thông tin.
-            </div>
-            <div className="flex gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setQrModalItem(null)}
-                className="flex-1 py-2 text-xs font-bold text-stone-600 bg-stone-100 hover:bg-stone-200 rounded-xl transition-all"
-              >
-                Đóng
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const itemId = qrModalItem.id;
-                  setQrModalItem(null);
-                  setOpen(false);
-                  navigate(`/items/${itemId}`);
-                }}
-                className="flex-1 py-2 text-xs font-bold text-white bg-[#981B1E] hover:bg-[#7d1416] rounded-xl transition-all shadow-xs"
-              >
-                Xem hồ sơ
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </aside>
   );
 }
