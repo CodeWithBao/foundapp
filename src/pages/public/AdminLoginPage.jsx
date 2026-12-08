@@ -9,7 +9,7 @@ import DNTULogo from '../../components/common/DNTULogo';
 import { ROLES } from '../../constants';
 
 export default function AdminLoginPage() {
-  const { login, logout, user, loading: sessionLoading } = useAuth();
+  const { adminLogin, user, loading: sessionLoading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [email, setEmail] = useState('');
@@ -31,12 +31,12 @@ export default function AdminLoginPage() {
     setLoading(true);
     setError('');
     try {
-      const account = await login(email.trim(), password, rememberMe);
-      if (account?.role !== ROLES.ADMIN) {
-        logout();
-        throw new Error('Tài khoản này không có quyền quản trị.');
-      }
-      navigate('/admin', { replace: true, state: location.state });
+      const account = await adminLogin(email.trim(), password, rememberMe);
+      if (!account) return;
+      const from = location.state?.from;
+      const path = from?.pathname;
+      const allowed = new Set(['/admin', '/admin/users', '/admin/categories', '/admin/locations', '/admin/posts', '/admin/claims', '/admin/reports', '/admin/audit-logs', '/admin/statistics', '/admin/settings']);
+      navigate(allowed.has(path) ? path : '/admin', { replace: true });
     } catch (err) {
       const message = err.message || 'Đăng nhập quản trị thất bại. Vui lòng kiểm tra lại thông tin.';
       setError(message);
@@ -55,7 +55,7 @@ export default function AdminLoginPage() {
             <ShieldCheck aria-hidden="true" />
           </div>
           <h1 className="mt-4 text-2xl font-serif font-semibold text-text-dark">Đăng nhập quản trị</h1>
-          <p className="mt-2 text-sm text-muted">Chỉ sử dụng email quản trị và mật khẩu đã được cấp.</p>
+          <p className="mt-2 text-sm text-muted">Cổng quản trị UniFind DNTU · Chỉ dành cho ADMIN.</p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
@@ -68,7 +68,7 @@ export default function AdminLoginPage() {
           </div>
           <label className="flex items-center gap-2 text-sm text-muted">
             <input type="checkbox" checked={rememberMe} onChange={event => setRememberMe(event.target.checked)} disabled={loading} />
-            Ghi nhớ phiên đăng nhập trên thiết bị này
+            Ghi nhớ trên thiết bị cá nhân
           </label>
           {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
           <Button type="submit" className="w-full" disabled={loading || sessionLoading}>{loading ? 'Đang xác thực…' : 'Đăng nhập quản trị'}</Button>

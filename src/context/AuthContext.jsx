@@ -28,6 +28,12 @@ export function AuthProvider({ children }) {
     return u;
   }, []);
 
+  const adminLogin = useCallback(async (identifier, password, remember = false) => {
+    const u = await authService.adminLogin(identifier, password, remember);
+    if (u) setUser(u);
+    return u;
+  }, []);
+
   const googleLogin = useCallback(async (idToken, remember = false) => {
     const u = await authService.googleLogin(idToken, remember);
     if (u) setUser(u);
@@ -57,7 +63,7 @@ export function AuthProvider({ children }) {
   const isUser = user?.role === ROLES.USER;
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, googleLogin, register, logout, updateProfile, isAdmin, isStaff, isUser }}>
+    <AuthContext.Provider value={{ user, loading, login, adminLogin, googleLogin, register, logout, updateProfile, isAdmin, isStaff, isUser }}>
       {children}
     </AuthContext.Provider>
   );

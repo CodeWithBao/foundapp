@@ -48,10 +48,11 @@ export async function verifyPostgresToken(db: PostgresDatabase, raw: string, env
   }
 }
 
-export async function loginPostgres(db: PostgresDatabase, env: PostgresAuthEnv, identifier: string, password: string) {
+export async function loginPostgres(db: PostgresDatabase, env: PostgresAuthEnv, identifier: string, password: string, requiredRole?: 'ADMIN') {
   const account = await findAccountByIdentifier(db, identifier);
   const valid = await compare(password, account?.password_hash ?? dummyHash);
   if (!account || !valid || account.status !== 'ACTIVE' || account.deleted_at !== null) throw invalidCredentials();
+  if (requiredRole && account.role !== requiredRole) throw invalidCredentials();
   return { token: await issuePostgresToken(account, env), user: publicAccount(account) };
 }
 

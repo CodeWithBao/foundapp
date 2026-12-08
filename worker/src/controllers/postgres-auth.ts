@@ -12,9 +12,9 @@ function bearer(request: Request) {
 export async function handlePostgresAuth(request: Request, path: string, db: PostgresDatabase, env: PostgresAuthEnv) {
   if (!path.startsWith('/api/v1/auth/')) return undefined;
   try {
-    if (request.method === 'POST' && path === '/api/v1/auth/login') {
+    if (request.method === 'POST' && (path === '/api/v1/auth/login' || path === '/api/v1/auth/admin/login')) {
       const body = await authRequestBody(request);
-      return success(await loginPostgres(db, env, String(body.email ?? '').trim(), String(body.password ?? '')));
+      return success(await loginPostgres(db, env, String(body.email ?? '').trim(), String(body.password ?? ''), path === '/api/v1/auth/admin/login' ? 'ADMIN' : undefined));
     }
     if (request.method === 'POST' && path === '/api/v1/auth/register') return success(await registerPostgres(db, env, await authRequestBody(request)), 201);
     if (request.method === 'POST' && path === '/api/v1/auth/google') {
