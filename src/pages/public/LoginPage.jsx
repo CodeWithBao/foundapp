@@ -8,6 +8,50 @@ import DNTULogo from '../../components/common/DNTULogo';
 import { toast } from 'sonner';
 import { ROLES } from '../../constants';
 
+const GOOGLE_SDK_SRC = 'https://accounts.google.com/gsi/client';
+let googleSdkPromise;
+let googleInitializedClientId = '';
+
+function loadGoogleSdk() {
+  if (window.google?.accounts?.id) return Promise.resolve();
+  if (googleSdkPromise) return googleSdkPromise;
+
+  googleSdkPromise = new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${GOOGLE_SDK_SRC}"]`);
+    const script = existing || document.createElement('script');
+    let settled = false;
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      script.removeEventListener('load', onLoad);
+      script.removeEventListener('error', onError);
+      window.clearTimeout(timeout);
+      if (error) {
+        googleSdkPromise = undefined;
+        reject(error);
+      } else {
+        resolve();
+      }
+    };
+    const onLoad = () => window.google?.accounts?.id
+      ? finish()
+      : finish(new Error('Google Identity Services không khởi tạo được.'));
+    const onError = () => finish(new Error('Không thể tải Google Identity Services.'));
+    const timeout = window.setTimeout(() => finish(new Error('Google Identity Services tải quá thời gian.')), 12000);
+
+    script.addEventListener('load', onLoad, { once: true });
+    script.addEventListener('error', onError, { once: true });
+    if (!existing) {
+      script.async = true;
+      script.defer = true;
+      script.src = GOOGLE_SDK_SRC;
+      document.head.appendChild(script);
+    }
+    if (window.google?.accounts?.id) finish();
+  });
+  return googleSdkPromise;
+}
+
 export default function LoginPage() {
   const { login, googleLogin } = useAuth();
   const navigate = useNavigate();
@@ -27,11 +71,13 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
-  const [googleUnavailable, setGoogleUnavailable] = useState(false);
+  const [googleState, setGoogleState] = useState('loading');
+  const [googleRetry, setGoogleRetry] = useState(0);
   const googleBtnRef = useRef(null);
   const rememberMeRef = useRef(false);
   const googlePendingRef = useRef(false);
   const googleCallbackRef = useRef(null);
+  const googleTimeoutRef = useRef(null);
 
   useEffect(() => {
     rememberMeRef.current = rememberMe;
@@ -54,8 +100,28 @@ export default function LoginPage() {
     }
   };
 
+  const handleGoogleButtonClick = () => {
+    window.clearTimeout(googleTimeoutRef.current);
+    setError('');
+    setSuccessMessage('');
+    googleTimeoutRef.current = window.setTimeout(() => {
+      if (!googlePendingRef.current) {
+        setError('Cửa sổ Google không phản hồi. Hãy kiểm tra popup bị chặn rồi thử lại, hoặc dùng Email/MSSV.');
+        toast.error('Google Login chưa phản hồi. Bạn có thể thử lại hoặc đăng nhập bằng Email/MSSV.');
+      }
+    }, 12000);
+  };
+
   const handleGoogleCallback = async (response) => {
-    if (!response?.credential || googlePendingRef.current) return;
+    window.clearTimeout(googleTimeoutRef.current);
+    if (!response?.credential || googlePendingRef.current) {
+      if (!response?.credential) {
+        const msg = 'Google không trả về credential. Hãy thử lại hoặc dùng Email/MSSV.';
+        setError(msg);
+        toast.error(msg);
+      }
+      return;
+    }
     googlePendingRef.current = true;
     setLoading(true);
     setError('');
@@ -69,7 +135,7 @@ export default function LoginPage() {
         setError(msg);
         toast.error(msg);
       } else {
-        const msg = err.message || 'Đăng nhập bằng Google thất bại.';
+        const msg = err.message || 'Đăng nhập bằng Google thất bại. Vui lòng thử lại.';
         setError(msg);
         toast.error(msg);
       }
@@ -85,21 +151,29 @@ export default function LoginPage() {
 
   useEffect(() => {
     const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
-    if (!isGoogleConfigured) return undefined;
-    const initializeGoogle = () => {
-      if (!window.google?.accounts?.id || !googleBtnRef.current) {
-        setGoogleUnavailable(true);
-        return;
-      }
+    let cancelled = false;
+    if (!isGoogleConfigured) {
+      setGoogleState('unavailable');
+      return undefined;
+    }
+
+    const initializeGoogle = async () => {
       try {
-        window.google.accounts.id.disableAutoSelect();
-        window.google.accounts.id.initialize({
-          client_id: googleClientId,
-          callback: response => googleCallbackRef.current?.(response),
-          ux_mode: 'popup',
-          auto_select: false,
-          cancel_on_tap_outside: true,
-        });
+        await loadGoogleSdk();
+        if (cancelled || !googleBtnRef.current || !window.google?.accounts?.id) return;
+        if (googleInitializedClientId !== googleClientId) {
+          window.google.accounts.id.initialize({
+            client_id: googleClientId,
+            callback: response => googleCallbackRef.current?.(response),
+            ux_mode: 'popup',
+            auto_select: false,
+            use_fedcm_for_button: true,
+            button_auto_select: false,
+            cancel_on_tap_outside: true,
+          });
+          googleInitializedClientId = googleClientId;
+        }
+        googleBtnRef.current.replaceChildren();
         window.google.accounts.id.renderButton(googleBtnRef.current, {
           theme: 'outline',
           size: 'large',
@@ -107,32 +181,28 @@ export default function LoginPage() {
           text: 'signin_with',
           locale: 'vi',
           ux_mode: 'popup',
+          use_fedcm_for_button: true,
+          button_auto_select: false,
+          click_listener: handleGoogleButtonClick,
         });
+        setGoogleState('ready');
       } catch (err) {
-        console.warn('Google Identity initialization failed:', err);
-        setGoogleUnavailable(true);
+        if (!cancelled) {
+          console.warn('Google Identity initialization failed:', err);
+          setGoogleState('unavailable');
+        }
       }
     };
-    if (window.google?.accounts?.id) {
-      initializeGoogle();
-      return undefined;
-    }
-    const script = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
-    const onLoad = () => initializeGoogle();
-    const onError = () => setGoogleUnavailable(true);
-    script?.addEventListener('load', onLoad, { once: true });
-    script?.addEventListener('error', onError, { once: true });
-    // Check again after subscribing to avoid a race with the async SDK.
-    if (window.google?.accounts?.id) initializeGoogle();
-    const timeout = window.setTimeout(() => {
-      if (!window.google?.accounts?.id) setGoogleUnavailable(true);
-    }, 15000);
+
+    setGoogleState('loading');
+    initializeGoogle();
     return () => {
-      script?.removeEventListener('load', onLoad);
-      script?.removeEventListener('error', onError);
-      window.clearTimeout(timeout);
+      cancelled = true;
+      window.clearTimeout(googleTimeoutRef.current);
+      googleBtnRef.current?.replaceChildren();
+      window.google?.accounts?.id?.cancel?.();
     };
-  }, []);
+  }, [googleRetry, isGoogleConfigured]);
 
   const handleLoginSubmit = async (emailToLogin, passwordToLogin) => {
     if (loading) return;
@@ -285,11 +355,19 @@ export default function LoginPage() {
               </div>
             </div>
 
-            {isGoogleConfigured && !googleUnavailable ? (
-              <div ref={googleBtnRef} className="w-full flex justify-center min-h-[44px]"></div>
+            {isGoogleConfigured && googleState !== 'unavailable' ? (
+              <>
+                <div ref={googleBtnRef} className="w-full flex justify-center min-h-[44px]" aria-busy={googleState === 'loading'}></div>
+                {googleState === 'loading' && (
+                  <p className="text-center text-xs text-[#8C95A3]">Đang tải Google Login...</p>
+                )}
+              </>
             ) : (
-              <div className="w-full text-center p-3 border border-amber-300/80 bg-amber-50/70 text-amber-900 rounded-xl text-sm leading-relaxed">
-                Đăng nhập bằng Google hiện chưa sẵn sàng. Bạn có thể tiếp tục bằng Email/MSSV và mật khẩu.
+              <div className="w-full space-y-3 text-center p-3 border border-amber-300/80 bg-amber-50/70 text-amber-900 rounded-xl text-sm leading-relaxed">
+                <p>Đăng nhập bằng Google hiện chưa sẵn sàng. Bạn có thể tiếp tục bằng Email/MSSV và mật khẩu.</p>
+                <button type="button" onClick={() => setGoogleRetry(value => value + 1)} className="font-semibold underline underline-offset-4">
+                  Thử tải lại Google Login
+                </button>
               </div>
             )}
           </form>
