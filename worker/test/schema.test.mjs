@@ -43,7 +43,7 @@ test('applies all migrations in order with legacy physical table names', (t) => 
   const tables = db.prepare(`SELECT name FROM sqlite_schema
     WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`).all().map((row) => row.name);
   assert.deepEqual(tables, [
-    'audit_logs', 'categories', 'chat_conversations', 'chat_messages', 'chat_reports',
+    'admin_settings', 'audit_logs', 'categories', 'chat_conversations', 'chat_messages', 'chat_reports',
     'claim_evidences', 'claims', 'handover_records', 'item_images', 'items',
     'locations', 'matches', 'media_chunks', 'notifications', 'password_reset_tokens',
     'rate_limits', 'reports', 'retired_identities', 'saved_items', 'service_identities', 'site_presence', 'support_ticket_messages',

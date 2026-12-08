@@ -137,6 +137,31 @@ export class AdminService {
     return { ...await this.repository.auditLogs(page, id), ...page };
   }
 
+  async settings() {
+    return this.repository.settings();
+  }
+
+  async updateSettings(actor: Actor, body: Record<string, unknown>) {
+    const allowed = ['systemName', 'slogan', 'contactEmail', 'supportPhone', 'storageRetentionDays', 'requireProof'];
+    const unknown = Object.keys(body).filter(key => !allowed.includes(key));
+    if (unknown.length || !Object.keys(body).length) throw invalid('No valid settings provided');
+    const entries: Array<[string, unknown]> = [];
+    for (const [key, value] of Object.entries(body)) {
+      if (['systemName', 'slogan', 'contactEmail', 'supportPhone'].includes(key)) {
+        if (typeof value !== 'string' || value.trim().length === 0 || [...value].length > 200) throw invalid('Text setting is invalid');
+        if (key === 'contactEmail' && !/^\S+@\S+\.\S+$/.test(value)) throw invalid('Contact email is invalid');
+        entries.push([key, value.trim()]);
+      } else if (key === 'storageRetentionDays') {
+        if (!Number.isInteger(value) || Number(value) < 1 || Number(value) > 3650) throw invalid('Storage retention is invalid');
+        entries.push([key, value]);
+      } else if (key === 'requireProof') {
+        if (typeof value !== 'boolean') throw invalid('Proof requirement is invalid');
+        entries.push([key, value]);
+      }
+    }
+    return this.repository.updateSettings(actor.id, entries);
+  }
+
   stats() { return this.repository.stats(); }
 
   async monthlyStats() {
