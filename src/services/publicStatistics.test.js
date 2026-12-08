@@ -1,13 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getPresenceId, normalizePublicStatistics, PRESENCE_KEY, STATISTICS_INTERVAL, PRESENCE_INTERVAL } from './publicStatistics.js';
+import { getPresenceId, normalizePublicStatistics, normalizeAdminPresence, PRESENCE_KEY, STATISTICS_INTERVAL, PRESENCE_INTERVAL } from './publicStatistics.js';
 
-test('statistics preserve real zeroes and reject missing, negative or malformed counts', () => {
-  const response = { active_sessions: 0, total_posts: 42, updated_at: '2026-12-08T00:00:00Z', window_seconds: 90 };
-  assert.deepEqual(normalizePublicStatistics(response), { online: 0, posts: 42, updatedAt: response.updated_at, windowSeconds: 90 });
-  for (const value of [null, {}, {...response, total_posts: -1}, {...response, active_sessions: '2'}, {...response, updated_at: 'invalid'}]) assert.throws(() => normalizePublicStatistics(value));
+test('public statistics preserve real zeroes and never expose presence', () => {
+  const response = { members: 12, total_posts: 42, returned_posts: 21, active_sessions: 8, updated_at: '2026-12-08T00:00:00Z' };
+  assert.deepEqual(normalizePublicStatistics(response), { members: 12, posts: 42, returned: 21, rate: 50, updatedAt: response.updated_at });
+  assert.equal(normalizePublicStatistics({...response, total_posts: 0, returned_posts: 0}).rate, null);
+  for (const value of [null, {}, {...response, total_posts: -1}, {...response, returned_posts: 43}, {...response, members: '2'}, {...response, updated_at: 'invalid'}]) assert.throws(() => normalizePublicStatistics(value));
   assert.equal(STATISTICS_INTERVAL, 10000);
-  assert.ok(PRESENCE_INTERVAL < response.window_seconds * 1000);
+  assert.ok(PRESENCE_INTERVAL < 90000);
+});
+
+test('admin presence preserves zero and rejects invalid counts', () => {
+  const value = { active_sessions: 0, window_seconds: 90, updated_at: '2026-12-08T00:00:00Z' };
+  assert.deepEqual(normalizeAdminPresence(value), { online: 0, windowSeconds: 90, updatedAt: value.updated_at });
+  assert.throws(() => normalizeAdminPresence({...value, active_sessions: -1}));
 });
 
 test('anonymous browser identity is reused across tabs sharing storage', () => {

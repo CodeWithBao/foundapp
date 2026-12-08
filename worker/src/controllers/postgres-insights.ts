@@ -22,25 +22,22 @@ export async function handlePostgresInsights(request: Request, path: string, db:
       const body = await jsonObject(request, 128);
       const session = body.session_id;
       if (typeof session !== 'string' || !/^[0-9a-f]{32}$/.test(session)) throw new HttpError(400, 'invalid_session_id', 'Invalid anonymous session ID');
-      const active = await db.transaction(async tx => {
+      await db.transaction(async tx => {
         await tx.query("DELETE FROM site_presence WHERE seen_at <= NOW() - INTERVAL '90 seconds'");
         const updated = await tx.query(`INSERT INTO site_presence (session_id, seen_at) SELECT $1, NOW() WHERE EXISTS (SELECT 1 FROM site_presence WHERE session_id = $1) OR (SELECT COUNT(*) FROM site_presence) < $2 ON CONFLICT (session_id) DO UPDATE SET seen_at = EXCLUDED.seen_at RETURNING session_id`, [session, maxSessions]);
-        const count = await tx.query<{ active_sessions: string }>("SELECT COUNT(*)::text AS active_sessions FROM site_presence WHERE seen_at > NOW() - INTERVAL '90 seconds'");
         if (!updated.rows[0]) throw new HttpError(503, 'presence_capacity', 'Anonymous presence capacity reached');
-        return Number(count.rows[0]?.active_sessions ?? 0);
       });
-      return Response.json({ active_sessions: active, window_seconds: windowSeconds }, { headers: { 'cache-control': 'no-store' } });
+      return Response.json({ accepted: true, window_seconds: windowSeconds }, { headers: { 'cache-control': 'no-store' } });
     }
-    const counts = await db.query<{ members: string; total_posts: string; returned_posts: string; active_sessions: string }>(`SELECT
+    const counts = await db.query<{ members: string; total_posts: string; returned_posts: string }>(`SELECT
       (SELECT COUNT(*) FROM users WHERE deleted_at IS NULL)::text AS members,
       COUNT(*) FILTER (WHERE i.deleted_at IS NULL AND i.is_hidden = FALSE)::text AS total_posts,
-      COUNT(*) FILTER (WHERE i.deleted_at IS NULL AND i.is_hidden = FALSE AND i.status = 'RETURNED')::text AS returned_posts,
-      (SELECT COUNT(*) FROM site_presence WHERE seen_at > NOW() - INTERVAL '90 seconds')::text AS active_sessions
+      COUNT(*) FILTER (WHERE i.deleted_at IS NULL AND i.is_hidden = FALSE AND i.status = 'RETURNED')::text AS returned_posts
       FROM items i`);
     const row = counts.rows[0];
     if (!row) throw new HttpError(503, 'statistics_unavailable', 'Statistics unavailable');
     const totalPosts = Number(row.total_posts);
-    return Response.json({ members: Number(row.members), total_posts: totalPosts, returned_posts: Number(row.returned_posts), active_sessions: Number(row.active_sessions), returned_post_rate: totalPosts ? Number(row.returned_posts) * 100 / totalPosts : null, window_seconds: windowSeconds, updated_at: new Date().toISOString() }, { headers: { 'cache-control': 'no-store' } });
+    return Response.json({ members: Number(row.members), total_posts: totalPosts, returned_posts: Number(row.returned_posts), returned_post_rate: totalPosts ? Number(row.returned_posts) * 100 / totalPosts : null, window_seconds: windowSeconds, updated_at: new Date().toISOString() }, { headers: { 'cache-control': 'no-store' } });
   } catch (error) {
     if (error instanceof HttpError) return failure(error);
     throw error;

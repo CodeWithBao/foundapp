@@ -15,6 +15,8 @@ import {
   Legend
 } from 'recharts';
 import adminService from '../../services/adminService';
+import { readAdminPresence } from '../../services/publicStatistics';
+import { useLiveStatistics } from '../../hooks/useLiveStatistics';
 import StatCard from '../../components/common/StatCard';
 import Badge from '../../components/common/Badge';
 import { formatDateTime } from '../../utils';
@@ -23,6 +25,7 @@ import claimService from '../../services/claimService';
 import itemService from '../../services/itemService';
 
 export default function AdminDashboard() {
+  const { data: presence, unavailable: presenceUnavailable } = useLiveStatistics(readAdminPresence);
   const [stats, setStats] = useState(null);
   const [monthlyData, setMonthlyData] = useState([]);
   const [recentLogs, setRecentLogs] = useState([]);
@@ -173,6 +176,16 @@ export default function AdminDashboard() {
           color="blue"
         />
       </div>
+
+      <section className="surface p-4 sm:p-5 flex flex-wrap items-center gap-4" aria-label="Phiên online">
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700"><Users className="h-6 w-6" /></div>
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-semibold text-ink">Đang online</p>
+          <p className="text-xs text-ink-muted">Phiên trình duyệt hoạt động trong {presence?.windowSeconds ?? 90} giây gần nhất, bao gồm khách.</p>
+          <p className="mt-1 text-xs text-ink-muted" role="status">{presenceUnavailable ? (presence ? 'Chưa cập nhật · dữ liệu gần nhất' : 'Không tải được dữ liệu') : presence ? 'Cập nhật mỗi 10 giây' : 'Đang tải…'}</p>
+        </div>
+        <p className="text-3xl font-bold tabular-nums text-ink">{presence ? new Intl.NumberFormat('vi-VN').format(presence.online) : '—'}</p>
+      </section>
 
       {/* Grid 2 Biểu đồ (Recharts) */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

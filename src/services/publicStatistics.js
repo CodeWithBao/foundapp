@@ -23,13 +23,30 @@ export function getBrowserPresenceId() {
 }
 
 export function normalizePublicStatistics(value) {
-  if (!value || !Number.isSafeInteger(value.active_sessions) || value.active_sessions < 0 ||
-      !Number.isSafeInteger(value.total_posts) || value.total_posts < 0 ||
-      !Number.isFinite(Date.parse(value.updated_at)) ||
-      !Number.isSafeInteger(value.window_seconds) || value.window_seconds <= 0) {
+  if (!value || !['members', 'total_posts', 'returned_posts'].every(key => Number.isSafeInteger(value[key]) && value[key] >= 0) ||
+      value.returned_posts > value.total_posts || !Number.isFinite(Date.parse(value.updated_at))) {
     throw new Error('Invalid public statistics response');
   }
-  return { online: value.active_sessions, posts: value.total_posts, updatedAt: value.updated_at, windowSeconds: value.window_seconds };
+  return { members: value.members, posts: value.total_posts, returned: value.returned_posts,
+    rate: value.total_posts ? value.returned_posts * 100 / value.total_posts : null, updatedAt: value.updated_at };
+}
+
+export function normalizeAdminPresence(value) {
+  if (!value || !Number.isSafeInteger(value.active_sessions) || value.active_sessions < 0 ||
+      !Number.isSafeInteger(value.window_seconds) || value.window_seconds <= 0 ||
+      !Number.isFinite(Date.parse(value.updated_at))) throw new Error('Invalid online statistics response');
+  return { online: value.active_sessions, windowSeconds: value.window_seconds, updatedAt: value.updated_at };
+}
+
+export async function readAdminPresence(signal) {
+  const token = sessionStorage.getItem('token') || localStorage.getItem('token');
+  if (!token) throw Object.assign(new Error('Missing session'), { status: 401 });
+  const response = await fetch('/api/v1/admin/stats/presence', {
+    signal, cache: 'no-store', credentials: 'omit', headers: { Authorization: 'Bearer ' + token },
+  });
+  if (!response.ok) throw Object.assign(new Error('Online statistics unavailable'), { status: response.status });
+  const result = await response.json();
+  return normalizeAdminPresence(result.data);
 }
 
 async function request(path, options = {}) {

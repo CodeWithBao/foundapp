@@ -19,6 +19,11 @@ export async function handlePostgresAdmin(request: Request, path: string, db: Po
   if (!path.startsWith('/api/v1/admin/')) return undefined;
   try {
     const current = await admin(request, db, env);
+    if (request.method === 'GET' && path === '/api/v1/admin/stats/presence') {
+      const result = await db.query<{ active_sessions: number }>("SELECT COUNT(*)::int AS active_sessions FROM site_presence WHERE seen_at > NOW() - INTERVAL '90 seconds'");
+      if (!result.rows[0]) throw new HttpError(503, 'statistics_unavailable', 'Không tải được thống kê online.');
+      return success({ active_sessions: result.rows[0].active_sessions, window_seconds: 90, updated_at: new Date().toISOString() });
+    }
     if (request.method === 'GET' && path === '/api/v1/admin/stats') {
       const [users, lost, found, returned, claims, pending] = await Promise.all([
         db.query('SELECT COUNT(*)::int AS total_users FROM users WHERE deleted_at IS NULL'),
