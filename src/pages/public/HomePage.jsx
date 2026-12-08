@@ -357,13 +357,14 @@ export default function HomePage() {
 
               {/* Grid of items */}
               {loading ? (
-                <LoadingSkeleton type="card" count={4} className="lg:grid-cols-2" />
+                <LoadingSkeleton type="card" count={4} className="lg:grid-cols-2" compactOnMobile />
               ) : filteredItems.length > 0 ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
                   {filteredItems.slice(0, 4).map(item => (
                     <ItemCard
                       key={item.id}
                       item={item}
+                      compactOnMobile
                       onClick={handleItemClick}
                     />
                   ))}
