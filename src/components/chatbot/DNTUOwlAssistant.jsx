@@ -595,7 +595,7 @@ export default function DNTUOwlAssistant() {
   return (
     <aside className={`dntu-owl-widget dntu-owl-${stateIcon} ${isCampusMap ? 'dntu-owl-widget--campus' : ''} ${isCompactWorkRoute ? 'dntu-owl-widget--work-route' : ''} ${isMessagesPage ? 'dntu-owl-widget--messages' : ''} ${viewport.mobile ? 'dntu-owl-widget--mobile' : ''} ${open ? 'dntu-owl-widget--open' : ''}`} style={style} aria-live="polite">
       {open && (
-        <section className="dntu-owl-panel flex flex-col" style={panelStyle} role="region" aria-label="Trợ lý Cú DNTU">
+        <section className={`dntu-owl-panel flex flex-col ${layout.panel.height < 320 ? "dntu-owl-panel--short" : ""}`} style={panelStyle} role="region" aria-label="Trợ lý Cú DNTU">
           {/* HEADER */}
           <header className="dntu-owl-panel-header flex items-center justify-between px-4 py-3 bg-gradient-to-r from-[#981B1E] via-[#851619] to-[#6d1114] text-white select-none shrink-0 shadow-md">
             <div className="flex items-center gap-2.5">

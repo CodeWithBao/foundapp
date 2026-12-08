@@ -552,6 +552,8 @@
   box-sizing: border-box;
   min-width: 0;
 }
+.dntu-owl-widget--open.dntu-owl-widget--mobile { z-index: 60; }
+.dntu-owl-panel--short .dntu-owl-stage { display: none; }
 .dntu-owl-widget--open.dntu-owl-widget--mobile .dntu-owl-mascot,
 .dntu-owl-widget--open.dntu-owl-widget--mobile .dntu-owl-unread { visibility: hidden; pointer-events: none; }
 .dntu-owl-widget--mobile .dntu-owl-mascot { width: 100%; height: 100%; cursor: pointer; touch-action: manipulation; }

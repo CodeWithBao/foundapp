@@ -42,3 +42,14 @@ test('invalid stored position resets and messages launcher avoids composer', () 
   const v={width:400,height:785,mobile:true,headerBottom:100,navTop:725,composerTop:640};
   assert.ok(getOwlLayout(v,null,{isMessagesPage:true}).launcher.top+84<=628);
 });
+
+test('switching back to desktop restores saved desktop position without using mobile position', () => {
+  const saved={left:1100,top:450};
+  const desktop={width:1440,height:900,mobile:false,headerBottom:90};
+  const mobile={width:400,height:785,mobile:true,headerBottom:102,navTop:725};
+  const before=getOwlLayout(desktop,saved);
+  const small=getOwlLayout(mobile,saved);
+  assert.equal(small.launcher.left,304);
+  assert.deepEqual(getOwlLayout(desktop,saved),before);
+  assert.deepEqual(saved,{left:1100,top:450});
+});
