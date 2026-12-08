@@ -15,7 +15,7 @@ async function admin(request: Request, db: PostgresDatabase, env: PostgresAuthEn
 }
 
 export async function handlePostgresReports(request: Request, path: string, db: PostgresDatabase, env: PostgresAuthEnv) {
-  if (path !== '/api/v1/reports' && !path.startsWith('/api/v1/admin/reports')) return undefined;
+  if (path !== '/api/v1/reports' && path !== '/api/v1/admin/reports' && !/^\/api\/v1\/admin\/reports\/\d+\/(?:status|hide|post)$/.test(path)) return undefined;
   try {
     if (request.method === 'POST' && path === '/api/v1/reports') {
       const current = await identity(request, db, env);

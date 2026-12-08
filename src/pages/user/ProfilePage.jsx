@@ -1,11 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  User, Mail, Phone, Building, Save, Camera, Edit3, KeyRound,
+  User, Save, Camera, Edit3, KeyRound,
   FileText, HeartHandshake, CreditCard, Bell, Settings, LogOut,
-  Users, Heart, Eye, Bookmark, ExternalLink, ChevronRight,
-  PlusCircle, BookOpen, CheckCircle2, MoreVertical, ShieldCheck,
-  Megaphone, Gift
+  Users, Heart, Eye, Bookmark, ChevronRight,
+  PlusCircle, BookOpen, CheckCircle2
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import itemService from '../../services/itemService';
@@ -16,6 +15,7 @@ import Modal from '../../components/common/Modal';
 import AvatarCropModal from '../../components/common/AvatarCropModal';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import authService from '../../services/authService';
+import notificationService from '../../services/notificationService';
 import { toast } from 'sonner';
 
 export default function ProfilePage() {
@@ -67,8 +67,9 @@ export default function ProfilePage() {
   const [pwdForm, setPwdForm] = useState({ oldPassword: '', newPassword: '', confirmPassword: '' });
   const [pwdSaving, setPwdSaving] = useState(false);
 
-  // User posts state
+  // User posts and notifications state
   const [userPosts, setUserPosts] = useState([]);
+  const [notifications, setNotifications] = useState([]);
 
   useEffect(() => {
     if (user) {
@@ -89,10 +90,13 @@ export default function ProfilePage() {
     try {
       setLoading(true);
       setLoadError('');
-      const [myItems, claims] = await Promise.all([
+      const [myItems, claims, userNotifications] = await Promise.all([
         itemService.getItemsByUser(user?.id),
         claimService.getClaims({ claimantId: user?.id }),
+        notificationService.getByUser(user?.id),
       ]);
+      setNotifications(userNotifications);
+      const thanks = userNotifications.filter(notification => String(notification.type || '').toUpperCase().includes('THANK')).length;
       const returnedItems = myItems.filter(i => ['RETURNED', 'RESOLVED', 'CLOSED'].includes(i.status));
 
       if (myItems.length > 0) {
@@ -101,12 +105,12 @@ export default function ProfilePage() {
           posts: myItems.length,
           claims: claims.length,
           returned: returnedItems.length,
-          thanks: 0,
+          thanks,
           views: myItems.reduce((total, item) => total + Number(item.views || 0), 0)
         });
       } else {
         setUserPosts([]);
-        setStats({ posts: 0, claims: claims.length, returned: 0, thanks: 0, views: 0 });
+        setStats({ posts: 0, claims: claims.length, returned: 0, thanks, views: 0 });
       }
     } catch (err) {
       console.error(err);
@@ -243,6 +247,18 @@ export default function ProfilePage() {
   const faculty = user?.faculty || 'Công nghệ thông tin';
   const academicYear = '2023 - 2027';
   const dob = '12/06/2005';
+  const postCounts = {
+    ALL: userPosts.length,
+    ACTIVE: userPosts.filter(item => !['RETURNED', 'RESOLVED', 'CLOSED'].includes(String(item.status).toUpperCase()) && !item.isHidden && !item.is_hidden).length,
+    RETURNED: userPosts.filter(item => ['RETURNED', 'RESOLVED', 'CLOSED'].includes(String(item.status).toUpperCase())).length,
+    HIDDEN: userPosts.filter(item => item.isHidden || item.is_hidden || String(item.status).toUpperCase() === 'HIDDEN').length,
+  };
+  const filteredUserPosts = userPosts
+    .filter(item => postFilterTab === 'ALL'
+      || (postFilterTab === 'RETURNED' && ['RETURNED', 'RESOLVED', 'CLOSED'].includes(String(item.status).toUpperCase()))
+      || (postFilterTab === 'HIDDEN' && (item.isHidden || item.is_hidden || String(item.status).toUpperCase() === 'HIDDEN'))
+      || (postFilterTab === 'ACTIVE' && !['RETURNED', 'RESOLVED', 'CLOSED'].includes(String(item.status).toUpperCase()) && !item.isHidden && !item.is_hidden))
+    .slice(0, 3);
 
   if (loading) {
     return (
@@ -791,10 +807,10 @@ export default function ProfilePage() {
                   {/* Filter Tabs */}
                   <div className="flex items-center gap-2 border-b border-[#F0EDE8] pb-3 mb-4 text-xs font-medium overflow-x-auto">
                     {[
-                      { key: 'ALL', label: `Tất cả (${stats.posts})` },
-                      { key: 'ACTIVE', label: 'Đang hiển thị (8)' },
-                      { key: 'RETURNED', label: 'Đã nhận lại (3)' },
-                      { key: 'HIDDEN', label: 'Đã ẩn (1)' }
+                      { key: 'ALL', label: `Tất cả (${postCounts.ALL})` },
+                      { key: 'ACTIVE', label: `Đang hiển thị (${postCounts.ACTIVE})` },
+                      { key: 'RETURNED', label: `Đã nhận lại (${postCounts.RETURNED})` },
+                      { key: 'HIDDEN', label: `Đã ẩn (${postCounts.HIDDEN})` }
                     ].map(tab => (
                       <button
                         key={tab.key}
@@ -813,7 +829,7 @@ export default function ProfilePage() {
 
                   {/* Posts List */}
                   <div className="space-y-3">
-                    {userPosts.slice(0, 3).map((item) => (
+                    {filteredUserPosts.map((item) => (
                       <div
                         key={item.id}
                         className="flex items-center gap-3.5 p-3 rounded-2xl border border-[#EFECE6] hover:border-red-200 hover:bg-red-50/20 transition-all group"
@@ -855,14 +871,14 @@ export default function ProfilePage() {
                           </div>
                         </div>
 
-                        {/* Action Dots */}
                         <button
                           type="button"
+                          onClick={() => navigate(`/items/${item.id}`)}
                           className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors"
-                          title="Tùy chọn bài viết"
-                          aria-label="Tùy chọn bài viết"
+                          title="Xem chi tiết bài viết"
+                          aria-label={`Xem chi tiết bài viết ${item.title || ''}`}
                         >
-                          <MoreVertical className="w-4 h-4" />
+                          <ChevronRight className="w-4 h-4" />
                         </button>
                       </div>
                     ))}
@@ -889,7 +905,7 @@ export default function ProfilePage() {
                       <Bell className="w-4 h-4 text-[#981B1E]" />
                       <h4 className="text-sm font-bold text-stone-900">Thông báo mới</h4>
                       <span className="w-5 h-5 rounded-full bg-[#981B1E] text-white text-[10px] font-bold flex items-center justify-center">
-                        3
+                        {notifications.filter(notification => !notification.read).length}
                       </span>
                     </div>
                     <Link
@@ -901,61 +917,24 @@ export default function ProfilePage() {
                   </div>
 
                   <div className="space-y-2.5">
-                    {/* Item 1 */}
-                    <div className="p-2.5 rounded-2xl bg-stone-50 border border-stone-100 hover:bg-red-50/30 transition-colors flex items-start gap-2.5 relative">
-                      <div className="w-7 h-7 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center shrink-0 mt-0.5">
-                        <Heart className="w-3.5 h-3.5 fill-rose-500" />
+                    {notifications.slice(0, 3).map(notification => (
+                      <div key={notification.id} className="p-2.5 rounded-2xl bg-stone-50 border border-stone-100 hover:bg-red-50/30 transition-colors flex items-start gap-2.5 relative">
+                        <div className="w-7 h-7 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center shrink-0 mt-0.5">
+                          <Bell className="w-3.5 h-3.5" />
+                        </div>
+                        <div className="flex-1 min-w-0 pr-4">
+                          <p className="text-xs font-semibold text-stone-800">{notification.title || 'Thông báo UniFind'}</p>
+                          <p className="text-[11px] text-stone-500 line-clamp-1">{notification.message || 'Bạn có thông báo mới.'}</p>
+                          <span className="text-[10px] text-stone-400 font-mono mt-0.5 block">
+                            {notification.createdAt ? new Date(notification.createdAt).toLocaleDateString('vi-VN') : 'Vừa cập nhật'}
+                          </span>
+                        </div>
+                        {!notification.read && <span className="w-1.5 h-1.5 rounded-full bg-red-600 absolute top-3 right-3" />}
                       </div>
-                      <div className="flex-1 min-w-0 pr-4">
-                        <p className="text-xs font-semibold text-stone-800">
-                          Bạn đã nhận được 1 cảm ơn!
-                        </p>
-                        <p className="text-[11px] text-stone-500 line-clamp-1">
-                          Nguyễn Thị Mai cảm ơn bài đăng của bạn.
-                        </p>
-                        <span className="text-[10px] text-stone-400 font-mono mt-0.5 block">
-                          2 giờ trước
-                        </span>
-                      </div>
-                      <span className="w-1.5 h-1.5 rounded-full bg-red-600 absolute top-3 right-3" />
-                    </div>
-
-                    {/* Item 2 */}
-                    <div className="p-2.5 rounded-2xl bg-stone-50 border border-stone-100 hover:bg-red-50/30 transition-colors flex items-start gap-2.5 relative">
-                      <div className="w-7 h-7 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center shrink-0 mt-0.5">
-                        <Gift className="w-3.5 h-3.5" />
-                      </div>
-                      <div className="flex-1 min-w-0 pr-4">
-                        <p className="text-xs font-semibold text-stone-800">
-                          Yêu cầu nhận lại đồ vật
-                        </p>
-                        <p className="text-[11px] text-stone-500 line-clamp-1">
-                          Có 1 yêu cầu mới cho bài đăng "Ví da màu đen".
-                        </p>
-                        <span className="text-[10px] text-stone-400 font-mono mt-0.5 block">
-                          5 giờ trước
-                        </span>
-                      </div>
-                      <span className="w-1.5 h-1.5 rounded-full bg-red-600 absolute top-3 right-3" />
-                    </div>
-
-                    {/* Item 3 */}
-                    <div className="p-2.5 rounded-2xl bg-stone-50 border border-stone-100 hover:bg-red-50/30 transition-colors flex items-start gap-2.5">
-                      <div className="w-7 h-7 rounded-full bg-sky-100 text-sky-600 flex items-center justify-center shrink-0 mt-0.5">
-                        <Megaphone className="w-3.5 h-3.5" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-semibold text-stone-800">
-                          Thông báo từ UniFind
-                        </p>
-                        <p className="text-[11px] text-stone-500 line-clamp-1">
-                          Cập nhật tính năng mới: Thẻ sinh viên điện tử.
-                        </p>
-                        <span className="text-[10px] text-stone-400 font-mono mt-0.5 block">
-                          1 ngày trước
-                        </span>
-                      </div>
-                    </div>
+                    ))}
+                    {notifications.length === 0 && (
+                      <p className="text-xs text-stone-500 py-3 text-center">Chưa có thông báo mới.</p>
+                    )}
                   </div>
                 </div>
 

@@ -61,13 +61,16 @@ export async function registerPostgres(db: PostgresDatabase, env: PostgresAuthEn
   const password = field(body.password, 200, true);
   const phone = field(body.phone, 20);
   const studentId = field(body.student_id, 50);
-  if (password.length < 6 || !/^\S+@\S+\.\S+$/.test(email)) throw new HttpError(400, 'INVALID_REQUEST', 'Thông tin đăng ký không hợp lệ.');
+  if (password.length < 6 || !/^\S+@\S+\.\S+$/.test(email) || !email.endsWith('@dntu.edu.vn')) throw new HttpError(400, 'INVALID_REQUEST', 'Thông tin đăng ký không hợp lệ.');
   if (await findAccountByEmail(db, email)) throw new HttpError(409, 'ACCOUNT_ALREADY_EXISTS', 'Email đã được đăng ký.');
   try {
     const account = await createLocalAccount(db, { name, email, passwordHash: await hash(password, 10), phone, studentId });
     return { token: await issuePostgresToken(account, env), user: publicAccount(account) };
-  } catch {
-    throw new HttpError(409, 'ACCOUNT_ALREADY_EXISTS', 'Email đã được đăng ký.');
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === '23505') {
+      throw new HttpError(409, 'ACCOUNT_ALREADY_EXISTS', 'Email đã được đăng ký.');
+    }
+    throw error;
   }
 }
 

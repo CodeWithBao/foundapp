@@ -72,8 +72,12 @@ export async function handlePostgresChats(request: Request, path: string, db: Po
       const itemId = identifier(String(body.item_id));
       const recipientId = identifier(String(body.recipient_id));
       if (recipientId === current.account.id) throw new HttpError(400, 'INVALID_REQUEST', 'Không thể tự tạo cuộc trò chuyện.');
-      const item = await db.query('SELECT user_id FROM items WHERE id = $1 AND deleted_at IS NULL', [itemId]);
+      const item = await db.query<{ user_id: number; is_hidden: boolean }>('SELECT user_id, is_hidden FROM items WHERE id = $1 AND deleted_at IS NULL', [itemId]);
       if (!item.rows[0]) throw new HttpError(404, 'ITEM_NOT_FOUND', 'Vật phẩm không tồn tại.');
+      if (item.rows[0].user_id !== current.account.id && item.rows[0].user_id !== recipientId) throw new HttpError(403, 'CHAT_FORBIDDEN', 'Bạn không có quyền mở cuộc trò chuyện này.');
+      if (item.rows[0].is_hidden && item.rows[0].user_id !== current.account.id) throw new HttpError(403, 'CHAT_FORBIDDEN', 'Bài đăng không cho phép mở cuộc trò chuyện mới.');
+      const recipient = await db.query('SELECT id FROM users WHERE id = $1 AND status = \'ACTIVE\' AND deleted_at IS NULL', [recipientId]);
+      if (!recipient.rows[0]) throw new HttpError(404, 'USER_NOT_FOUND', 'Người nhận không tồn tại.');
       const a = Math.min(current.account.id, recipientId); const b = Math.max(current.account.id, recipientId);
       const result = await db.query<{ id: number }>(`INSERT INTO chat_conversations (item_id, participant_a, participant_b, created_at, updated_at) VALUES ($1, $2, $3, NOW(), NOW()) ON CONFLICT (item_id, participant_a, participant_b) DO UPDATE SET updated_at = chat_conversations.updated_at RETURNING id`, [itemId, a, b]);
       return success(await conversation(db, result.rows[0].id, current.account.id));
@@ -136,12 +140,27 @@ async function sendMessage(db: PostgresDatabase, conversationId: number, senderI
   if (!text && !image && !source) throw new HttpError(400, 'INVALID_REQUEST', 'Tin nhắn phải có nội dung hoặc ảnh.');
   const digest = await messageDigest(body);
   return db.transaction(async tx => {
-    const c = await tx.query<{ participant_a: number; participant_b: number; blocked_by_a: boolean; blocked_by_b: boolean }>('SELECT participant_a, participant_b, blocked_by_a, blocked_by_b FROM chat_conversations WHERE id = $1 FOR UPDATE', [conversationId]);
+    const c = await tx.query<{ participant_a: number; participant_b: number; blocked_by_a: boolean; blocked_by_b: boolean; item_status: string | null }>('SELECT c.participant_a, c.participant_b, c.blocked_by_a, c.blocked_by_b, i.status AS item_status FROM chat_conversations c LEFT JOIN items i ON i.id = c.item_id WHERE c.id = $1 FOR UPDATE', [conversationId]);
     const row = c.rows[0]; if (!row || (row.participant_a !== senderId && row.participant_b !== senderId)) throw new HttpError(404, 'CONVERSATION_NOT_FOUND', 'Cuộc trò chuyện không tồn tại.');
-    const blocked = row.participant_a === senderId ? row.blocked_by_a : row.blocked_by_b; if (blocked) throw new HttpError(409, 'CONVERSATION_BLOCKED', 'Cuộc trò chuyện đã bị chặn.');
+    if (row.blocked_by_a || row.blocked_by_b) throw new HttpError(409, 'CONVERSATION_BLOCKED', 'Cuộc trò chuyện đã bị chặn.');
+    if (row.item_status === 'RETURNED' || row.item_status === 'CLOSED' || row.item_status === null) throw new HttpError(409, 'CHAT_READ_ONLY', 'Vật phẩm đã được bàn giao hoặc đóng, cuộc trò chuyện chỉ có thể xem.');
     if (clientId) { const previous = await tx.query<{ request_digest: string; id: number }>('SELECT request_digest, id FROM chat_messages WHERE conversation_id = $1 AND sender_id = $2 AND client_message_id = $3', [conversationId, senderId, clientId]); if (previous.rows[0]) { if (previous.rows[0].request_digest && previous.rows[0].request_digest !== digest) throw new HttpError(409, 'IDEMPOTENCY_CONFLICT', 'Mã tin nhắn đã được dùng cho nội dung khác.'); return tx.query(`SELECT ${messageColumns()} FROM chat_messages WHERE id = $1`, [previous.rows[0].id]).then(result => result.rows[0]); } }
-    if (source) { const sourceRow = await tx.query('SELECT id, conversation_id, sender_id, text, image_url, recalled_at FROM chat_messages WHERE id = $1 AND recalled_at IS NULL AND (conversation_id = $2 OR EXISTS (SELECT 1 FROM chat_conversations sc WHERE sc.id = chat_messages.conversation_id AND (sc.participant_a = $3 OR sc.participant_b = $3)))', [source, conversationId, senderId]); if (!sourceRow.rows[0]) throw new HttpError(404, 'MESSAGE_NOT_FOUND', 'Tin nhắn nguồn không tồn tại.'); }
-    const result = await tx.query(`INSERT INTO chat_messages (conversation_id, sender_id, client_message_id, request_digest, reply_to_id, forward_source_id, text, image_url, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW()) RETURNING ${messageColumns()}`, [conversationId, senderId, clientId || null, digest, replyTo, source, text || null, image || null]);
+    if (replyTo) {
+      const reply = await tx.query('SELECT id FROM chat_messages WHERE id = $1 AND conversation_id = $2 AND recalled_at IS NULL', [replyTo, conversationId]);
+      if (!reply.rows[0]) throw new HttpError(400, 'INVALID_REQUEST', 'Tin nhắn trả lời không thuộc cuộc trò chuyện này.');
+    }
+    let messageText = text;
+    let messageImage = image;
+    if (source) {
+      const sourceRow = await tx.query<{ text: string | null; image_url: string | null }>('SELECT text, image_url FROM chat_messages WHERE id = $1 AND recalled_at IS NULL AND (conversation_id = $2 OR EXISTS (SELECT 1 FROM chat_conversations sc WHERE sc.id = chat_messages.conversation_id AND (sc.participant_a = $3 OR sc.participant_b = $3)))', [source, conversationId, senderId]);
+      if (!sourceRow.rows[0]) throw new HttpError(404, 'MESSAGE_NOT_FOUND', 'Tin nhắn nguồn không tồn tại.');
+      if (!messageText && !messageImage) {
+        messageText = sourceRow.rows[0].text ?? '';
+        messageImage = sourceRow.rows[0].image_url ?? '';
+      }
+    }
+    if (!messageText && !messageImage) throw new HttpError(400, 'INVALID_REQUEST', 'Tin nhắn phải có nội dung hoặc ảnh.');
+    const result = await tx.query(`INSERT INTO chat_messages (conversation_id, sender_id, client_message_id, request_digest, reply_to_id, forward_source_id, text, image_url, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW()) RETURNING ${messageColumns()}`, [conversationId, senderId, clientId || null, digest, replyTo, source, messageText || null, messageImage || null]);
     await tx.query('UPDATE chat_conversations SET last_message_at = NOW(), updated_at = NOW() WHERE id = $1', [conversationId]);
     await tx.query(`INSERT INTO notifications (user_id, title, message, type, related_id)
       SELECT CASE WHEN participant_a = $2 THEN participant_b ELSE participant_a END, 'Tin nhắn mới', 'Bạn có tin nhắn mới trong cuộc trò chuyện.', 'CHAT_MESSAGE', $1
