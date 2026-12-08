@@ -23,8 +23,9 @@ function mergeMessages(serverMessages = [], localMessages = []) {
   const transient = localMessages.filter(message => {
     if (!['sending', 'failed', 'uncertain'].includes(message.deliveryStatus)) return false;
     if (serverIds.has(String(message.id))) return false;
-    if (message.deliveryStatus === 'failed') return true;
+    if (message.deliveryStatus === 'failed' && !serverMessages.some(row => message.clientId && row.clientId === message.clientId && String(row.senderId) === String(message.senderId))) return true;
 
+    if (message.clientId && serverMessages.some(row => row.clientId === message.clientId && String(row.senderId) === String(message.senderId))) return false;
     const localTime = new Date(message.createdAt).getTime();
     const matchIndex = serverMessages.findIndex((serverMessage, index) => {
       if (matchedServerIndexes.has(index)) return false;
@@ -72,6 +73,8 @@ export default function MessagesPage() {
   const [selectedImage, setSelectedImage] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeLoading, setActiveLoading] = useState(false);
+  const [activeError, setActiveError] = useState('');
+  const [listError, setListError] = useState('');
   const [connectionState, setConnectionState] = useState('connected');
   const [showNewMessages, setShowNewMessages] = useState(false);
   const fileInputRef = useRef(null);
@@ -81,8 +84,10 @@ export default function MessagesPage() {
   const previousMessageIdsRef = useRef(new Set());
   const activeUserIdRef = useRef(user?.id);
   const listRequestRunningRef = useRef(false);
-  const activeRequestRunningRef = useRef(false);
+  const activeRequestRunningRef = useRef(null);
+  const selectedIdRef = useRef(null);
   const selectedId = searchParams.get('conversation');
+  useEffect(() => { selectedIdRef.current = selectedId; }, [selectedId]);
 
   const refreshList = useCallback(async ({ silent = false } = {}) => {
     if (!user?.id || listRequestRunningRef.current) return;
@@ -91,11 +96,10 @@ export default function MessagesPage() {
     try {
       if (!silent) setLoading(true);
       const rows = await chatService.getConversationsForUser(requestUserId);
-      if (String(activeUserIdRef.current) === String(requestUserId)) setConversations(rows);
+      if (String(activeUserIdRef.current) === String(requestUserId)) { setConversations(rows); setListError(''); }
       setConnectionState('connected');
     } catch (err) {
-      if (!silent) toast.error(err.message || 'Không thể tải danh sách trò chuyện.');
-      else setConnectionState('reconnecting');
+      if (String(activeUserIdRef.current) === String(requestUserId)) { setListError(err.message || 'Không thể tải danh sách trò chuyện.'); setConnectionState('reconnecting'); }
     } finally {
       listRequestRunningRef.current = false;
       if (!silent) setLoading(false);
@@ -104,36 +108,45 @@ export default function MessagesPage() {
 
   const refreshActive = useCallback(async ({ silent = false } = {}) => {
     if (!selectedId || !user?.id) {
+      activeRequestRunningRef.current = null;
+      setActiveLoading(false);
       setActiveConversation(null);
       return;
     }
-    if (activeRequestRunningRef.current) return;
-    activeRequestRunningRef.current = true;
-    const requestUserId = user.id;
+    const request = { id: selectedId, userId: user.id };
+    if (activeRequestRunningRef.current?.id === selectedId && activeRequestRunningRef.current?.userId === user.id) return;
+    activeRequestRunningRef.current = request;
+    const isCurrent = () => activeRequestRunningRef.current === request && selectedIdRef.current === selectedId && String(activeUserIdRef.current) === String(request.userId);
     try {
-      if (!silent) setActiveLoading(true);
+      if (!silent) { setActiveLoading(true); setActiveError(''); }
       const conversation = await chatService.getConversationById(selectedId);
-      if (String(activeUserIdRef.current) !== String(requestUserId)) return;
+      if (!isCurrent()) return;
+      setActiveError('');
       const newIncoming = (conversation.messages || []).some(message =>
         !previousMessageIdsRef.current.has(String(message.id)) && String(message.senderId) !== String(user.id));
       setActiveConversation(previous => ({
         ...conversation,
-        messages: mergeMessages(conversation.messages || [], previous?.id === conversation.id ? previous.messages : []),
+        messages: mergeMessages(conversation.messages || [], String(previous?.id) === String(conversation.id) ? previous.messages : []),
       }));
       setConnectionState('connected');
       previousMessageIdsRef.current = new Set((conversation.messages || []).map(message => String(message.id)));
       const canMarkRead = document.visibilityState === 'visible' && nearBottomRef.current;
-      if (canMarkRead) await chatService.markAsRead(conversation.id, user.id);
+      let markedRead = false;
+      if (canMarkRead && conversation.unreadCount > 0) {
+        try { await chatService.markAsRead(conversation.id, user.id); markedRead = true; } catch { /* Keep unread state; retry during next refresh. */ }
+      }
+      if (!isCurrent()) return;
       if (newIncoming && !nearBottomRef.current) setShowNewMessages(true);
       setConversations(prev => prev.map(row => String(row.id) === String(conversation.id)
-        ? { ...row, ...conversation, messages: row.messages, unreadCount: canMarkRead ? 0 : conversation.unreadCount }
+        ? { ...row, ...conversation, messages: row.messages, unreadCount: markedRead ? 0 : conversation.unreadCount }
         : row));
     } catch (err) {
-      if (!silent) toast.error(err.message || 'Không thể tải cuộc trò chuyện.');
-      else setConnectionState('reconnecting');
+      if (isCurrent()) { setActiveError(err.message || 'Không thể tải cuộc trò chuyện.'); setConnectionState('reconnecting'); }
     } finally {
-      activeRequestRunningRef.current = false;
-      if (!silent) setActiveLoading(false);
+      if (activeRequestRunningRef.current === request) {
+        if (isCurrent()) setActiveLoading(false);
+        activeRequestRunningRef.current = null;
+      }
     }
   }, [selectedId, user?.id]);
 
@@ -152,11 +165,19 @@ export default function MessagesPage() {
   }, [realtimeConversations]);
 
   useEffect(() => {
+    setActiveConversation(null);
+    setActiveError('');
+    setInputText('');
+    setSelectedImage(null);
+    previousMessageIdsRef.current = new Set();
+    nearBottomRef.current = true;
+    setShowNewMessages(false);
     refreshActive();
   }, [refreshActive]);
 
   useEffect(() => {
     const timer = window.setInterval(async () => {
+      if (document.visibilityState === 'hidden') return;
       await refreshList({ silent: true });
       if (selectedId) await refreshActive({ silent: true });
     }, POLL_INTERVAL);
@@ -215,6 +236,7 @@ export default function MessagesPage() {
     previousMessageIdsRef.current = new Set();
     nearBottomRef.current = true;
     setShowNewMessages(false);
+    if (String(conversation.id) === selectedId) { if (activeError) refreshActive(); return; }
     setActiveConversation(null);
     setSearchParams({ conversation: String(conversation.id) });
   };
@@ -242,6 +264,9 @@ export default function MessagesPage() {
 
   const deliverMessage = async pendingMessage => {
     if (!activeConversation) return;
+    const conversationId = activeConversation.id;
+    const senderId = user.id;
+    const stillOpen = prev => prev && String(prev.id) === String(conversationId) && String(activeUserIdRef.current) === String(senderId) && String(selectedIdRef.current) === String(conversationId);
     try {
       const { message } = await chatService.sendMessage({
         conversationId: activeConversation.id,
@@ -252,7 +277,7 @@ export default function MessagesPage() {
         image: pendingMessage.image,
         clientMessageId: pendingMessage.clientId,
       });
-      setActiveConversation(prev => ({
+      setActiveConversation(prev => !stillOpen(prev) ? prev : ({
         ...prev,
         messages: (prev.messages || []).map(current => current.clientId === pendingMessage.clientId
           ? { ...message, clientId: pendingMessage.clientId, deliveryStatus: 'sent' }
@@ -263,7 +288,7 @@ export default function MessagesPage() {
       await refreshList({ silent: true });
     } catch (err) {
       const deliveryStatus = err.isUncertain ? 'uncertain' : 'failed';
-      setActiveConversation(prev => ({
+      setActiveConversation(prev => !stillOpen(prev) ? prev : ({
         ...prev,
         messages: (prev?.messages || []).map(current => current.clientId === pendingMessage.clientId
           ? { ...current, deliveryStatus, deliveryError: err.message || 'Không thể gửi tin nhắn.' }
@@ -275,7 +300,7 @@ export default function MessagesPage() {
 
   const handleSend = event => {
     event.preventDefault();
-    if (!activeConversation || (!inputText.trim() && !selectedImage)) return;
+    if (!activeConversation || String(activeConversation.id) !== selectedId || activeConversation.blocked || isReadOnly || (!inputText.trim() && !selectedImage)) return;
     const clientId = createClientMessageId();
     const pendingMessage = {
       id: `pending-${clientId}`,
@@ -336,12 +361,13 @@ export default function MessagesPage() {
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              {listError && <div role="alert" className="p-3 text-xs text-red-700">{listError} <button type="button" className="underline" onClick={() => refreshList()}>Thử lại</button></div>}
               {loading ? (
                 <LoadingSkeleton type="conversation" count={6} className="p-3" />
               ) : filteredConversations.length === 0 ? (
                 <div className="p-8 text-center text-sm text-gray-500">
                   <MessageCircle className="w-10 h-10 mx-auto mb-3 text-gray-300" />
-                  Chưa có cuộc trò chuyện. Mở một bài đăng và chọn nút chat để bắt đầu.
+                  {listError ? 'Chưa tải được danh sách.' : 'Chưa có cuộc trò chuyện. Mở một bài đăng và chọn nút chat để bắt đầu.'}
                 </div>
               ) : filteredConversations.map(conversation => (
                 <button
@@ -353,7 +379,7 @@ export default function MessagesPage() {
                   <Avatar name={conversation.recipient?.name} src={conversation.recipient?.avatar} size="md" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-sm text-gray-900 truncate">{conversation.recipient?.name}</span>
+                      <span className="font-semibold text-sm text-gray-900 truncate">{conversation.recipient?.name || 'Người dùng DNTU'}</span>
                       <span className="text-[11px] text-gray-400 shrink-0">{conversationTime(conversation.lastMessageAt)}</span>
                     </div>
                     <p className="mt-0.5 text-xs font-medium text-[#8F1822] truncate">{conversation.itemTitle}</p>
@@ -375,8 +401,9 @@ export default function MessagesPage() {
             ) : !activeConversation ? (
               <div className="h-full flex flex-col items-center justify-center p-8 text-center text-gray-500">
                 <MessageCircle className="w-14 h-14 text-gray-300 mb-4" />
-                <h2 className="font-bold text-gray-800">Chọn một cuộc trò chuyện</h2>
-                <p className="mt-1 text-sm">Tin nhắn giữa hai người dùng sẽ được đồng bộ qua tài khoản UniFind.</p>
+                <h2 className="font-bold text-gray-800">{selectedId ? 'Chưa tải được cuộc trò chuyện' : 'Chọn một cuộc trò chuyện'}</h2>
+                <p className="mt-1 text-sm">{selectedId ? activeError || 'Đang kết nối máy chủ.' : 'Tin nhắn giữa hai người dùng sẽ được đồng bộ qua tài khoản UniFind.'}</p>
+                {selectedId && <div className="mt-4 flex gap-3"><button type="button" className="rounded-lg bg-[#8F1822] px-4 py-2 text-white" onClick={() => refreshActive()}>Thử lại</button><button type="button" className="rounded-lg border px-4 py-2" onClick={closeMobileConversation}>Quay lại</button></div>}
               </div>
             ) : (
               <>
@@ -386,7 +413,7 @@ export default function MessagesPage() {
                   </button>
                   <Avatar name={activeConversation.recipient?.name} src={activeConversation.recipient?.avatar} size="md" />
                   <div className="min-w-0 flex-1">
-                    <h2 className="font-bold text-sm sm:text-base text-gray-900 truncate">{activeConversation.recipient?.name}</h2>
+                    <h2 className="font-bold text-sm sm:text-base text-gray-900 truncate">{activeConversation.recipient?.name || 'Người dùng DNTU'}</h2>
                     <p className="text-xs text-gray-500 truncate">
                       {connectionState === 'reconnecting' ? 'Mất kết nối · đang thử lại…' : `Về: ${activeConversation.itemTitle}`}
                     </p>
@@ -462,7 +489,7 @@ export default function MessagesPage() {
                           value={inputText}
                           onChange={event => setInputText(event.target.value)}
                           onKeyDown={event => {
-                            if (event.key === 'Enter' && !event.shiftKey) {
+                            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                               event.preventDefault();
                               handleSend(event);
                             }
