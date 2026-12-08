@@ -486,11 +486,10 @@
   position: fixed;
   right: 24px;
   bottom: 24px;
-  z-index: 30;
+  z-index: 35;
   width: 132px;
   height: 132px;
   user-select: none;
-  touch-action: none;
 }
 .dntu-owl-widget--messages:not([style]) {
   bottom: 124px;
@@ -502,8 +501,8 @@
   height: 96px;
 }
 .dntu-owl-widget--campus .dntu-owl-mascot {
-  width: 96px;
-  height: 96px;
+  width: 100%;
+  height: 100%;
 }
 .dntu-owl-widget--campus .dntu-owl-panel {
   bottom: 102px;
@@ -514,8 +513,9 @@
   min-height: 100vh;
 }
 .dntu-owl-mascot {
-  width: 132px;
-  height: 132px;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
   border: 0;
   background: transparent;
   padding: 0;
@@ -530,12 +530,12 @@
 .dntu-owl-found .dntu-owl-mascot { animation: owlFound .8s cubic-bezier(.34,1.56,.64,1) infinite alternate; }
 .dntu-owl-sleeping .dntu-owl-mascot { animation: owlSleep 4s ease-in-out infinite; filter: grayscale(.12) drop-shadow(0 10px 14px rgba(65, 25, 36, .14)); }
 .dntu-owl-panel {
-  position: absolute;
+  position: fixed;
   right: 0;
   bottom: 130px;
   width: min(400px, calc(100vw - 20px));
   height: min(600px, calc(100vh - 130px));
-  max-height: 85vh;
+  max-height: none;
   border: 1px solid rgba(152, 27, 30, .18);
   border-radius: 24px;
   background: #ffffff;
@@ -548,6 +548,30 @@
   flex-direction: column;
   overflow: hidden;
   z-index: 100;
+  background: white;
+  box-sizing: border-box;
+  min-width: 0;
+}
+.dntu-owl-widget--open.dntu-owl-widget--mobile { z-index: 60; }
+.dntu-owl-panel--short .dntu-owl-stage { display: none; }
+.dntu-owl-widget--open.dntu-owl-widget--mobile .dntu-owl-mascot,
+.dntu-owl-widget--open.dntu-owl-widget--mobile .dntu-owl-unread { visibility: hidden; pointer-events: none; }
+.dntu-owl-widget--mobile .dntu-owl-mascot { width: 100%; height: 100%; cursor: pointer; touch-action: manipulation; }
+.dntu-owl-widget--mobile .dntu-owl-panel { border-radius: 16px; }
+.dntu-owl-widget--mobile .dntu-owl-panel-header { padding: 8px 10px; gap: 4px; }
+.dntu-owl-widget--mobile .dntu-owl-panel-header > div:first-child { min-width: 0; gap: 6px; }
+.dntu-owl-widget--mobile .dntu-owl-panel-header > div:last-child { flex-shrink: 0; gap: 0; }
+.dntu-owl-widget--mobile .dntu-owl-panel-header .dntu-owl-header-avatar { width: 32px; height: 32px; }
+.dntu-owl-widget--mobile .dntu-owl-panel-header strong { font-size: 12px; }
+.dntu-owl-widget--mobile .dntu-owl-panel-header small { font-size: 10px; }
+.dntu-owl-widget--mobile .dntu-owl-stage { padding: 6px 10px; gap: 6px; flex-wrap: wrap; }
+.dntu-owl-widget--mobile .dntu-owl-stage img { width: 30px; height: 30px; }
+.dntu-owl-widget--mobile .dntu-owl-composer { padding: 8px; }
+.dntu-owl-widget--mobile .dntu-owl-composer input[type=text] { font-size: 16px; }
+.dntu-owl-widget--mobile .dntu-owl-composer button { flex-shrink: 0; }
+.dntu-owl-widget--mobile .dntu-owl-panel[style] .dntu-chat-messages { overscroll-behavior: contain; touch-action: pan-y; overflow-wrap: anywhere; }
+@media (max-height: 450px) {
+  .dntu-owl-widget--mobile .dntu-owl-stage { display: none; }
 }
 .dntu-owl-heading { display: flex; align-items: center; gap: 8px; color: #7c2d40; font-size: 12px; font-weight: 800; }
 .dntu-owl-heading img { width: 28px; height: 28px; }
@@ -684,10 +708,10 @@
   .dntu-owl-widget { right: 12px; bottom: 82px; width: 104px; height: 104px; }
   .dntu-owl-widget--messages:not([style]) { bottom: calc(10.5rem + env(safe-area-inset-bottom)); }
   .dntu-owl-widget--work-route { display: none; }
-  .dntu-owl-mascot { width: 104px; height: 104px; }
+  .dntu-owl-mascot { width: 100%; height: 100%; }
   .dntu-owl-panel { bottom: 112px; width: min(360px, calc(100vw - 20px)); }
   .dntu-owl-widget--campus { right: 8px; bottom: 184px; width: 64px; height: 64px; }
-  .dntu-owl-widget--campus .dntu-owl-mascot { width: 64px; height: 64px; }
+  .dntu-owl-widget--campus .dntu-owl-mascot { width: 100%; height: 100%; }
   .dntu-owl-widget--campus .dntu-owl-panel { right: -2px; bottom: 72px; }
   .unifind-hero { min-height: 610px; }
   .unifind-hero form { flex-direction: column; overflow: visible; background: transparent; border: 0; box-shadow: none; }

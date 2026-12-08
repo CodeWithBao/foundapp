@@ -81,6 +81,7 @@ export default function MobileNavigation() {
 
       {/* Bottom Bar */}
       <nav
+        data-mobile-navigation
         className="fixed inset-x-0 bottom-0 z-50 flex w-full max-w-full items-center border-t border-hairline bg-white/95 px-1 shadow-lg backdrop-blur-md md:hidden"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)', paddingTop: '0.375rem', minHeight: 'calc(3.75rem + env(safe-area-inset-bottom))' }}
       >
