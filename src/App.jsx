@@ -1,6 +1,7 @@
 import { Routes, Route } from 'react-router-dom';
 import { ProtectedRoute, RoleRoute } from './routes/guards';
 import { ROLES } from './constants';
+import { useSitePresence } from './hooks/useSitePresence';
 
 // Layouts
 import UserLayout from './components/layout/UserLayout';
@@ -53,6 +54,7 @@ import ForbiddenPage from './pages/error/ForbiddenPage';
 import NotFoundPage from './pages/error/NotFoundPage';
 
 export default function App() {
+  useSitePresence();
   return (
     <Routes>
       {/* Public Pages wrapped in UserLayout */}

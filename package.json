@@ -11,7 +11,7 @@
     "build": "vite build",
     "lint": "oxlint",
     "test:auth-session": "node --test src/services/authSession.test.js",
-    "test:production-guard": "node --test scripts/production/*.test.mjs && npm run test:auth-session",
+    "test:production-guard": "node --test scripts/production/*.test.mjs && npm run test:auth-session && node --test src/services/publicStatistics.test.js",
     "test:release": "node --test scripts/production/release.test.mjs",
     "test:git-policy": "node --test scripts/git/protected-files.test.mjs",
     "test:worker-postgres": "node --experimental-test-module-mocks --experimental-transform-types --test worker/test/postgres.test.mjs worker/test/postgres-auth.test.mjs worker/test/postgres-chatbot.test.mjs worker/test/postgres-safety.test.mjs worker/test/postgres-uploads.test.mjs worker/test/postgres-runtime.test.mjs",

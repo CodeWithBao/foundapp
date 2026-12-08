@@ -4,7 +4,9 @@ import { hash } from 'bcryptjs';
 import { HttpError } from '../src/http.ts';
 import { PostgresDatabase } from '../src/repositories/postgres.ts';
 import { handlePostgresAuth } from '../src/controllers/postgres-auth.ts';
-import { loginPostgres, registerPostgres, verifyPostgresToken } from '../src/services/postgres-auth.ts';
+import { handlePostgresAdmin } from '../src/controllers/postgres-admin.ts';
+import { handlePostgresInsights } from '../src/controllers/postgres-insights.ts';
+import { loginPostgres, registerPostgres, verifyPostgresToken, issuePostgresToken } from '../src/services/postgres-auth.ts';
 
 const base = {
   id: 7, name: 'Existing User', email: 'user@example.test', password_hash: null, role: 'USER', phone: '', student_id: 'S001',
@@ -111,4 +113,48 @@ test('auth returns safe diagnostics on a missing database column', async t => {
   assert.doesNotMatch(JSON.stringify(body), /private synthetic|secret123/);
   assert.match(String(log.mock.calls[0].arguments[0]), /42703/);
   assert.doesNotMatch(String(log.mock.calls[0].arguments[0]), /private synthetic|secret123/);
+});
+
+
+test('online statistics require a persisted ADMIN role', async () => {
+  const path = '/api/v1/admin/stats/presence';
+  const env = { JWT_SECRET: 'test-secret' };
+  const anonymous = await handlePostgresAdmin(new Request('https://example.test'+path), path, fixture().db, env);
+  assert.equal(anonymous.status, 401);
+  for (const role of ['USER', 'STAFF', 'ADMIN']) {
+    const account = {...base, role};
+    const f = fixture(account);
+    const token = await issuePostgresToken(account, env);
+    const original = f.db.query.bind(f.db);
+    let reads = 0;
+    f.db.query = async (sql, values) => {
+      if (sql.includes('FROM site_presence')) { reads++; return {rows:[{active_sessions:3}],rowCount:1}; }
+      return original(sql, values);
+    };
+    const res = await handlePostgresAdmin(new Request('https://example.test'+path,{headers:{authorization:'Bearer '+token}}),path,f.db,env);
+    assert.equal(res.status, role === 'ADMIN' ? 200 : 403);
+    assert.equal(reads, role === 'ADMIN' ? 1 : 0);
+    if (role === 'ADMIN') assert.equal((await res.json()).data.active_sessions,3);
+  }
+});
+
+test('public statistics and heartbeat do not disclose online totals', async () => {
+  const f = fixture();
+  f.db.query = async (sql) => {
+    if (sql.includes('rate_limits')) return {rows:[{hits:1}],rowCount:1};
+    if (sql.includes('FROM items i')) return {rows:[{members:'3',total_posts:'4',returned_posts:'1',active_sessions:'9'}],rowCount:1};
+    if (sql.includes('INSERT INTO site_presence')) return {rows:[{session_id:'a'.repeat(32)}],rowCount:1};
+    return {rows:[],rowCount:0};
+  };
+  const path = '/api/v1/statistics';
+  const stats = await handlePostgresInsights(new Request('https://example.test'+path),path,f.db);
+  assert.equal(stats.status,200);
+  const body = await stats.json();
+  assert.equal(body.members,3);
+  assert.equal(body.returned_post_rate,25);
+  assert.equal(Object.hasOwn(body,'active_sessions'),false);
+  const beatPath = path+'/heartbeat';
+  const beat = await handlePostgresInsights(new Request('https://example.test'+beatPath,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({session_id:'a'.repeat(32)})}),beatPath,f.db);
+  assert.equal(beat.status,200);
+  assert.equal(Object.hasOwn(await beat.json(),'active_sessions'),false);
 });

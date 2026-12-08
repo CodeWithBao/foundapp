@@ -9,13 +9,13 @@ import CategoryIcon from '../../components/common/CategoryIcon';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import itemService from '../../services/itemService';
 import scrollRestorationService from '../../services/scrollRestorationService';
+import LivePublicStatistics from '../../components/common/LivePublicStatistics';
 
 export default function HomePage() {
   const [items, setItems] = useState([]);
   const [activeTab, setActiveTab] = useState('ALL');
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [stats, setStats] = useState({ total: 0, returned: 0, lost: 0, found: 0 });
   const navigate = useNavigate();
   const navType = useNavigationType();
   const shouldRestoreRef = useRef(false);
@@ -35,23 +35,15 @@ export default function HomePage() {
   }, [navType]);
 
   useEffect(() => {
-    Promise.all([
-      itemService.getRecentItems(12),
-      itemService.getItems({ status: 'RETURNED' }),
-      itemService.getItems({}),
-    ]).then(([recent, returned, all]) => {
-      setItems(recent);
-      setStats({
-        total: all.length,
-        returned: all.filter(i => i.status === 'RETURNED').length,
-        lost: all.filter(i => i.status === 'LOST').length,
-        found: all.filter(i => i.status === 'FOUND').length,
-      });
-      setLoading(false);
+    let active = true;
+    itemService.getRecentItems(12).then(recent => {
+      if (active) setItems(recent);
     }).catch(err => {
-      console.error(err);
-      setLoading(false);
+      if (active) console.error(err);
+    }).finally(() => {
+      if (active) setLoading(false);
     });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -149,14 +141,11 @@ export default function HomePage() {
 
         <div className="page-container relative z-10 py-12 md:py-16 w-full">
           <div className="max-w-2xl lg:max-w-3xl">
-            {/* Small caps badge */}
-            <p className="text-xs sm:text-[13px] tracking-widest font-bold text-accent uppercase mb-2">
-              CÙNG NHAU TẠO NÊN MỘT DNTU TỐT ĐẸP HƠN
-            </p>
+
 
             {/* Editorial Serif Heading */}
             <h1 className="text-[clamp(2rem,3.4vw,2.875rem)] leading-[1.2] tracking-[-0.01em] font-serif font-extrabold text-[#741216] mb-3 break-words text-balance">
-              Tìm lại những giá trị Kết nối cộng đồng DNTU
+              Tìm kiếm đồ thất lạc tại DNTU
             </h1>
             
             <p className="text-ink-slate text-sm sm:text-base mb-7 max-w-xl leading-relaxed">
@@ -229,68 +218,9 @@ export default function HomePage() {
           </div>
         </div>
 
-        {/* Handwriting slogan watermark at bottom right */}
-        <div className="hidden lg:block absolute bottom-5 right-8 text-white font-script text-2xl xl:text-3xl drop-shadow-md select-none transform rotate-[-2deg] pointer-events-none">
-          Một cộng đồng tử tế luôn tìm thấy nhau ♡
-        </div>
       </section>
 
-      {/* Stats Ribbon Bar matching 01_home.png */}
-      <section className="bg-white border-y border-hairline py-5">
-        <div className="page-container flex flex-wrap items-center justify-between gap-6">
-          <div className="grid w-full flex-1 grid-cols-1 gap-5 min-[430px]:grid-cols-2 lg:grid-cols-4 lg:gap-8">
-            {/* Stat 1 */}
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-accent-tint text-accent flex items-center justify-center shrink-0">
-                <Users className="w-5 h-5" />
-              </div>
-              <div>
-                <p className="font-serif font-bold text-xl text-ink leading-tight">2.500+</p>
-                <p className="text-xs text-ink-muted">Thành viên cộng đồng</p>
-              </div>
-            </div>
-
-            {/* Stat 2 */}
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-accent-tint text-accent flex items-center justify-center shrink-0">
-                <FileText className="w-5 h-5" />
-              </div>
-              <div>
-                <p className="font-serif font-bold text-xl text-ink leading-tight">430+</p>
-                <p className="text-xs text-ink-muted">Tin đăng đã được xử lý</p>
-              </div>
-            </div>
-
-            {/* Stat 3 */}
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-accent-tint text-accent flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
-              <div>
-                <p className="font-serif font-bold text-xl text-ink leading-tight">92%</p>
-                <p className="text-xs text-ink-muted">Tỷ lệ tìm lại thành công</p>
-              </div>
-            </div>
-
-            {/* Stat 4: Vì một DNTU */}
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-accent-tint text-accent flex items-center justify-center shrink-0">
-                <Heart className="w-5 h-5" />
-              </div>
-              <div>
-                <p className="font-bold text-sm text-accent leading-tight">Vì một DNTU</p>
-                <p className="text-xs text-ink-muted">Văn minh – Nghĩa tình – Tử tế</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Quote on right */}
-          <div className="hidden xl:flex items-center pl-6 border-l border-hairline max-w-xs text-xs text-ink-slate italic">
-            “Những điều nhỏ bé có thể tạo nên những thay đổi lớn.”
-            <span className="font-bold text-ink not-italic ml-2">— DNTU</span>
-          </div>
-        </div>
-      </section>
+      <LivePublicStatistics />
 
       {/* Main 2-Column Content Section matching 01_home.png */}
       <section className="page-container py-10 md:py-14">
@@ -513,21 +443,14 @@ export default function HomePage() {
                 <Heart className="w-6 h-6" />
               </div>
               <div className="flex-1">
-                <h3 className="font-bold text-sm text-ink mb-1">4. Tìm lại niềm vui</h3>
+                <h3 className="font-bold text-sm text-ink mb-1">4. Trao trả vật phẩm</h3>
                 <p className="text-xs text-ink-muted leading-relaxed">
-                  Trao trả tận tay – lan tỏa những giá trị tốt đẹp
+                  Xác nhận bàn giao tài sản cho người sở hữu.
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Slogan note beside step flow */}
-          <div className="mt-8 pt-6 border-t border-hairline flex items-center justify-between">
-            <span className="text-xs text-ink-muted">Quy trình xử lý chuẩn hóa & an toàn cho sinh viên DNTU</span>
-            <span className="font-script text-accent text-xl lg:text-2xl select-none">
-              Tử tế là nét đẹp của DNTU ♡
-            </span>
-          </div>
         </div>
       </section>
     </div>

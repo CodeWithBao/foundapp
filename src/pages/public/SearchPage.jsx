@@ -295,16 +295,14 @@ export default function SearchPage() {
         <div className="relative page-container py-10 md:py-14">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
             <div className="lg:col-span-8 space-y-4">
-              <span className="inline-block text-[11px] sm:text-xs font-bold uppercase tracking-widest text-[#741216]">
-                CÙNG NHAU TẠO NÊN MỘT DNTU TỐT ĐẸP HƠN
-              </span>
+
               
               <h1 className="text-3xl sm:text-4xl md:text-5xl font-serif font-black text-[#741216] tracking-tight leading-tight">
                 Tìm kiếm đồ thất lạc tại DNTU
               </h1>
               
               <p className="text-sm sm:text-base text-gray-700 max-w-2xl leading-relaxed">
-                Hàng nghìn đồ vật đang chờ được trả về. Hãy tìm và kết nối để lan tỏa những giá trị tốt đẹp!
+                Tìm theo tên vật phẩm, danh mục, địa điểm hoặc thời gian đăng.
               </p>
 
               {/* Big Pill Search Input */}
@@ -357,12 +355,6 @@ export default function SearchPage() {
               </div>
             </div>
 
-            {/* Right side handwritten slogan over campus background */}
-            <div className="hidden lg:flex lg:col-span-4 flex-col items-end justify-center self-end pr-4 pb-2">
-              <span className="font-['Caveat'] text-2xl xl:text-3xl text-white drop-shadow-md text-right leading-snug">
-                Một cộng đồng tử tế<br />luôn tìm thấy nhau ♡
-              </span>
-            </div>
           </div>
         </div>
       </section>
