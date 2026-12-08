@@ -598,6 +598,7 @@ export default function SearchPage() {
                 type={viewMode === 'list' ? 'list' : 'card'}
                 count={8}
                 className={viewMode === 'list' ? '' : 'xl:grid-cols-3 2xl:grid-cols-4 gap-5'}
+                compactOnMobile={viewMode !== 'list'}
               />
             ) : filteredItems.length === 0 ? (
               <EmptyState
@@ -608,11 +609,12 @@ export default function SearchPage() {
                 onAction={clearFilters}
               />
             ) : (
-              <div className={viewMode === 'list' ? 'space-y-4' : 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5'}>
+              <div className={viewMode === 'list' ? 'space-y-4' : 'grid grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-2.5 sm:gap-5'}>
                 {paginatedItems.map(item => (
                   <ItemCard
                     key={item.id}
                     item={item}
+                    compactOnMobile={viewMode !== 'list'}
                     onClick={handleItemClick}
                   />
                 ))}
