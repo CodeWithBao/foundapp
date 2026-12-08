@@ -70,6 +70,7 @@ func TestRequireRole(t *testing.T) {
 }
 
 func TestAuthRequired(t *testing.T) {
+	t.Setenv("JWT_SECRET", "test_secret_for_auth_middleware_32_chars")
 	gin.SetMode(gin.TestMode)
 
 	validUser := &models.User{

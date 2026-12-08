@@ -40,4 +40,4 @@ jobs:
           jq -e '.generated_at | type == "string" and length > 0' release.json >/dev/null
           curl --fail --silent --show-error --retry 3 --max-time 15 \
             -H 'Cache-Control: no-cache' https://unifind-dntu.pages.dev/api/health > health.json
-          jq -e '.status == "ok" and (.db | type == "string") and (.service | type == "string" and length > 0)' health.json >/dev/null
+          jq -e '.status == "ok" and .db == "ok" and (.service | type == "string" and length > 0)' health.json >/dev/null

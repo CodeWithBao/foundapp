@@ -35,9 +35,8 @@ test('post-deploy verification rejects mismatched release provenance', async () 
   }), /provenance/);
 });
 
-test('API health requires ok status, db field, and named service', () => {
-  assert.equal(validateApiHealth({ status: 'ok', db: 'unavailable', service: 'UniFind DNTU Backend' }).status, 'ok');
-  for (const health of [null, {}, { status: 'down', db: 'ok', service: 'api' }, { status: 'ok', service: 'api' }, { status: 'ok', db: 'ok', service: '' }]) {
+test('API health requires ok status, a ready database, and named service', () => {
+  for (const health of [null, {}, { status: 'down', db: 'ok', service: 'api' }, { status: 'ok', db: 'unavailable', service: 'UniFind DNTU Backend' }, { status: 'ok', service: 'api' }, { status: 'ok', db: 'ok', service: '' }]) {
     assert.throws(() => validateApiHealth(health), /status contract/);
   }
 });

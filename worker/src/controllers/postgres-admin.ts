@@ -88,6 +88,8 @@ export async function handlePostgresAdmin(request: Request, path: string, db: Po
       if (!['ACTIVE', 'BANNED', 'SUSPENDED'].includes(status)) throw new HttpError(400, 'INVALID_REQUEST', 'Trạng thái tài khoản không hợp lệ.');
       if (role !== undefined && !['USER', 'STAFF', 'ADMIN'].includes(role)) throw new HttpError(400, 'INVALID_REQUEST', 'Vai trò tài khoản không hợp lệ.');
       await db.transaction(async tx => {
+        // Serialize account status/role changes so concurrent ADMIN operations cannot remove the last active ADMIN.
+        await tx.query('SELECT pg_advisory_xact_lock(847231901)');
         const target = await tx.query<{ id: number; name: string; role: string; status: string }>('SELECT id, name, role, status FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [targetId]);
         if (!target.rows[0]) throw new HttpError(404, 'USER_NOT_FOUND', 'Không tìm thấy tài khoản.');
         const nextRole = role ?? target.rows[0].role;

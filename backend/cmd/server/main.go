@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"os"
+	"strings"
 
 	"unifind-dntu/internal/admin"
 	"unifind-dntu/internal/auth"
@@ -33,6 +34,9 @@ func main() {
 	}
 
 	// Fail-fast security validation
+	if strings.TrimSpace(os.Getenv("JWT_SECRET")) == "" {
+		log.Fatal("[FATAL] JWT_SECRET is required. Startup aborted.")
+	}
 	if os.Getenv("PROXY_SECURITY_ENABLED") == "true" || os.Getenv("PROXY_SECURITY_ENABLED") == "1" {
 		if os.Getenv("ORIGIN_PROXY_SECRET") == "" {
 			log.Fatalf("[FATAL] PROXY_SECURITY_ENABLED is enabled, but ORIGIN_PROXY_SECRET is empty. Startup aborted.")
@@ -108,8 +112,14 @@ func main() {
 		if sqlDB, err := db.DB(); err != nil || sqlDB.Ping() != nil {
 			dbStatus = "unavailable"
 		}
-		c.JSON(200, gin.H{
-			"status":  "ok",
+		status := 200
+		serviceStatus := "ok"
+		if dbStatus != "ok" {
+			status = 503
+			serviceStatus = "degraded"
+		}
+		c.JSON(status, gin.H{
+			"status":  serviceStatus,
 			"db":      dbStatus,
 			"service": "UniFind DNTU Backend",
 		})
