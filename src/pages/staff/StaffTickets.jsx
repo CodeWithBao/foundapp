@@ -39,12 +39,15 @@ export default function StaffTickets() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [staffReply, setStaffReply] = useState('');
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   const messagesEndRef = useRef(null);
   const replyInputRef = useRef(null);
 
   // Load danh sách tickets
   const loadTickets = async () => {
+    setLoading(true);
+    setError('');
     try {
       const data = await ticketService.getTickets({
         status: statusFilter,
@@ -63,6 +66,7 @@ export default function StaffTickets() {
       }
     } catch (err) {
       console.error('Lỗi tải tickets:', err);
+      setError(err.message || 'Không thể tải danh sách ticket.');
     } finally {
       setLoading(false);
     }
@@ -237,6 +241,18 @@ export default function StaffTickets() {
           <div className="flex-1 overflow-y-auto divide-y divide-stone-100">
             {loading ? (
               <div className="p-8 text-center text-xs text-stone-400">Đang tải danh sách ticket...</div>
+            ) : error ? (
+              <div className="p-8 text-center">
+                <AlertCircle className="w-6 h-6 mx-auto text-red-500" />
+                <p className="mt-2 text-xs text-stone-600">{error}</p>
+                <button
+                  type="button"
+                  onClick={loadTickets}
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-stone-200 px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> Thử lại
+                </button>
+              </div>
             ) : tickets.length === 0 ? (
               <div className="p-8 text-center text-stone-400 text-xs">
                 Không tìm thấy ticket nào phù hợp

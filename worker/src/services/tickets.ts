@@ -72,8 +72,10 @@ function ticketDto(row: TicketRow | undefined, messages: TicketMessageRow[]) {
   };
 }
 
-export async function listTickets(repo: TicketsRepository, actor: Actor, status: string | null) {
-  const result = await repo.list(viewer(actor), status === 'all' ? null : status);
+export async function listTickets(repo: TicketsRepository, actor: Actor, status: string | null, search: string | null) {
+  const query = search?.trim() ?? '';
+  if (utf8.encode(query).length > 100) throw invalid('Ticket search is too long');
+  const result = await repo.list(viewer(actor), status === 'all' ? null : status, query || null);
   if (!result.active) throw forbidden();
   const byTicket = new Map<string, TicketMessageRow[]>();
   for (const message of result.messages) {
