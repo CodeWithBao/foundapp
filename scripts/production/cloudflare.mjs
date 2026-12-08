@@ -41,7 +41,7 @@ export async function resolveDeployment({ accountId, token, sourceSha, fetchDepl
 }
 
 export function validateApiHealth(health) {
-  if (!health || health.status !== 'ok' || typeof health.db !== 'string' || typeof health.service !== 'string' || health.service.length === 0) {
+  if (!health || health.status !== 'ok' || health.db !== 'ok' || typeof health.service !== 'string' || health.service.length === 0) {
     throw new Error('production API health response does not satisfy the status contract');
   }
   return health;

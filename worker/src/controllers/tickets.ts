@@ -29,7 +29,8 @@ export async function handleTickets(
   };
   try {
     if (action === 'list') {
-      return success(await listTickets(repo, actor, new URL(request.url).searchParams.get('status')), 200, 'Tickets retrieved');
+      const query = new URL(request.url).searchParams;
+      return success(await listTickets(repo, actor, query.get('status'), query.get('search')), 200, 'Tickets retrieved');
     }
     if (action === 'create') return success(await createTicket(repo, actor, request), 201, 'Ticket created');
 

@@ -3,6 +3,7 @@ package jwt
 import (
 	"errors"
 	"os"
+	"strings"
 	"time"
 
 	"unifind-dntu/internal/models"
@@ -17,12 +18,12 @@ type Claims struct {
 	jwt.RegisteredClaims
 }
 
-func getSecretKey() []byte {
-	secret := os.Getenv("JWT_SECRET")
+func getSecretKey() ([]byte, error) {
+	secret := strings.TrimSpace(os.Getenv("JWT_SECRET"))
 	if secret == "" {
-		secret = "unifind_dntu_secret_key_change_me_in_production"
+		return nil, errors.New("JWT_SECRET is required")
 	}
-	return []byte(secret)
+	return []byte(secret), nil
 }
 
 func GenerateToken(user *models.User) (string, error) {
@@ -35,8 +36,12 @@ func GenerateToken(user *models.User) (string, error) {
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 		},
 	}
+	secret, err := getSecretKey()
+	if err != nil {
+		return "", err
+	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(getSecretKey())
+	return token.SignedString(secret)
 }
 
 func ValidateToken(tokenStr string) (*Claims, error) {
@@ -44,7 +49,7 @@ func ValidateToken(tokenStr string) (*Claims, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, errors.New("unexpected signing method")
 		}
-		return getSecretKey(), nil
+		return getSecretKey()
 	})
 	if err != nil {
 		return nil, err

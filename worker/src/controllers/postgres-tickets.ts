@@ -63,10 +63,17 @@ export async function handlePostgresTickets(request: Request, path: string, db: 
     const current = await actor(request, db, env);
     const detail = /^\/api\/v1\/tickets\/([^/]+)(?:\/(messages|status|read))?$/.exec(path);
     if (path === '/api/v1/tickets' && request.method === 'GET') {
-      const status = new URL(request.url).searchParams.get('status');
+      const query = new URL(request.url).searchParams;
+      const status = query.get('status');
+      const search = query.get('search')?.trim() ?? '';
+      if (new TextEncoder().encode(search).length > 100) throw new HttpError(400, 'INVALID_REQUEST', 'Từ khóa tìm kiếm quá dài.');
       const values: unknown[] = [current.account.id, canRespond(current)];
       const where = ['(t.user_id = $1 OR $2 = TRUE)'];
       if (status && status !== 'all') { if (!statuses.includes(status as TicketStatus)) throw new HttpError(400, 'INVALID_STATUS', 'Trạng thái ticket không hợp lệ.'); values.push(status); where.push(`t.status = $${values.length}`); }
+      if (search) {
+        const placeholders = Array.from({ length: 5 }, () => { values.push(search); return `$${values.length}`; });
+        where.push(`(lower(t.id) LIKE '%' || lower(${placeholders[0]}) || '%' OR lower(coalesce(t.user_name, '')) LIKE '%' || lower(${placeholders[1]}) || '%' OR lower(coalesce(t.user_email, '')) LIKE '%' || lower(${placeholders[2]}) || '%' OR lower(coalesce(t.topic, '')) LIKE '%' || lower(${placeholders[3]}) || '%' OR EXISTS (SELECT 1 FROM support_ticket_messages sm WHERE sm.ticket_id = t.id AND lower(sm.text) LIKE '%' || lower(${placeholders[4]}) || '%'))`);
+      }
       const tickets = await db.query<Record<string, any>>(`SELECT ${ticketColumns} FROM support_tickets t WHERE ${where.join(' AND ')} ORDER BY t.updated_at DESC, t.id DESC`, values);
       const messages = await db.query<Record<string, any>>(`SELECT ${messageColumns} FROM support_ticket_messages m JOIN support_tickets t ON t.id = m.ticket_id WHERE (t.user_id = $1 OR $2 = TRUE) ORDER BY m.id ASC`, values.slice(0, 2));
       const grouped = new Map<string, Record<string, any>[]>();

@@ -1,7 +1,7 @@
 import { compare, hash } from 'bcryptjs';
 import { createRemoteJWKSet, jwtVerify, SignJWT, type JWTPayload } from 'jose';
 import { HttpError, field, jsonObject } from '../http.ts';
-import { findAccountByEmail, findAccountByGoogleSub, findAccountById, findAccountByIdentifier, createGoogleAccount, createLocalAccount, publicAccount, updateGoogleProfile, updatePassword, updateProfile, type PostgresAccount } from '../repositories/postgres-auth.ts';
+import { findAccountByEmail, findAccountByGoogleSub, findAccountById, findAccountByIdentifier, createGoogleAccount, createLocalAccount, publicAccount, updateGoogleProfile, updatePassword, type PostgresAccount } from '../repositories/postgres-auth.ts';
 import { PostgresDatabase } from '../repositories/postgres.ts';
 
 const dummyHash = '$2a$10$7EqJtq98hPqEX7fNZaFWoO5uR7W2Z6ZKzS5gYVYQ4n8KjV8jQbM1e';
