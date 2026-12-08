@@ -9,10 +9,11 @@
   "vars": {
     "UNIFIND_STORAGE_MODE": "postgres",
     "UNIFIND_RELEASE_ENV": "production",
+    "PASSWORD_RESET_OTP_TTL_MINUTES": "10",
     "UNIFIND_BUSINESS_READY": "false"
   },
   "secrets": {
-    "required": ["JWT_SECRET", "GEMINI_API_KEY"]
+    "required": ["JWT_SECRET", "GEMINI_API_KEY", "RESEND_API_KEY", "PASSWORD_RESET_FROM_EMAIL"]
   },
   "hyperdrive": [
     {

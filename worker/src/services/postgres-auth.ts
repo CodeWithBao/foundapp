@@ -1,8 +1,9 @@
 import { compare, hash } from 'bcryptjs';
 import { createRemoteJWKSet, jwtVerify, SignJWT, type JWTPayload } from 'jose';
 import { HttpError, field, jsonObject } from '../http.ts';
-import { findAccountByEmail, findAccountByGoogleSub, findAccountById, findAccountByIdentifier, createGoogleAccount, createLocalAccount, publicAccount, updateGoogleProfile, updatePassword, type PostgresAccount } from '../repositories/postgres-auth.ts';
+import { findAccountByEmail, findAccountByGoogleSub, findAccountById, findAccountByIdentifier, createGoogleAccount, createLocalAccount, publicAccount, updateGoogleProfile, updatePassword, createPasswordResetOtp, findLatestPasswordResetOtp, incrementPasswordResetOtpAttempt, consumePasswordResetOtp, type PostgresAccount } from '../repositories/postgres-auth.ts';
 import { PostgresDatabase } from '../repositories/postgres.ts';
+import { sendPasswordResetOtp } from './password-reset-email.ts';
 
 const dummyHash = '$2a$10$7EqJtq98hPqEX7fNZaFWoO5uR7W2Z6ZKzS5gYVYQ4n8KjV8jQbM1e';
 const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
@@ -10,6 +11,9 @@ const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2
 export interface PostgresAuthEnv {
   JWT_SECRET?: string;
   GOOGLE_CLIENT_ID?: string;
+  RESEND_API_KEY?: string;
+  PASSWORD_RESET_FROM_EMAIL?: string;
+  PASSWORD_RESET_OTP_TTL_MINUTES?: string;
 }
 
 export interface PostgresIdentity {
@@ -95,7 +99,7 @@ export async function googlePostgres(db: PostgresDatabase, env: PostgresAuthEnv,
     }
     account = await createGoogleAccount(db, { name: payload.name ?? payload.email, email: payload.email.toLowerCase(), googleSub: payload.sub, avatar: payload.picture ?? '' });
   }
-  active(account, Math.floor(Date.now() / 1000));
+  if (account.deleted_at !== null || account.status !== 'ACTIVE') throw invalidCredentials();
   return { token: await issuePostgresToken(account, env), user: publicAccount(account) };
 }
 
@@ -104,6 +108,75 @@ export async function changePasswordPostgres(db: PostgresDatabase, env: Postgres
   const newPassword = field(body.new_password, 200, true);
   if (newPassword.length < 6 || !identity.account.password_hash || !(await compare(oldPassword, identity.account.password_hash))) throw new HttpError(400, 'INVALID_PASSWORD', 'Mật khẩu hiện tại không đúng.');
   await updatePassword(db, identity.account.id, await hash(newPassword, 10));
+}
+
+function resetEmail(email: unknown) {
+  const value = field(email, 100, true).toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(value)) throw new HttpError(400, 'INVALID_REQUEST', 'Email không hợp lệ.');
+  return value;
+}
+
+function resetPassword(password: unknown) {
+  const value = field(password, 200, true);
+  if (value.length < 12 || !/[a-z]/.test(value) || !/[A-Z]/.test(value) || !/\d/.test(value) || !/[^A-Za-z0-9]/.test(value)) {
+    throw new HttpError(400, 'WEAK_PASSWORD', 'Mật khẩu mới phải có ít nhất 12 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt.');
+  }
+  return value;
+}
+
+function otpCode() {
+  const bytes = new Uint32Array(1);
+  crypto.getRandomValues(bytes);
+  return String(bytes[0] % 1000000).padStart(6, '0');
+}
+
+export async function requestGooglePasswordReset(db: PostgresDatabase, env: PostgresAuthEnv, emailInput: unknown) {
+  if (!env.RESEND_API_KEY || !env.PASSWORD_RESET_FROM_EMAIL) throw new HttpError(503, 'PASSWORD_RESET_NOT_CONFIGURED', 'Chức năng đặt lại mật khẩu chưa được cấu hình.');
+  const email = resetEmail(emailInput);
+  const account = await findAccountByEmail(db, email);
+  if (!account || account.deleted_at !== null || account.status !== 'ACTIVE' || account.auth_provider !== 'GOOGLE' || !account.google_sub) {
+    return { accepted: true };
+  }
+  const otp = otpCode();
+  const ttlMinutes = Math.min(30, Math.max(5, Number(env.PASSWORD_RESET_OTP_TTL_MINUTES ?? 10) || 10));
+  const resetId = await db.transaction(async tx => {
+    await tx.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [account.id]);
+    const latest = await findLatestPasswordResetOtp(tx, account.id);
+    if (latest && Date.now() - new Date(latest.created_at).getTime() < 60_000) return null;
+    return createPasswordResetOtp(tx, account.id, await hash(otp, 10), new Date(Date.now() + ttlMinutes * 60_000));
+  });
+  if (resetId === null) return { accepted: true };
+  try {
+    await sendPasswordResetOtp(env, account.email, otp, ttlMinutes);
+  } catch (error) {
+    await consumePasswordResetOtp(db, resetId);
+    throw error;
+  }
+  return { accepted: true };
+}
+
+export async function verifyGooglePasswordReset(db: PostgresDatabase, emailInput: unknown, otpInput: unknown, newPasswordInput: unknown) {
+  const email = resetEmail(emailInput);
+  const otp = field(otpInput, 6, true);
+  const newPassword = resetPassword(newPasswordInput);
+  if (!/^\d{6}$/.test(otp)) throw new HttpError(400, 'INVALID_OTP', 'Mã OTP không hợp lệ hoặc đã hết hạn.');
+  const account = await findAccountByEmail(db, email);
+  if (!account || account.deleted_at !== null || account.status !== 'ACTIVE' || account.auth_provider !== 'GOOGLE' || !account.google_sub) throw new HttpError(400, 'INVALID_OTP', 'Mã OTP không hợp lệ hoặc đã hết hạn.');
+  let resetSucceeded = false;
+  await db.transaction(async tx => {
+    const reset = await findLatestPasswordResetOtp(tx, account.id, true);
+    const expired = !reset || new Date(reset.expires_at).getTime() <= Date.now() || reset.attempts >= 5;
+    const valid = !expired && await compare(otp, reset.otp_hash);
+    if (!valid) {
+      if (reset && reset.attempts < 5) await incrementPasswordResetOtpAttempt(tx, reset.id);
+      return;
+    }
+    await tx.query('UPDATE users SET password_hash = $1, updated_at = NOW(), auth_revoked_at = GREATEST(auth_revoked_at, EXTRACT(EPOCH FROM NOW())::bigint) WHERE id = $2 AND deleted_at IS NULL AND auth_provider = \'GOOGLE\'', [await hash(newPassword, 10), account.id]);
+    await consumePasswordResetOtp(tx, reset.id);
+    resetSucceeded = true;
+  });
+  if (!resetSucceeded) throw new HttpError(400, 'INVALID_OTP', 'Mã OTP không hợp lệ hoặc đã hết hạn.');
+  return { reset: true };
 }
 
 export async function authRequestBody(request: Request) { return jsonObject(request); }

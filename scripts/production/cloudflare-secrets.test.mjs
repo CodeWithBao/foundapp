@@ -33,14 +33,18 @@ test('rejects unavailable metadata', () => {
 
 test('Production config requires runtime secrets without putting values in vars', async () => {
   const config = await readFile(new URL('../../worker/wrangler.production.jsonc', import.meta.url), 'utf8');
-  assert.match(config, /"required":\s*\["JWT_SECRET",\s*"GEMINI_API_KEY"\]/);
-  assert.doesNotMatch(config, /JWT_SECRET\s*:/);
-  assert.doesNotMatch(config, /GEMINI_API_KEY\s*:/);
+  assert.match(config, /"required":\s*\["JWT_SECRET",\s*"GEMINI_API_KEY",\s*"RESEND_API_KEY",\s*"PASSWORD_RESET_FROM_EMAIL"\]/);
+  for (const name of REQUIRED_PRODUCTION_SECRETS) {
+    assert.doesNotMatch(config, new RegExp(`${name}\\s*:`));
+  }
 });
 
-test('deployment workflow verifies metadata and does not overwrite JWT_SECRET', async () => {
+test('deployment workflow verifies metadata and preserves managed Production secrets', async () => {
   const workflow = await readFile(new URL('../../.github/workflows/deploy-production.yml', import.meta.url), 'utf8');
   assert.match(workflow, /wrangler secret list --config worker\/wrangler\.production\.jsonc/);
-  assert.doesNotMatch(workflow, /secret put JWT_SECRET/);
+  assert.match(workflow, /wrangler deploy[\s\S]*--keep-vars/);
+  for (const name of ['JWT_SECRET', 'RESEND_API_KEY', 'PASSWORD_RESET_FROM_EMAIL']) {
+    assert.doesNotMatch(workflow, new RegExp(`secret put ${name}`));
+  }
   assert.doesNotMatch(workflow, /UNIFIND_PRODUCTION_JWT_SECRET/);
 });

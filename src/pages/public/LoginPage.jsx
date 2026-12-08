@@ -337,9 +337,9 @@ export default function LoginPage() {
                 />
                 <span>Ghi nhớ đăng nhập</span>
               </label>
-              <a href="#" onClick={(e) => { e.preventDefault(); toast.info('Vui lòng liên hệ Phòng Công tác Sinh viên hoặc Cán bộ quản trị để lấy lại mật khẩu.'); }} className="text-[#AD222B] hover:text-[#8A1A22] font-medium">
+              <Link to="/reset-password" className="text-[#AD222B] hover:text-[#8A1A22] font-medium">
                 Quên mật khẩu?
-              </a>
+              </Link>
             </div>
 
             <Button type="submit" loading={loading} className="btn-primary w-full py-3">

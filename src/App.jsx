@@ -13,6 +13,7 @@ import HomePage from './pages/public/HomePage';
 import LoginPage from './pages/public/LoginPage';
 import AdminLoginPage from './pages/public/AdminLoginPage';
 import RegisterPage from './pages/public/RegisterPage';
+import ResetPasswordPage from './pages/public/ResetPasswordPage';
 import SearchPage from './pages/public/SearchPage';
 import ItemDetailPage from './pages/public/ItemDetailPage';
 import GuidePage from './pages/public/GuidePage';
@@ -81,6 +82,7 @@ export default function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/admin/login" element={<AdminLoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
 
       {/* Staff Routes */}
       <Route path="/staff" element={<RoleRoute roles={[ROLES.STAFF, ROLES.ADMIN]}><StaffLayout /></RoleRoute>}>

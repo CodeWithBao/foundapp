@@ -6,7 +6,8 @@ import { PostgresDatabase } from '../src/repositories/postgres.ts';
 import { handlePostgresAuth } from '../src/controllers/postgres-auth.ts';
 import { handlePostgresAdmin } from '../src/controllers/postgres-admin.ts';
 import { handlePostgresInsights } from '../src/controllers/postgres-insights.ts';
-import { loginPostgres, registerPostgres, verifyPostgresToken, issuePostgresToken } from '../src/services/postgres-auth.ts';
+import { loginPostgres, registerPostgres, verifyPostgresToken, issuePostgresToken, requestGooglePasswordReset, verifyGooglePasswordReset } from '../src/services/postgres-auth.ts';
+import { checkPasswordResetEmailReadiness } from '../src/services/password-reset-email.ts';
 
 const base = {
   id: 7, name: 'Existing User', email: 'user@example.test', password_hash: null, role: 'USER', phone: '', student_id: 'S001',
@@ -64,6 +65,196 @@ test('PostgreSQL Auth rejects registration outside the DNTU domain before databa
     error => error instanceof HttpError && error.status === 400 && error.code === 'INVALID_REQUEST',
   );
   assert.equal(f.state.inserted, 0);
+});
+
+test('Resend readiness validates the configured sender domain without returning secret values', async t => {
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ data: [{ name: 'mail.example.test', status: 'verified', capabilities: { sending: 'enabled', receiving: 'disabled' } }] }));
+  const result = await checkPasswordResetEmailReadiness({ RESEND_API_KEY: 'synthetic-resend-key', PASSWORD_RESET_FROM_EMAIL: 'UniFind <no-reply@mail.example.test>' });
+  assert.deepEqual(result, { api_reachable: true, sender_domain_verified: true, sending_enabled: true, test_only: false });
+  assert.equal(request.mock.calls[0].arguments[0], 'https://api.resend.com/domains');
+  assert.doesNotMatch(JSON.stringify(result), /synthetic|example\.test|no-reply/);
+});
+
+test('Resend readiness reports an unverified sender as test-only', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ data: [{ name: 'example.test', status: 'pending', capabilities: { sending: 'disabled' } }] }));
+  assert.equal((await checkPasswordResetEmailReadiness({ RESEND_API_KEY: 'synthetic-resend-key', PASSWORD_RESET_FROM_EMAIL: 'no-reply@example.test' })).test_only, true);
+});
+
+test('Google password reset sends a one-time OTP and converts the account to password login', async t => {
+  const account = { ...base, email: 'google@dntu.edu.vn', auth_provider: 'GOOGLE', google_sub: 'google-sub' };
+  const state = { account: structuredClone(account), otp: null };
+  const client = {
+    async connect() {},
+    async end() {},
+    async query(sql, values = []) {
+      if (sql.includes('LOWER(email)')) return { rows: [structuredClone(state.account)], rowCount: 1 };
+      if (sql.includes('FROM password_reset_otps')) return { rows: state.otp ? [structuredClone(state.otp)] : [], rowCount: state.otp ? 1 : 0 };
+      if (sql.startsWith('UPDATE password_reset_otps SET consumed_at')) { if (state.otp) state.otp.consumed_at = new Date().toISOString(); return { rows: [], rowCount: 1 }; }
+      if (sql.startsWith('INSERT INTO password_reset_otps')) { state.otp = { id: 1, otp_hash: values[1], expires_at: values[2].toISOString(), attempts: 0, created_at: new Date().toISOString() }; return { rows: [{ id: 1 }], rowCount: 1 }; }
+      if (sql.startsWith('UPDATE users SET password_hash')) { state.account.password_hash = values[0]; state.account.auth_revoked_at = Math.floor(Date.now() / 1000); return { rows: [], rowCount: 1 }; }
+      if (sql === 'BEGIN' || sql.startsWith('SET LOCAL') || sql === 'COMMIT') return { rows: [], rowCount: 0 };
+      return { rows: [], rowCount: 0 };
+    },
+  };
+  const db = new PostgresDatabase(client, { connectionTimeoutMillis: 3000, statementTimeoutMillis: 5000, lockTimeoutMillis: 2000 });
+  const sent = t.mock.method(globalThis, 'fetch', async (_url, _init) => Response.json({ id: 'email-id' }, { status: 200 }));
+  const env = { RESEND_API_KEY: 'synthetic-resend-key', PASSWORD_RESET_FROM_EMAIL: 'UniFind <no-reply@example.test>' };
+  await requestGooglePasswordReset(db, env, account.email);
+  assert.equal(sent.mock.callCount(), 1);
+  const emailBody = JSON.parse(sent.mock.calls[0].arguments[1].body);
+  const otp = emailBody.text.match(/\b\d{6}\b/)[0];
+  assert.equal(emailBody.to[0], account.email);
+  await verifyGooglePasswordReset(db, account.email, otp, 'NewSecret123!');
+  assert.equal(await (await import('bcryptjs')).compare('NewSecret123!', state.account.password_hash), true);
+  assert.ok(state.otp.consumed_at);
+});
+
+function passwordResetFixture(overrides = {}) {
+  const state = {
+    account: { ...base, email: 'google@dntu.edu.vn', auth_provider: 'GOOGLE', google_sub: 'google-sub', ...overrides },
+    otps: [],
+    nextId: 1,
+  };
+  const client = {
+    async connect() {},
+    async end() {},
+    async query(sql, values = []) {
+      if (sql.includes('LOWER(email)') || (sql.includes('WHERE id = $1') && sql.includes('FROM users'))) return { rows: [structuredClone(state.account)], rowCount: 1 };
+      if (sql.startsWith('UPDATE password_reset_otps SET consumed_at = NOW() WHERE user_id')) {
+        for (const otp of state.otps) if (otp.user_id === values[0] && !otp.consumed_at) otp.consumed_at = new Date().toISOString();
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.startsWith('INSERT INTO password_reset_otps')) {
+        const otp = { id: state.nextId++, user_id: values[0], otp_hash: values[1], expires_at: values[2].toISOString(), attempts: 0, created_at: new Date().toISOString(), consumed_at: null };
+        state.otps.push(otp);
+        return { rows: [{ id: otp.id }], rowCount: 1 };
+      }
+      if (sql.includes('FROM password_reset_otps')) {
+        const otp = state.otps.filter(row => row.user_id === values[0] && !row.consumed_at).at(-1);
+        return { rows: otp ? [structuredClone(otp)] : [], rowCount: otp ? 1 : 0 };
+      }
+      if (sql.startsWith('UPDATE password_reset_otps SET attempts')) {
+        const otp = state.otps.find(row => row.id === values[0] && !row.consumed_at);
+        if (otp) otp.attempts++;
+        return { rows: [], rowCount: otp ? 1 : 0 };
+      }
+      if (sql.startsWith('UPDATE password_reset_otps SET consumed_at = NOW() WHERE id')) {
+        const otp = state.otps.find(row => row.id === values[0] && !row.consumed_at);
+        if (otp) otp.consumed_at = new Date().toISOString();
+        return { rows: [], rowCount: otp ? 1 : 0 };
+      }
+      if (sql.startsWith('UPDATE users SET password_hash')) {
+        state.account.password_hash = values[0];
+        state.account.auth_revoked_at = Math.floor(Date.now() / 1000);
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql === 'BEGIN' || sql.startsWith('SET LOCAL') || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+      return { rows: [], rowCount: 0 };
+    },
+  };
+  return { db: new PostgresDatabase(client, { connectionTimeoutMillis: 3000, statementTimeoutMillis: 5000, lockTimeoutMillis: 2000 }), state };
+}
+
+test('Google password reset throttles resend for 60 seconds', async t => {
+  const f = passwordResetFixture();
+  const sent = t.mock.method(globalThis, 'fetch', async () => Response.json({ id: 'email-id' }));
+  const env = { RESEND_API_KEY: 'synthetic-resend-key', PASSWORD_RESET_FROM_EMAIL: 'UniFind <no-reply@example.test>' };
+  await requestGooglePasswordReset(f.db, env, f.state.account.email);
+  await requestGooglePasswordReset(f.db, env, f.state.account.email);
+  assert.equal(sent.mock.callCount(), 1);
+  assert.equal(f.state.otps.length, 1);
+});
+
+test('Google password reset rejects wrong and expired OTPs and limits attempts', async () => {
+  const f = passwordResetFixture();
+  f.state.otps.push({ id: 1, user_id: base.id, otp_hash: await hash('123456', 10), expires_at: new Date(Date.now() + 60_000).toISOString(), attempts: 0, created_at: new Date().toISOString(), consumed_at: null });
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    await assert.rejects(verifyGooglePasswordReset(f.db, f.state.account.email, '654321', 'StrongPassword123!'), error => error instanceof HttpError && error.code === 'INVALID_OTP');
+    assert.equal(f.state.otps[0].attempts, attempt);
+  }
+  await assert.rejects(verifyGooglePasswordReset(f.db, f.state.account.email, '123456', 'StrongPassword123!'), error => error instanceof HttpError && error.code === 'INVALID_OTP');
+  f.state.otps[0] = { ...f.state.otps[0], attempts: 0, expires_at: new Date(Date.now() - 1).toISOString() };
+  await assert.rejects(verifyGooglePasswordReset(f.db, f.state.account.email, '123456', 'StrongPassword123!'), error => error instanceof HttpError && error.code === 'INVALID_OTP');
+});
+
+test('Google password reset is single-use, preserves Google identity, enables password login, and revokes old sessions', async () => {
+  const f = passwordResetFixture();
+  const env = { JWT_SECRET: 'test-secret' };
+  const oldToken = await issuePostgresToken(f.state.account, env);
+  f.state.otps.push({ id: 1, user_id: base.id, otp_hash: await hash('123456', 10), expires_at: new Date(Date.now() + 60_000).toISOString(), attempts: 0, created_at: new Date().toISOString(), consumed_at: null });
+  await verifyGooglePasswordReset(f.db, f.state.account.email, '123456', 'StrongPassword123!');
+  assert.equal(f.state.account.auth_provider, 'GOOGLE');
+  assert.equal(f.state.account.google_sub, 'google-sub');
+  assert.equal((await loginPostgres(f.db, env, f.state.account.email, 'StrongPassword123!')).user.auth_provider, 'GOOGLE');
+  await assert.rejects(verifyPostgresToken(f.db, oldToken, env), error => error instanceof HttpError && error.code === 'INVALID_SESSION');
+  await assert.rejects(verifyGooglePasswordReset(f.db, f.state.account.email, '123456', 'AnotherStrong123!'), error => error instanceof HttpError && error.code === 'INVALID_OTP');
+});
+
+test('Google password reset consumes an OTP when email delivery fails', async t => {
+  const f = passwordResetFixture();
+  t.mock.method(globalThis, 'fetch', async () => new Response('rejected', { status: 403 }));
+  await assert.rejects(requestGooglePasswordReset(f.db, { RESEND_API_KEY: 'synthetic-resend-key', PASSWORD_RESET_FROM_EMAIL: 'no-reply@example.test' }, f.state.account.email), /PASSWORD_RESET_EMAIL_DELIVERY_FAILED/);
+  assert.ok(f.state.otps[0].consumed_at);
+});
+
+test('Google password reset enforces the strong password policy', async () => {
+  const f = passwordResetFixture();
+  f.state.otps.push({ id: 1, user_id: base.id, otp_hash: await hash('123456', 10), expires_at: new Date(Date.now() + 60_000).toISOString(), attempts: 0, created_at: new Date().toISOString(), consumed_at: null });
+  await assert.rejects(verifyGooglePasswordReset(f.db, f.state.account.email, '123456', 'short'), error => error instanceof HttpError && error.code === 'WEAK_PASSWORD');
+});
+
+test('Google password reset does not reveal account existence when email is not configured', async () => {
+  const f = fixture();
+  await assert.rejects(requestGooglePasswordReset(f.db, { }, 'unknown@dntu.edu.vn'), error => error instanceof HttpError && error.code === 'PASSWORD_RESET_NOT_CONFIGURED');
+});
+
+test('ADMIN reset refuses to convert a Google account into local-password authentication', async () => {
+  const admin = { ...base, id: 1, role: 'ADMIN', email: 'admin@example.test' };
+  const f = fixture(admin);
+  const original = f.db.query.bind(f.db);
+  f.db.query = async (sql, values) => {
+    if (sql.includes('SELECT auth_provider, google_sub')) return { rows: [{ auth_provider: 'GOOGLE', google_sub: 'google-sub' }], rowCount: 1 };
+    return original(sql, values);
+  };
+  const path = '/api/v1/admin/users/8/reset-password';
+  const token = await issuePostgresToken(admin, { JWT_SECRET: 'test-secret' });
+  const response = await handlePostgresAdmin(new Request('https://example.test' + path, {
+    method: 'PUT',
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ new_password: 'StrongPassword123!' }),
+  }), path, f.db, { JWT_SECRET: 'test-secret' });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, 'GOOGLE_ACCOUNT_RESET_VIA_OTP');
+});
+
+test('ADMIN resets a LOCAL account password and revokes its previous sessions', async () => {
+  const admin = { ...base, id: 1, role: 'ADMIN', email: 'admin@example.test' };
+  const target = { ...base, id: 8, email: 'local@dntu.edu.vn', password_hash: await hash('OldStrong123!', 10) };
+  const oldTargetToken = await issuePostgresToken(target, { JWT_SECRET: 'test-secret' });
+  const state = { admin: structuredClone(admin), target: structuredClone(target) };
+  const client = {
+    async connect() {}, async end() {},
+    async query(sql, values = []) {
+      if (sql.includes('FROM users WHERE id = $1 LIMIT 1')) {
+        const account = Number(values[0]) === admin.id ? state.admin : state.target;
+        return { rows: [structuredClone(account)], rowCount: 1 };
+      }
+      if (sql.includes('SELECT auth_provider, google_sub')) return { rows: [{ auth_provider: 'LOCAL', google_sub: null }], rowCount: 1 };
+      if (sql.startsWith('UPDATE users SET password_hash')) {
+        state.target.password_hash = values[0];
+        state.target.auth_revoked_at = Math.floor(Date.now() / 1000);
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+  };
+  const db = new PostgresDatabase(client, { connectionTimeoutMillis: 3000, statementTimeoutMillis: 5000, lockTimeoutMillis: 2000 });
+  const adminToken = await issuePostgresToken(admin, { JWT_SECRET: 'test-secret' });
+  const path = '/api/v1/admin/users/8/reset-password';
+  const response = await handlePostgresAdmin(new Request('https://example.test' + path, { method: 'PUT', headers: { authorization: 'Bearer ' + adminToken, 'content-type': 'application/json' }, body: JSON.stringify({ new_password: 'NewStrongPassword123!' }) }), path, db, { JWT_SECRET: 'test-secret' });
+  assert.equal(response.status, 200);
+  assert.equal(await (await import('bcryptjs')).compare('NewStrongPassword123!', state.target.password_hash), true);
+  await assert.rejects(verifyPostgresToken(db, oldTargetToken, { JWT_SECRET: 'test-secret' }), error => error instanceof HttpError && error.code === 'INVALID_SESSION');
 });
 
 test('PostgreSQL Auth maps only duplicate insert errors to account conflict', async () => {
