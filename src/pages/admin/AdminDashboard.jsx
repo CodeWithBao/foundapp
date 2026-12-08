@@ -56,11 +56,11 @@ export default function AdminDashboard() {
   const pendingCount = totalClaimsCount - returnedCount - rejectedCount;
   const returnedPct = totalClaimsCount ? Math.round(returnedCount / totalClaimsCount * 100) : 0;
   const pendingPct = totalClaimsCount ? Math.round(pendingCount / totalClaimsCount * 100) : 0;
-  const rejectedPct = totalClaimsCount ? Math.max(0,100-returnedPct-pendingPct) : 0;
+  const rejectedPct = totalClaimsCount ? Math.round(rejectedCount / totalClaimsCount * 100) : 0;
   const donutData = [
-    { name: 'Đã hoàn trả', value: returnedPct, color: '#26965C' },
-    { name: 'Đang xử lý', value: pendingPct, color: '#D8B26A' },
-    { name: 'Từ chối', value: rejectedPct, color: '#8F1725' },
+    { name: 'Đã hoàn trả', value: returnedCount, pct: returnedPct, color: '#26965C' },
+    { name: 'Đang xử lý', value: pendingCount, pct: pendingPct, color: '#D8B26A' },
+    { name: 'Từ chối', value: rejectedCount, pct: rejectedPct, color: '#8F1725' },
   ];
 
   if (loading) {
@@ -208,7 +208,7 @@ export default function AdminDashboard() {
                     <Cell key={`cell-${index}`} fill={entry.color} />
                   ))}
                 </Pie>
-                <Tooltip formatter={(val) => [`${val}%`, 'Tỷ lệ']} />
+                <Tooltip formatter={(val) => [val, 'Số yêu cầu']} />
               </PieChart>
             </ResponsiveContainer>
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
@@ -224,7 +224,7 @@ export default function AdminDashboard() {
                   <span className="w-2 h-2 rounded-full" style={{ backgroundColor: d.color }} />
                   <span className="text-xs font-medium text-[#5B6574]">{d.name}</span>
                 </div>
-                <p className="text-sm font-mono font-bold text-[#1C2530] mt-0.5">{claimsData && totalClaimsCount ? d.value + '%' : '—'}</p>
+                <p className="text-sm font-mono font-bold text-[#1C2530] mt-0.5">{claimsData && totalClaimsCount ? d.pct + '%' : '—'}</p>
               </div>
             ))}
           </div>

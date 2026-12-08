@@ -131,7 +131,7 @@ export async function handlePostgresAdmin(request: Request, path: string, db: Po
       const body = await jsonObject(request);
       const status = field(body.status, 20, true).toUpperCase();
       const role = body.role === undefined ? undefined : field(body.role, 20, true).toUpperCase();
-      if (!['ACTIVE', 'BANNED', 'SUSPENDED'].includes(status)) throw new HttpError(400, 'INVALID_REQUEST', 'Trạng thái tài khoản không hợp lệ.');
+      if (!['ACTIVE', 'BANNED', 'SUSPENDED', 'INACTIVE'].includes(status)) throw new HttpError(400, 'INVALID_REQUEST', 'Trạng thái tài khoản không hợp lệ.');
       if (role !== undefined && !['USER', 'STAFF', 'ADMIN'].includes(role)) throw new HttpError(400, 'INVALID_REQUEST', 'Vai trò tài khoản không hợp lệ.');
       await db.transaction(async tx => {
         // Serialize account status/role changes so concurrent ADMIN operations cannot remove the last active ADMIN.

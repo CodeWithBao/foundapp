@@ -58,7 +58,7 @@ export default function AdminUsers() {
     if (!target || mutating || target.role === newRole) return;
     setMutating(true);
     try {
-      await adminService.changeUserStatus(userId, target.status === 'active' ? 'ACTIVE' : 'BANNED', newRole);
+      await adminService.changeUserStatus(userId, target.rawStatus, newRole);
       toast.success('Đã cập nhật vai trò.');
       setReload(v => v+1);
     } catch (err) { toast.error(err.message || 'Không thể đổi vai trò'); }

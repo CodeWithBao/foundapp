@@ -42,7 +42,8 @@ export default function AdminPosts() {
   }, [page,typeFilter,statusFilter,search,reload]);
 
   const handleDeleteConfirm = async () => {
-    if (!deleteItemObj) return;
+    if (!deleteItemObj || mutating) return;
+    setMutating(true);
     try {
       await itemService.deleteItem(deleteItemObj.id);
       setReload(v=>v+1);
@@ -51,6 +52,7 @@ export default function AdminPosts() {
       toast.error(err.message || 'Không thể xóa bài đăng');
     } finally {
       setDeleteItemObj(null);
+      setMutating(false);
     }
   };
 
@@ -218,6 +220,7 @@ export default function AdminPosts() {
                           {item.is_hidden ? <CheckCircle className="w-4 h-4" /> : <Ban className="w-4 h-4" />}
                         </button>
                         <button
+                          disabled={mutating || item.is_locked}
                           onClick={() => setDeleteItemObj(item)}
                           className="p-1.5 rounded text-red-600 hover:bg-red-50 transition-colors"
                           title="Xóa bài đăng"

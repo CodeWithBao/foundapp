@@ -25,7 +25,7 @@ const adminService = {
   async getUsersPage({page = 1, limit = 10, search = '', role = 'all', status = 'all'} = {}) {
     const result = await apiClient.get('/admin/users?' + new URLSearchParams({page,limit,search,role,status}));
     if (!Array.isArray(result?.users) || !Number.isSafeInteger(result.total) || result.total < 0) throw new Error('Dữ liệu tài khoản không hợp lệ.');
-    return { total: result.total, users: result.users.map(u => ({...u, studentId: u.student_id, createdAt: u.created_at, avatar: u.avatar || u.avatar_url, status: u.status === 'ACTIVE' ? 'active' : 'blocked'})) };
+    return { total: result.total, users: result.users.map(u => ({...u, studentId: u.student_id, createdAt: u.created_at, avatar: u.avatar || u.avatar_url, rawStatus: u.status, status: u.status === 'ACTIVE' ? 'active' : 'blocked'})) };
   },
   async changeUserStatus(id, status, role) {
     return apiClient.put('/admin/users/' + encodeURIComponent(id) + '/status', {status, ...(role ? {role} : {})});
