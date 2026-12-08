@@ -539,16 +539,18 @@ export default function DNTUOwlAssistant() {
     // Tự động đẩy tin nhắn vào Ticket của Admin để hiển thị realtime
     if (activeTicket) {
       setMascotState('staff');
-      void ticketService.addMessage(activeTicket.id, {
-        sender: 'user',
-        senderName: user?.name || 'Sinh viên',
-        text: currentAttachedImage ? `${text} [Đính kèm ảnh: ${currentAttachedImage.name}]` : text,
-      });
-
       setIsTyping(true);
-      setTimeout(() => {
+      try {
+        await ticketService.addMessage(activeTicket.id, {
+          sender: 'user',
+          senderName: user?.name || 'Sinh viên',
+          text: currentAttachedImage ? text + ' (Ảnh chưa được gửi; vui lòng bổ sung qua bài đăng.)' : text,
+        });
+      } catch (_) {
+        setMessages(prev => [...prev, { id: 'ticket-error-'+Date.now(), sender: 'bot', text: 'Chưa xác nhận tin nhắn đã được gửi cho nhân viên. Hãy kiểm tra lại trước khi gửi lại.', timestamp: timeStr }]);
+      } finally {
         setIsTyping(false);
-      }, 500);
+      }
       return;
     }
 
@@ -612,6 +614,7 @@ export default function DNTUOwlAssistant() {
   };
 
   const handleResetConversation = () => {
+    if (isTyping) return;
     setMessages(INITIAL_MESSAGES);
     setActiveTab('chat');
     setMascotState('welcome');

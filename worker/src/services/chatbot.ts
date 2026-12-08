@@ -92,7 +92,7 @@ function campusTime(date: Date) {
 function ruleBased(input: ChatInput) {
   const text = input.message.toLowerCase();
   if (/ngày mấy|năm mấy|năm bao nhiêu|mấy giờ|bây giờ là ngày/.test(text)) {
-    return reply(`Giờ Việt Nam hiện tại: ${campusTime(new Date())}. Bạn có thể dùng mốc này để xác định thời điểm thất lạc hoặc nhặt được đồ.`, [lost, found]);
+    return reply(`Giờ Việt Nam hiện tại: ${campusTime(input.clientTime ?? new Date())}. Bạn có thể dùng mốc này để xác định thời điểm thất lạc hoặc nhặt được đồ.`, [lost, found]);
   }
   if (/nhặt|lượm|thấy đồ/.test(text)) {
     return reply('Bạn có thể chụp ảnh món đồ và đăng tin nhặt được để chủ sở hữu nhận lại. Đừng đăng công khai số thẻ sinh viên hoặc chi tiết dùng để xác minh chủ sở hữu nhé!', [found]);

@@ -35,14 +35,14 @@ export function itemSearchPlan(message: string, previousUserMessages: string[] =
   const short = current.split(' ').length <= 7;
   let context = current;
   let group = direct;
-  if (!group && short && (loc || color || /\b(con|o dau|hom nay|hom qua)\b/.test(current))) {
+  if (!group && short && (loc || color || /\b(con|o dau)\b/.test(current))) {
     for (const prior of previousUserMessages.slice(-4).reverse()) {
       const normalized = foldVietnamese(prior);
       const candidate = aliases.find(g => g.terms.some(term => phrase(normalized,term)));
       if (candidate) { group = candidate; context = normalized; break; }
     }
   }
-  if (!group || (!explicit && !short)) return null;
+  if (!group || (!explicit && !loc && !color && !group.terms.includes(current) && context === current)) return null;
   const direction = direct ? current : context;
   const lost = /\b(bi mat|lam mat|mat|roi|quen|ai nhat|nhat thay)\b/.test(direction);
   const found = /\b(nhat duoc|luom duoc|ai mat|ai danh roi)\b/.test(direction);

@@ -95,6 +95,7 @@ test('chatbot item search understands Vietnamese, follow-up context and procedur
   assert.equal(follow.location, 'thu vien');
   assert.equal(follow.color, 'den');
   assert.equal(itemSearchPlan('xin chào'), null);
+  assert.equal(itemSearchPlan('Vì sao?'), null);
 });
 test('database search limits results and does not expose nonpublic item or identity fields', async () => {
   const plan = itemSearchPlan('tìm ví');
