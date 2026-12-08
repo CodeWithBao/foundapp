@@ -33,6 +33,30 @@ test('legacy upload route is still blocked by readiness gate', async () => {
 });
 
 
+test('PostgreSQL worker handles same-origin CORS preflight with security headers', async () => {
+  const res = await postgresWorker.fetch(new Request('https://api.example.test/api/v1/items', {
+    method: 'OPTIONS',
+    headers: {
+      origin: 'https://api.example.test',
+      'access-control-request-method': 'GET',
+      'access-control-request-headers': 'authorization, content-type',
+    },
+  }), { UNIFIND_BUSINESS_READY: 'true' });
+  assert.equal(res.status, 204);
+  assert.equal(res.headers.get('access-control-allow-origin'), 'https://api.example.test');
+  assert.match(res.headers.get('cache-control'), /private, no-store/);
+  assert.equal(res.headers.get('x-frame-options'), 'DENY');
+});
+
+test('PostgreSQL worker rejects disallowed origins', async () => {
+  const res = await postgresWorker.fetch(new Request('https://api.example.test/api/v1/items', {
+    headers: { origin: 'https://malicious.example' },
+  }), { UNIFIND_BUSINESS_READY: 'true' });
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).error, 'ORIGIN_NOT_ALLOWED');
+  assert.equal(res.headers.get('access-control-allow-origin'), null);
+});
+
 test('database failure outside auth returns bounded JSON and does not leak connection details', async t => {
   const log = t.mock.method(console, 'error', () => {});
   const res = await postgresWorker.fetch(request('/api/v1/items'), { UNIFIND_BUSINESS_READY: 'true' });

@@ -89,6 +89,14 @@ export async function handlePostgresItems(request: Request, path: string, db: Po
       else if (url.searchParams.get('category')) addPair('EXISTS (SELECT 1 FROM categories cf WHERE cf.id = i.category_id AND (cf.name ILIKE ? OR cf.slug ILIKE ?))', `%${url.searchParams.get('category')!.trim()}%`);
       if (url.searchParams.get('location_id')) add('i.location_id = ?', identifier(url.searchParams.get('location_id')!));
       else if (url.searchParams.get('location')) addPair('EXISTS (SELECT 1 FROM locations lf WHERE lf.id = i.location_id AND (lf.name ILIKE ? OR lf.code ILIKE ?))', `%${url.searchParams.get('location')!.trim()}%`);
+      const dateFrom = url.searchParams.get('date_from')?.trim() ?? '';
+      if (dateFrom) {
+        const parsedDate = new Date(dateFrom);
+        if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(dateFrom) || !Number.isFinite(parsedDate.getTime())) {
+          throw new HttpError(400, 'INVALID_REQUEST', 'Mốc thời gian không hợp lệ.');
+        }
+        add('i.created_at >= ?', parsedDate.toISOString());
+      }
       if (url.searchParams.get('search')) { const search = `%${url.searchParams.get('search')!.trim()}%`; add('(i.title ILIKE ? OR i.description ILIKE ?)', search); values.push(search); where[where.length - 1] = `(i.title ILIKE $${values.length - 1} OR i.description ILIKE $${values.length})`; }
       const count = await db.query<{ count: string }>(`SELECT COUNT(*)::text AS count FROM items i WHERE ${where.join(' AND ')}`, values);
       const offset = (page - 1) * limit;

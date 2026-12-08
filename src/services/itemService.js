@@ -6,6 +6,12 @@ import { MAX_IMAGES, normalizeImageOrder, prepareImageFile } from '../utils/sele
 import { resolveLocationMapKey } from '../data/locations';
 
 const delay = (ms = 300) => new Promise(r => setTimeout(r, ms));
+const normalizeCatalogKey = value => String(value ?? '')
+  .toLocaleLowerCase('vi-VN')
+  .replaceAll('/', ' ')
+  .replaceAll(',', ' ')
+  .replace(/\s+/g, ' ')
+  .trim();
 
 export function normalizeItem(item) {
   if (!item || typeof item !== 'object') return item;
@@ -127,6 +133,10 @@ const itemService = {
         if (filters.category && filters.category !== 'all') queryParams.append('category', filters.category);
         if (filters.location && filters.location !== 'all') queryParams.append('location', filters.location);
         if (filters.search) queryParams.append('search', filters.search);
+        if (filters.timeRange && filters.timeRange !== 'all') {
+          const hours = { '24h': 24, '7d': 24 * 7, '30d': 24 * 30 }[filters.timeRange];
+          if (hours) queryParams.append('date_from', new Date(Date.now() - hours * 60 * 60 * 1000).toISOString());
+        }
         if (filters.page) queryParams.append('page', filters.page);
         if (filters.limit) queryParams.append('limit', filters.limit);
         if (filters.sort && filters.sort !== 'newest') queryParams.append('sort', filters.sort);
@@ -314,10 +324,21 @@ const itemService = {
           );
           if (found?.id) locationId = Number(found.id);
         }
+        let categoryId = data.category_id !== undefined ? Number(data.category_id) : undefined;
+        if (categoryId === undefined && data.category) {
+          const categoriesRes = await apiClient.get('/categories');
+          const categories = Array.isArray(categoriesRes) ? categoriesRes : categoriesRes?.categories || [];
+          const requestedKey = normalizeCatalogKey(data.category);
+          const found = categories.find(category =>
+            normalizeCatalogKey(category.name) === requestedKey || normalizeCatalogKey(category.slug) === requestedKey
+          );
+          if (!found?.id) throw new Error('Không tìm thấy danh mục vật phẩm');
+          categoryId = Number(found.id);
+        }
         const imageFingerprint = data.imageFingerprint || data.image_fingerprint || (data.images?.[0] ? await createImageFingerprint(data.images[0]) : undefined);
         const apiPayload = {
           ...(data.title !== undefined && { title: data.title }),
-          ...(data.category_id !== undefined && { category_id: Number(data.category_id) }),
+          ...(categoryId !== undefined && { category_id: categoryId }),
           ...(locationId !== undefined && { location_id: locationId }),
           ...(data.date !== undefined && { date: data.date }),
           ...(data.time !== undefined && { time: data.time }),

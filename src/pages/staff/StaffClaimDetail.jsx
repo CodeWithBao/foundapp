@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, useOutletContext } from 'react-router-dom';
 import {
-  ArrowLeft, User, Package, Clock, CheckCircle, XCircle,
-  Truck, FileText, AlertTriangle, Info, MapPin, Calendar,
+  ArrowLeft, User, Package, CheckCircle, XCircle,
+  Truck, FileText, AlertTriangle, MapPin, Calendar,
   ShieldCheck, Image as ImageIcon, Phone, Mail, Award, Maximize2,
   Lock, Eye, ClipboardCheck, X
 } from 'lucide-react';
@@ -429,7 +429,7 @@ export default function StaffClaimDetail() {
                   <span>Lý do xác nhận / Hoàn cảnh đánh rơi</span>
                 </label>
                 <div className="p-4 bg-[#FAFAFA] rounded-xl border border-[#D8DEE8] text-sm text-slate-800 leading-relaxed">
-                  {claim.message || 'Người yêu cầu chưa cung cấp lời nhắn.'}
+                  {claim.reason || 'Người yêu cầu chưa cung cấp lời nhắn.'}
                 </div>
               </div>
 
@@ -440,7 +440,7 @@ export default function StaffClaimDetail() {
                   <span>Đặc điểm chỉ chủ sở hữu biết</span>
                 </label>
                 <div className="p-4 bg-[#FFF9E8] rounded-xl border border-[#F1D58A] text-sm text-slate-800 leading-relaxed font-medium">
-                  {claim.evidence || 'Người yêu cầu chưa cung cấp bằng chứng nhận dạng.'}
+                  {claim.secretDetails || 'Người yêu cầu chưa cung cấp bằng chứng nhận dạng.'}
                 </div>
               </div>
 
@@ -451,9 +451,11 @@ export default function StaffClaimDetail() {
                   <span>Bằng chứng kèm theo (Ảnh chụp / Hóa đơn / Thẻ SV)</span>
                 </label>
 
-                {claim.proofImages && claim.proofImages.length > 0 ? (
+                {claim.evidences && claim.evidences.length > 0 ? (
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                    {claim.proofImages.map((imgUrl, idx) => (
+                    {claim.evidences.map((evidence, idx) => {
+                      const imgUrl = evidence.image_url || evidence.imageUrl || evidence.url || '';
+                      return (
                       <button
                         key={idx}
                         onClick={() => setPreviewImage(imgUrl)}
@@ -468,7 +470,8 @@ export default function StaffClaimDetail() {
                           <Maximize2 className="w-5 h-5" />
                         </div>
                       </button>
-                    ))}
+                      );
+                    })}
                   </div>
                 ) : (
                   <div className="p-5 bg-slate-50 rounded-xl border border-dashed border-slate-300 text-center text-xs text-slate-500 space-y-1">

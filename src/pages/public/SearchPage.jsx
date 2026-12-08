@@ -19,16 +19,16 @@ const POPULAR_SEARCH_TAGS = [
 ];
 
 const SIDEBAR_CATEGORIES = [
-  { name: 'Điện thoại', alias: ['Điện thoại', 'iPhone', 'Samsung'] },
-  { name: 'Ví, bóp', alias: ['Ví / Bóp', 'Ví da', 'Bóp'] },
-  { name: 'Thẻ sinh viên', alias: ['Thẻ sinh viên', 'Thẻ'] },
-  { name: 'Chìa khóa', alias: ['Chìa khóa', 'Chìa khóa xe'] },
-  { name: 'Tai nghe', alias: ['Tai nghe', 'AirPods', 'Headphone'] },
-  { name: 'Laptop', alias: ['Laptop', 'Máy tính'] },
-  { name: 'Balo, túi xách', alias: ['Balo / Túi xách', 'Balo', 'Túi xách'] },
-  { name: 'Đồng hồ, trang sức', alias: ['Đồng hồ', 'Trang sức'] },
-  { name: 'Sách vở, giấy tờ', alias: ['Sách / Tài liệu', 'Sách vở', 'Tài liệu'] },
-  { name: 'Khác', alias: ['Khác', 'Bình nước', 'Kính', 'Quần áo', 'Thiết bị điện tử'] }
+  { name: 'Điện thoại', apiName: 'Điện thoại', alias: ['Điện thoại', 'iPhone', 'Samsung'] },
+  { name: 'Ví, bóp', apiName: 'Ví / Bóp', alias: ['Ví / Bóp', 'Ví da', 'Bóp'] },
+  { name: 'Thẻ sinh viên', apiName: 'Thẻ sinh viên', alias: ['Thẻ sinh viên', 'Thẻ'] },
+  { name: 'Chìa khóa', apiName: 'Chìa khóa', alias: ['Chìa khóa', 'Chìa khóa xe'] },
+  { name: 'Tai nghe', apiName: 'Tai nghe', alias: ['Tai nghe', 'AirPods', 'Headphone'] },
+  { name: 'Laptop', apiName: 'Laptop', alias: ['Laptop', 'Máy tính'] },
+  { name: 'Balo, túi xách', apiName: 'Balo / Túi xách', alias: ['Balo / Túi xách', 'Balo', 'Túi xách'] },
+  { name: 'Đồng hồ, trang sức', apiName: 'Đồng hồ', alias: ['Đồng hồ', 'Trang sức'] },
+  { name: 'Sách vở, giấy tờ', apiName: 'Sách / Tài liệu', alias: ['Sách / Tài liệu', 'Sách vở', 'Tài liệu'] },
+  { name: 'Khác', apiName: 'Khác', alias: ['Khác', 'Bình nước', 'Kính', 'Quần áo', 'Thiết bị điện tử'] }
 ];
 
 export default function SearchPage() {
@@ -90,8 +90,10 @@ export default function SearchPage() {
     else setLoading(true);
     setLoadError('');
     try {
+      const apiCategory = SIDEBAR_CATEGORIES.find(category => category.name === filters.category)?.apiName || filters.category;
       const data = await itemService.getItemsPage({
         ...filters,
+        category: apiCategory,
         search: debouncedSearch,
         page,
         limit: perPage,

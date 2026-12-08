@@ -12,7 +12,7 @@ const base = {
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', deleted_at: null, auth_revoked_at: 0,
 };
 
-function fixture(account = base) {
+function fixture(account = base, options = {}) {
   const state = { account: structuredClone(account), inserted: 0 };
   const client = {
     async connect() {},
@@ -21,6 +21,7 @@ function fixture(account = base) {
       if (sql.startsWith('SELECT') && sql.includes('LOWER(email)')) return { rows: state.account.email.toLowerCase() === String(values[0]).toLowerCase() ? [structuredClone(state.account)] : [], rowCount: 1 };
       if (sql.startsWith('SELECT') && sql.includes('WHERE id = $1')) return { rows: Number(values[0]) === state.account.id ? [structuredClone(state.account)] : [], rowCount: 1 };
       if (sql.startsWith('INSERT INTO users')) {
+        if (options.insertError) throw options.insertError;
         state.inserted++;
         state.account = { ...state.account, id: 8, name: values[0], email: values[1], password_hash: values[2], phone: values[3], student_id: values[4] };
         return { rows: [structuredClone(state.account)], rowCount: 1 };
@@ -47,11 +48,34 @@ test('PostgreSQL Auth preserves bcrypt login and signs/verifies Go-compatible JW
 });
 
 test('PostgreSQL Auth public registration always creates USER and hashes the password', async () => {
-  const f = fixture({ ...base, email: 'other@example.test', password_hash: null });
-  const result = await registerPostgres(f.db, { JWT_SECRET: 'test-secret' }, { name: 'New User', email: 'new@example.test', password: 'secret123', phone: '', student_id: '' });
+  const f = fixture({ ...base, email: 'other@dntu.edu.vn', password_hash: null });
+  const result = await registerPostgres(f.db, { JWT_SECRET: 'test-secret' }, { name: 'New User', email: 'new@dntu.edu.vn', password: 'secret123', phone: '', student_id: '' });
   assert.equal(result.user.role, 'USER');
   assert.equal(f.state.inserted, 1);
   assert.equal(await (await import('bcryptjs')).compare('secret123', f.state.account.password_hash), true);
+});
+
+test('PostgreSQL Auth rejects registration outside the DNTU domain before database writes', async () => {
+  const f = fixture({ ...base, email: 'other@dntu.edu.vn', password_hash: null });
+  await assert.rejects(
+    registerPostgres(f.db, { JWT_SECRET: 'test-secret' }, { name: 'External', email: 'external@example.com', password: 'secret123', phone: '', student_id: '' }),
+    error => error instanceof HttpError && error.status === 400 && error.code === 'INVALID_REQUEST',
+  );
+  assert.equal(f.state.inserted, 0);
+});
+
+test('PostgreSQL Auth maps only duplicate insert errors to account conflict', async () => {
+  const duplicate = fixture({ ...base, email: 'other@dntu.edu.vn', password_hash: null }, { insertError: Object.assign(new Error('duplicate'), { code: '23505' }) });
+  await assert.rejects(
+    registerPostgres(duplicate.db, { JWT_SECRET: 'test-secret' }, { name: 'Duplicate', email: 'new@dntu.edu.vn', password: 'secret123', phone: '', student_id: '' }),
+    error => error instanceof HttpError && error.status === 409 && error.code === 'ACCOUNT_ALREADY_EXISTS',
+  );
+
+  const unavailable = fixture({ ...base, email: 'other@dntu.edu.vn', password_hash: null }, { insertError: Object.assign(new Error('connection lost'), { code: '08006' }) });
+  await assert.rejects(
+    registerPostgres(unavailable.db, { JWT_SECRET: 'test-secret' }, { name: 'Unavailable', email: 'new@dntu.edu.vn', password: 'secret123', phone: '', student_id: '' }),
+    error => error?.code === '08006',
+  );
 });
 
 test('PostgreSQL Auth rejects revoked and inactive sessions on every request', async () => {
