@@ -6,7 +6,7 @@ import { formatDate, getItemOwnerId, isSameEntityId } from '../../utils';
 import { getCampusLocationUrl } from '../../data/locations';
 import { useAuth } from '../../context/AuthContext';
 
-export default function ItemCard({ item, onClick }) {
+export default function ItemCard({ item, onClick, compactOnMobile = false }) {
   const navigate = useNavigate();
   const { user, loading: authLoading } = useAuth();
   const [imgError, setImgError] = useState(false);
@@ -48,7 +48,7 @@ export default function ItemCard({ item, onClick }) {
     <article
       id={`item-card-${item.id}`}
       data-item-id={item.id}
-      className="project-card cursor-pointer group rounded-2xl bg-white border border-[#E8E2DD] hover:border-[#FECDCA] hover:shadow-card-hover transition-all duration-300 flex flex-col overflow-hidden text-left"
+      className={`project-card min-w-0 cursor-pointer group rounded-2xl bg-white border border-[#E8E2DD] hover:border-[#FECDCA] hover:shadow-card-hover transition-all duration-300 flex flex-col overflow-hidden text-left ${compactOnMobile ? 'mobile-grid-card' : ''}`}
       onClick={(e) => onClick?.(item, e)}
       tabIndex={0}
       role="button"
@@ -80,7 +80,7 @@ export default function ItemCard({ item, onClick }) {
         )}
         
         {/* Floating status pill according to mockup 04_search */}
-        <div className="absolute top-2.5 left-2.5 z-10 flex flex-col items-start gap-1.5">
+        <div className="item-card-badges absolute top-2.5 left-2.5 z-10 flex flex-col items-start gap-1.5">
           {isFound ? (
             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#E8F5E9] text-[#2E7D32] border border-[#C8E6C9] shadow-sm">
               Đã nhặt được
@@ -98,19 +98,19 @@ export default function ItemCard({ item, onClick }) {
         </div>
 
         {/* Hover Arrow Overlay */}
-        <div className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-white/95 backdrop-blur-sm text-ink opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 flex items-center justify-center shadow-md">
+        <div className="item-card-hover-arrow absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-white/95 backdrop-blur-sm text-ink opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 flex items-center justify-center shadow-md">
           <ArrowUpRight className="w-3.5 h-3.5 text-accent" />
         </div>
       </div>
 
       {/* Card Body */}
-      <div className="flex-1 flex flex-col p-3.5 sm:p-4">
-        <h3 className="font-bold text-ink text-[15px] sm:text-[16px] leading-snug line-clamp-1 mb-2 group-hover:text-accent transition-colors duration-200">
+      <div className="item-card-content min-w-0 flex-1 flex flex-col p-3.5 sm:p-4">
+        <h3 className="item-card-title font-bold text-ink text-[15px] sm:text-[16px] leading-snug line-clamp-1 mb-2 group-hover:text-accent transition-colors duration-200">
           {item.title}
         </h3>
 
         {/* Meta Info: Time & Location */}
-        <div className="space-y-1 text-[12px] text-ink-slate mb-2">
+        <div className="item-card-meta space-y-1 text-[12px] text-ink-slate mb-2">
           <div className="flex items-center gap-1.5 text-ink-muted">
             <Clock className="w-3.5 h-3.5 shrink-0 text-gray-400" />
             <span>{formatDate(item.date || item.createdAt)}</span>
@@ -133,16 +133,16 @@ export default function ItemCard({ item, onClick }) {
 
         {/* Short Description */}
         {item.description && (
-          <p className="text-[12px] text-gray-500 line-clamp-2 mb-3 leading-relaxed">
+          <p className="item-card-description text-[12px] text-gray-500 line-clamp-2 mb-3 leading-relaxed">
             {item.description}
           </p>
         )}
 
         {/* Card Footer matching mockup */}
-        <div className="mt-auto pt-3 border-t border-hairline flex flex-col gap-2.5">
+        <div className="item-card-actions mt-auto pt-3 border-t border-hairline flex flex-col gap-2.5">
           {/* Row 1: Like & Views */}
           <div className="flex items-center justify-between text-xs text-ink-muted">
-            <div className="flex items-center gap-3">
+            <div className="item-card-counters flex items-center gap-3">
               <button
                 type="button"
                 onClick={handleLike}
@@ -171,7 +171,7 @@ export default function ItemCard({ item, onClick }) {
               className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-[13px] font-semibold bg-[#741216] text-white hover:bg-[#8b161b] transition shadow-xs text-center"
             >
               <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
-              Quản lý bài đăng
+              <span className="item-card-action-full">Quản lý bài đăng</span><span className="item-card-action-short">Quản lý</span>
             </button>
           ) : isFound ? (
             <span className="w-full inline-flex items-center justify-center px-3 py-2 rounded-xl text-xs sm:text-[13px] font-semibold bg-[#741216] text-white group-hover:bg-[#8b161b] transition shadow-xs text-center select-none">
@@ -183,7 +183,7 @@ export default function ItemCard({ item, onClick }) {
               onClick={handlePrimaryAction}
               className="w-full inline-flex items-center justify-center px-3 py-2 rounded-xl text-xs sm:text-[13px] font-semibold border border-[#741216] text-[#741216] bg-[#FAF8F5] hover:bg-[#FAF0F1] transition shadow-xs text-center"
             >
-              Liên hệ người đăng
+              <span className="item-card-action-full">Liên hệ người đăng</span><span className="item-card-action-short">Liên hệ</span>
             </button>
           )}
         </div>

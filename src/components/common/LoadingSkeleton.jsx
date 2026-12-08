@@ -9,7 +9,7 @@ function LoadingRegion({ children, className = '', label = 'Đang tải nội du
   );
 }
 
-export default function LoadingSkeleton({ type = 'card', count = 3, className = '' }) {
+export default function LoadingSkeleton({ type = 'card', count = 3, className = '', compactOnMobile = false }) {
   const items = Array.from({ length: count }, (_, i) => i);
 
   if (type === 'table') {
@@ -125,10 +125,10 @@ export default function LoadingSkeleton({ type = 'card', count = 3, className = 
   }
 
   return (
-    <LoadingRegion className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 ${className}`} label="Đang tải bài đăng">
+    <LoadingRegion className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 ${className} ${compactOnMobile ? 'mobile-item-grid-loading' : ''}`} label="Đang tải bài đăng">
       {items.map(i => (
         <div key={i} className={`bg-white rounded-card border border-cream-300 overflow-hidden ${pulse}`}>
-          <div className="h-40 bg-cream-200" />
+          <div className="item-grid-loading-cover h-40 bg-cream-200" />
           <div className="p-4 space-y-3">
             <div className="h-4 bg-cream-200 rounded w-3/4" />
             <div className="h-3 bg-cream-200 rounded w-1/2" />
