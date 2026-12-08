@@ -11,7 +11,7 @@ function clientIp(request: Request) {
 export async function handleAdmin(
   request: Request, path: string, db: D1Database, authenticate: AuthenticateAdmin,
 ): Promise<Response | undefined> {
-  const match = /^\/api\/v1\/admin\/(users|audit-logs|stats|settings)(?:\/([^/]+))?(?:\/([^/]+))?$/.exec(path);
+  const match = /^\/api\/v1\/admin\/(users|audit-logs|stats)(?:\/([^/]+))?(?:\/([^/]+))?$/.exec(path);
   if (!match) return;
   const [, resource, rawId, action] = match;
   const method = request.method;
@@ -21,13 +21,6 @@ export async function handleAdmin(
     requirePermission(actor.role, permission);
     return actor;
   };
-
-  if (resource === 'settings' && !rawId && !action) {
-    const actor = await authorize('system.configure');
-    if (method === 'GET') return success(await service.settings(), 200, 'Settings retrieved');
-    if (method === 'PUT') return success(await service.updateSettings(actor, await jsonObject(request, 32 << 10)), 200, 'Settings updated');
-    throw new HttpError(405, 'METHOD_NOT_ALLOWED', 'Method not supported');
-  }
 
   if (method === 'GET' && resource === 'stats' && !action && (!rawId || rawId === 'monthly')) {
     await authorize('statistics.read');

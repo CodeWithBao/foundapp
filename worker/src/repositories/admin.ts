@@ -181,30 +181,6 @@ export class AdminRepository {
     return { logs: rows.results, total: Number(count.results[0].total) };
   }
 
-  async settings() {
-    const rows = await this.db.prepare('SELECT setting_key, setting_value FROM admin_settings ORDER BY setting_key ASC').all<{ setting_key: string; setting_value: string }>();
-    const settings: Record<string, unknown> = {};
-    for (const row of rows.results) {
-      try {
-        settings[row.setting_key] = JSON.parse(row.setting_value);
-      } catch {
-        throw new Error('Invalid admin setting value');
-      }
-    }
-    return settings;
-  }
-
-  async updateSettings(actorId: number, entries: Array<[string, unknown]>) {
-    const now = new Date().toISOString();
-    const statements = entries.map(([key, value]) => this.db.prepare(`INSERT INTO admin_settings (setting_key, setting_value, updated_by, updated_at)
-      VALUES (?, ?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value,
-      updated_by = excluded.updated_by, updated_at = excluded.updated_at`).bind(key, JSON.stringify(value), actorId, now));
-    statements.push(this.db.prepare(`INSERT INTO audit_logs (user_id, user_name, action, entity, entity_id, description, created_at)
-      SELECT id, name, 'UPDATE_SETTINGS', 'SYSTEM', 0, ?, ? FROM users WHERE id = ?`).bind(`Updated settings: ${entries.map(([key]) => key).join(', ')}`, now, actorId));
-    await this.db.batch(statements);
-    return this.settings();
-  }
-
   stats() {
     return this.db.prepare(`SELECT
       (SELECT COUNT(*) FROM users WHERE deleted_at IS NULL) AS total_users,
