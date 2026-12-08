@@ -11,6 +11,9 @@
     "UNIFIND_RELEASE_ENV": "production",
     "UNIFIND_BUSINESS_READY": "false"
   },
+  "secrets": {
+    "required": ["JWT_SECRET", "GEMINI_API_KEY"]
+  },
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",

@@ -62,7 +62,7 @@ jobs:
       VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
       GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
       GEMINI_API_KEY: ${{ secrets.UNIFIND_PRODUCTION_GEMINI_API_KEY }}
-      JWT_SECRET: ${{ secrets.UNIFIND_PRODUCTION_JWT_SECRET }}
+      PRODUCTION_WORKER_NAME: unifind-api-production
     steps:
       - name: Check out exact candidate without credentials
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -76,7 +76,6 @@ jobs:
           test -n "$CLOUDFLARE_API_TOKEN" || { echo 'Production credential is unavailable.'; exit 1; }
           test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo 'UNIFIND_CLOUDFLARE_ACCOUNT_ID is unavailable.'; exit 1; }
           test -n "$GEMINI_API_KEY" || { echo 'Production Gemini credential is unavailable.'; exit 1; }
-          test -n "$JWT_SECRET" || { echo 'Production JWT credential is unavailable.'; exit 1; }
           test -n "$GEMINI_MODEL" || { echo 'Production Gemini model is unavailable.'; exit 1; }
           test "$GOOGLE_CLIENT_ID" = "$VITE_GOOGLE_CLIENT_ID" || { echo 'Google OAuth IDs are not synchronized.'; exit 1; }
       - name: Set up Node.js
@@ -86,6 +85,13 @@ jobs:
           cache: npm
       - name: Install pinned deployment tooling
         run: npm ci
+      - name: Verify existing Production Worker secret bindings
+        run: |
+          set -euo pipefail
+          metadata="$RUNNER_TEMP/production-worker-secret-metadata.json"
+          npx --no-install wrangler secret list --config worker/wrangler.production.jsonc > "$metadata"
+          node scripts/production/cloudflare-secrets.mjs "$metadata" "$PRODUCTION_WORKER_NAME"
+          rm -f "$metadata"
       - name: Prepare isolated empty artifact directory
         run: |
           set -euo pipefail
@@ -114,11 +120,10 @@ jobs:
           [[ "$GOOGLE_CLIENT_ID" != *-demo.apps.googleusercontent.com ]] || exit 1
           [[ "$GEMINI_MODEL" =~ ^gemini-[a-z0-9][a-z0-9._-]{0,72}$ ]] || { echo 'Gemini model missing or invalid'; exit 1; }
           grep -R -F -q -- "$GOOGLE_CLIENT_ID" "$RUNNER_TEMP/foundapp-release-artifact/assets" || { echo 'Google OAuth ID differs from the frontend artifact'; exit 1; }
-      - name: Configure production Worker secrets
+      - name: Configure production Gemini secret
         run: |
           set -euo pipefail
           printf '%s' "$GEMINI_API_KEY" | npx --no-install wrangler secret put GEMINI_API_KEY --config worker/wrangler.production.jsonc
-          printf '%s' "$JWT_SECRET" | npx --no-install wrangler secret put JWT_SECRET --config worker/wrangler.production.jsonc
       - name: Deploy exact-SHA PostgreSQL Worker
         run: |
           set -euo pipefail
