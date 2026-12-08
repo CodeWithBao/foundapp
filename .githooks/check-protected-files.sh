@@ -16,6 +16,21 @@ is_protected_path() {
       # Root repository policy is intentionally versioned.
       return 1
       ;;
+    worker/migrations/*)
+      case "$base" in
+        [0-9][0-9][0-9][0-9]_*.sql) return 1 ;;
+      esac
+      ;;
+    worker/postgres-migrations/*)
+      case "$base" in
+        [0-9][0-9][0-9][0-9]_*.sql) return 1 ;;
+      esac
+      ;;
+    backend/migrations/*)
+      case "$base" in
+        [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]_*.sql) return 1 ;;
+      esac
+      ;;
     *.md|*.markdown|*.sql|*.dump|*.backup|*.db|*.sqlite|*.sqlite3|*.pem|*.key|*.p12|*.pfx|*.jks|*.keystore|*.crt|*.cer|*.csv|*.xls|*.xlsx|*.doc|*.docx|*.apk)
       return 0
       ;;

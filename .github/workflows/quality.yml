@@ -38,6 +38,8 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Lint
         run: npm run lint
+      - name: Test Git protected-file policy
+        run: npm run test:git-policy
       - name: Typecheck Worker
         run: npm run typecheck:worker
       - name: Test Hyperdrive PostgreSQL adapter
