@@ -26,6 +26,8 @@ import notificationService from '../../services/notificationService';
 import itemService from '../../services/itemService';
 import ticketService from '../../services/ticketService';
 import chatbotService from '../../services/chatbotService';
+import { getOwlLayout, normalizeOwlPosition } from './owlLayout';
+import { useOwlViewport } from './useOwlViewport';
 
 const POLL_INTERVAL = 30000;
 const SLEEP_AFTER = 60000;
@@ -80,6 +82,8 @@ export default function DNTUOwlAssistant() {
   const navigate = useNavigate();
   const location = useLocation();
   const isMessagesPage = location.pathname === '/messages';
+  const isCampusMap = location.pathname === '/campus' || location.pathname.startsWith('/campus/');
+  const viewport = useOwlViewport(location.pathname);
 
   const [open, setOpen] = useState(false);
   const [sleeping, setSleeping] = useState(false);
@@ -93,7 +97,7 @@ export default function DNTUOwlAssistant() {
   const [activeTicket, setActiveTicket] = useState(null);
   const [position, setPosition] = useState(() => {
     try {
-      return JSON.parse(localStorage.getItem('dntu_owl_position')) || null;
+      return normalizeOwlPosition(JSON.parse(localStorage.getItem('dntu_owl_desktop_position_v2')));
     } catch {
       return null;
     }
@@ -113,6 +117,8 @@ export default function DNTUOwlAssistant() {
   const drag = useRef(null);
   const inactivityTimer = useRef(null);
   const messagesEndRef = useRef(null);
+  const scrollRef = useRef(null);
+  const suppressClick = useRef(false);
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
   const recognitionRef = useRef(null);
@@ -206,14 +212,9 @@ export default function DNTUOwlAssistant() {
     }, SLEEP_AFTER);
   }, []);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
-
   useEffect(() => {
-    if (open) {
-      scrollToBottom();
-      setTimeout(() => inputRef.current?.focus(), 150);
+    if (open && activeTab === 'chat' && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [open, messages, isTyping, activeTab]);
 
@@ -315,90 +316,54 @@ export default function DNTUOwlAssistant() {
     };
   }, [resetSleepTimer]);
 
+  const layout = getOwlLayout(viewport, position, { isCampusMap, isMessagesPage });
+
   useEffect(() => {
-    if (position) localStorage.setItem('dntu_owl_position', JSON.stringify(position));
+    try {
+      if (position) localStorage.setItem('dntu_owl_desktop_position_v2', JSON.stringify(position));
+    } catch { /* Storage may be unavailable. */ }
   }, [position]);
 
   useEffect(() => {
-    const clampPositionToViewport = () => {
-      setPosition(current => {
-        if (!current) return current;
-        const compact = window.innerWidth <= 640;
-        const size = compact ? 104 : 132;
-        const viewportHeight = window.visualViewport?.height || window.innerHeight;
-        const bottomClearance = compact ? 76 : 8;
-        const composerTop = isMessagesPage
-          ? document.querySelector('.chat-composer')?.getBoundingClientRect().top
-          : null;
-        const maxTop = Math.min(
-          viewportHeight - size - bottomClearance,
-          typeof composerTop === 'number' ? composerTop - size - 12 : Number.POSITIVE_INFINITY,
-        );
-        const next = {
-          left: Math.max(8, Math.min(window.innerWidth - size - 8, current.left)),
-          top: Math.max(72, Math.min(maxTop, current.top)),
-        };
-        return next.left === current.left && next.top === current.top ? current : next;
-      });
-    };
-
-    clampPositionToViewport();
-    window.addEventListener('resize', clampPositionToViewport);
-    window.visualViewport?.addEventListener('resize', clampPositionToViewport);
-    return () => {
-      window.removeEventListener('resize', clampPositionToViewport);
-      window.visualViewport?.removeEventListener('resize', clampPositionToViewport);
-    };
-  }, [isMessagesPage]);
+    drag.current = null;
+    suppressClick.current = false;
+  }, [viewport.mobile, location.pathname]);
 
   const onPointerDown = (event) => {
-    const box = event.currentTarget.parentElement.getBoundingClientRect();
-    drag.current = {
-      pointerId: event.pointerId,
-      offsetX: event.clientX - box.left,
-      offsetY: event.clientY - box.top,
-      startX: event.clientX,
-      startY: event.clientY,
-      moved: false,
-    };
+    suppressClick.current = false;
+    if (viewport.mobile || isCampusMap || event.button !== 0) return;
+    drag.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
+      left: layout.launcher.left, top: layout.launcher.top, moved: false };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
   const onPointerMove = (event) => {
-    if (!drag.current || drag.current.pointerId !== event.pointerId) return;
-    const widget = event.currentTarget.parentElement.getBoundingClientRect();
-    const safeWidth = widget.width || 132;
-    const safeHeight = widget.height || 132;
-    const composerTop = isMessagesPage
-      ? document.querySelector('.chat-composer')?.getBoundingClientRect().top
-      : null;
-    const maxTop = Math.min(
-      window.innerHeight - safeHeight - 8,
-      typeof composerTop === 'number' ? composerTop - safeHeight - 12 : Number.POSITIVE_INFINITY,
-    );
-    const next = {
-      left: Math.max(8, Math.min(window.innerWidth - safeWidth - 8, event.clientX - drag.current.offsetX)),
-      top: Math.max(72, Math.min(maxTop, event.clientY - drag.current.offsetY)),
-    };
-    if (Math.abs(event.clientX - drag.current.startX) + Math.abs(event.clientY - drag.current.startY) > 5) {
-      drag.current.moved = true;
-    }
-    setPosition(next);
+    const current = drag.current;
+    if (!current || current.pointerId !== event.pointerId || viewport.mobile) return;
+    const dx = event.clientX - current.startX;
+    const dy = event.clientY - current.startY;
+    if (!current.moved && Math.abs(dx) + Math.abs(dy) <= 5) return;
+    current.moved = true;
+    suppressClick.current = true;
+    const next = getOwlLayout(viewport, { left: current.left + dx, top: current.top + dy }, { isCampusMap, isMessagesPage }).launcher;
+    setPosition({ left: next.left, top: next.top });
   };
 
-  const onPointerUp = (event) => {
-    if (!drag.current) return;
-    const wasMoved = drag.current.moved;
+  const onPointerEnd = (event) => {
+    if (drag.current?.pointerId !== event.pointerId) return;
+    suppressClick.current = drag.current.moved;
     drag.current = null;
-    if (!wasMoved) {
-      setOpen((prev) => !prev);
-      if (!open) {
-        setMascotState('welcome');
-        playSound('message-in');
-      }
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  };
+
+  const toggleChat = () => {
+    if (suppressClick.current) { suppressClick.current = false; return; }
+    setOpen(!open);
+    if (!open) {
+      setMascotState('welcome');
+      playSound('message-in');
     }
     resetSleepTimer();
-    event.currentTarget.releasePointerCapture?.(event.pointerId);
   };
 
   // Tra cứu theo danh mục
@@ -623,17 +588,16 @@ export default function DNTUOwlAssistant() {
 
   const isSearching = ['/report-lost', '/report-found', '/search'].includes(location.pathname);
   const stateIcon = matches.length ? 'found' : sleeping ? 'sleeping' : isSearching ? 'searching' : mascotState;
-  const isCampusMap = location.pathname === '/campus' || location.pathname.startsWith('/campus/');
   const isCompactWorkRoute = ['/report-lost', '/report-found', '/my-posts'].includes(location.pathname);
-  const style = !isCampusMap && position ? { left: position.left, top: position.top, right: 'auto', bottom: 'auto' } : undefined;
-  const panelStyle = !isCampusMap && position && position.left < 360 ? { left: 0, right: 'auto' } : undefined;
+  const style = { left: layout.launcher.left, top: layout.launcher.top, right: 'auto', bottom: 'auto', width: layout.launcher.size, height: layout.launcher.size };
+  const panelStyle = { left: layout.panel.left, top: layout.panel.top, width: layout.panel.width, height: layout.panel.height, right: 'auto', bottom: 'auto' };
 
   return (
-    <aside className={`dntu-owl-widget dntu-owl-${stateIcon} ${isCampusMap ? 'dntu-owl-widget--campus' : ''} ${isCompactWorkRoute ? 'dntu-owl-widget--work-route' : ''} ${isMessagesPage ? 'dntu-owl-widget--messages' : ''}`} style={style} aria-live="polite">
+    <aside className={`dntu-owl-widget dntu-owl-${stateIcon} ${isCampusMap ? 'dntu-owl-widget--campus' : ''} ${isCompactWorkRoute ? 'dntu-owl-widget--work-route' : ''} ${isMessagesPage ? 'dntu-owl-widget--messages' : ''} ${viewport.mobile ? 'dntu-owl-widget--mobile' : ''} ${open ? 'dntu-owl-widget--open' : ''}`} style={style} aria-live="polite">
       {open && (
-        <section className="dntu-owl-panel animate-scaleIn flex flex-col" style={panelStyle}>
+        <section className="dntu-owl-panel flex flex-col" style={panelStyle} role="region" aria-label="Trợ lý Cú DNTU">
           {/* HEADER */}
-          <header className="flex items-center justify-between px-4 py-3 bg-gradient-to-r from-[#981B1E] via-[#851619] to-[#6d1114] text-white select-none shrink-0 shadow-md">
+          <header className="dntu-owl-panel-header flex items-center justify-between px-4 py-3 bg-gradient-to-r from-[#981B1E] via-[#851619] to-[#6d1114] text-white select-none shrink-0 shadow-md">
             <div className="flex items-center gap-2.5">
               <div className="relative shrink-0">
                 <div className="dntu-owl-header-avatar grid h-10 w-10 place-items-center overflow-hidden rounded-full border border-white/30 bg-white/10">
@@ -701,7 +665,7 @@ export default function DNTUOwlAssistant() {
           </header>
 
           {/* MASCOT ANIMATED STAGE */}
-          <div className="bg-[#FAF7F4] border-b border-[#EDE6DF] px-4 py-2 flex items-center justify-between shrink-0">
+          <div className="dntu-owl-stage bg-[#FAF7F4] border-b border-[#EDE6DF] px-4 py-2 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-3">
               <img
                 src={`/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit/mascot/animated/${mascotState}.webp`}
@@ -775,7 +739,7 @@ export default function DNTUOwlAssistant() {
           )}
 
           {/* MAIN BODY AREA */}
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-3 dntu-chat-messages bg-white">
+          <div ref={scrollRef} className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden p-3.5 space-y-3 dntu-chat-messages bg-white">
             {/* VIEW 1: CATEGORY GRID (13 DANH MỤC TỪ ASSET KIT) */}
             {activeTab === 'categories' && (
               <div className="animate-fadeIn space-y-2.5 pb-2">
@@ -1071,7 +1035,7 @@ export default function DNTUOwlAssistant() {
           {/* COMPOSER FORM */}
           <form
             onSubmit={handleSendMessage}
-            className="p-2.5 bg-[#FAF7F4] border-t border-[#EDE6DF] shrink-0"
+            className="dntu-owl-composer p-2.5 bg-[#FAF7F4] border-t border-[#EDE6DF] shrink-0"
           >
             {/* THUMBNAIL ẢNH ĐÍNH KÈM NẾU CÓ */}
             {attachedImage && (
@@ -1136,7 +1100,7 @@ export default function DNTUOwlAssistant() {
                 value={inputMessage}
                 onChange={(e) => setInputMessage(e.target.value)}
                 placeholder={isListening ? "Đang lắng nghe giọng nói của bạn..." : "Nhập tên đồ vật cần tìm hoặc câu hỏi..."}
-                className="flex-1 bg-transparent text-xs text-stone-800 placeholder:text-stone-400 focus:outline-none"
+                className="flex-1 min-w-0 w-0 bg-transparent text-xs text-stone-800 placeholder:text-stone-400 focus:outline-none"
               />
 
               {/* NÚT GHI ÂM GIỌNG NÓI TỪ ASSET KIT */}
@@ -1208,9 +1172,12 @@ export default function DNTUOwlAssistant() {
         className="dntu-owl-mascot"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
+        onPointerUp={onPointerEnd}
+        onPointerCancel={onPointerEnd}
+        onClick={toggleChat}
+        aria-expanded={open}
         aria-label={open ? 'Thu nhỏ Trợ lý Cú DNTU' : 'Mở Trợ lý Cú DNTU'}
-        title="Bấm để mở chat · Kéo để di chuyển"
+        title={viewport.mobile ? "Bấm để mở chat" : "Bấm để mở chat · Kéo để di chuyển"}
       >
         <img
           src={`/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit/mascot/animated/${
