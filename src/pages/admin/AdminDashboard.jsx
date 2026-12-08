@@ -21,99 +21,46 @@ import StatCard from '../../components/common/StatCard';
 import Badge from '../../components/common/Badge';
 import { formatDateTime } from '../../utils';
 
-import claimService from '../../services/claimService';
-import itemService from '../../services/itemService';
 
 export default function AdminDashboard() {
   const { data: presence, unavailable: presenceUnavailable } = useLiveStatistics(readAdminPresence);
   const [stats, setStats] = useState(null);
   const [monthlyData, setMonthlyData] = useState([]);
   const [recentLogs, setRecentLogs] = useState([]);
-  const [claimsData, setClaimsData] = useState([]);
+  const [claimsData, setClaimsData] = useState(null);
+  const [errors, setErrors] = useState([]);
+  const [reload, setReload] = useState(0);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const load = async () => {
-      setLoading(true);
-      try {
-        const [s, m, logs, claimsRes, itemsRes] = await Promise.all([
-          adminService.getStats(),
-          adminService.getMonthlyStats().catch(() => []),
-          adminService.getAuditLogs(),
-          claimService.getClaims(),
-          itemService.getItems()
-        ]);
-        
-        setStats(s);
-        setClaimsData(claimsRes || []);
+    let active = true;
+    setLoading(true);
+    setErrors([]);
+    setStats(null); setMonthlyData([]); setRecentLogs([]); setClaimsData(null);
+    const requests = [
+      ['Tổng quan', () => adminService.getOverview(), setStats],
+      ['Biểu đồ tháng', () => adminService.getMonthlyStats(), rows => setMonthlyData(rows.slice(-6))],
+      ['Nhật ký', () => adminService.getAuditLogs(), rows => setRecentLogs(rows.slice(0,5))],
+      ['Yêu cầu nhận lại', () => adminService.getClaimCounts(), setClaimsData],
+    ];
+    Promise.allSettled(requests.map(async ([name, read, save]) => {
+      try { const value = await read(); if (active) save(value); }
+      catch { if (active) setErrors(previous => [...previous, name]); }
+    })).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [reload]);
 
-        let dynamicMonthly = [];
-        if (itemsRes && itemsRes.length > 0) {
-          const now = new Date();
-          for (let i = 5; i >= 0; i--) {
-            const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-            const monthLabel = `T${d.getMonth() + 1}`;
-            const year = d.getFullYear();
-            const month = d.getMonth();
-            
-            const countLost = itemsRes.filter(item => {
-              const itemDate = new Date(item.createdAt || item.created_at);
-              return itemDate.getFullYear() === year && itemDate.getMonth() === month && (item.type === 'LOST' || item.type === 'lost');
-            }).length;
-
-            const countFound = itemsRes.filter(item => {
-              const itemDate = new Date(item.createdAt || item.created_at);
-              return itemDate.getFullYear() === year && itemDate.getMonth() === month && (item.type === 'FOUND' || item.type === 'found');
-            }).length;
-
-            dynamicMonthly.push({ month: monthLabel, lost: countLost, found: countFound });
-          }
-        } else {
-          dynamicMonthly = [
-            { month: 'T4', lost: 0, found: 0 },
-            { month: 'T5', lost: 0, found: 0 },
-            { month: 'T6', lost: 0, found: 0 },
-            { month: 'T7', lost: 0, found: 0 },
-            { month: 'T8', lost: 0, found: 0 },
-            { month: 'T9', lost: 0, found: 0 },
-          ];
-        }
-
-        setMonthlyData(m && m.length > 0 && m[0].lost !== undefined ? m.slice(-6) : dynamicMonthly);
-        setRecentLogs(logs ? logs.slice(0, 5) : []);
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    load();
-  }, []);
-
-  const totalClaimsCount = claimsData.length;
-  let returnedCount = 0;
-  let pendingCount = 0;
-  let rejectedCount = 0;
-
-  claimsData.forEach(c => {
-    const st = (c.status || '').toUpperCase();
-    if (['COMPLETED', 'APPROVED', 'HANDOVER_COMPLETED'].includes(st)) {
-      returnedCount++;
-    } else if (['PENDING', 'UNDER_REVIEW'].includes(st)) {
-      pendingCount++;
-    } else if (['REJECTED', 'CANCELLED'].includes(st)) {
-      rejectedCount++;
-    }
-  });
-
-  const returnedPct = totalClaimsCount > 0 ? Math.round((returnedCount / totalClaimsCount) * 100) : 0;
-  const pendingPct = totalClaimsCount > 0 ? Math.round((pendingCount / totalClaimsCount) * 100) : 0;
-  const rejectedPct = totalClaimsCount > 0 ? Math.max(0, 100 - returnedPct - pendingPct) : 0;
-
+  const totalClaimsCount = (claimsData || []).reduce((sum,c) => sum+c.value, 0);
+  const returnedCount = (claimsData || []).filter(c => c.status === 'COMPLETED').reduce((sum,c) => sum+c.value,0);
+  const rejectedCount = (claimsData || []).filter(c => ['REJECTED','CANCELLED'].includes(c.status)).reduce((sum,c) => sum+c.value,0);
+  const pendingCount = totalClaimsCount - returnedCount - rejectedCount;
+  const returnedPct = totalClaimsCount ? Math.round(returnedCount / totalClaimsCount * 100) : 0;
+  const pendingPct = totalClaimsCount ? Math.round(pendingCount / totalClaimsCount * 100) : 0;
+  const rejectedPct = totalClaimsCount ? Math.round(rejectedCount / totalClaimsCount * 100) : 0;
   const donutData = [
-    { name: 'Đã hoàn trả', value: returnedPct, color: '#26965C' },
-    { name: 'Đang xử lý', value: pendingPct, color: '#D8B26A' },
-    { name: 'Từ chối', value: rejectedPct, color: '#8F1725' },
+    { name: 'Đã hoàn trả', value: returnedCount, pct: returnedPct, color: '#26965C' },
+    { name: 'Đang xử lý', value: pendingCount, pct: pendingPct, color: '#D8B26A' },
+    { name: 'Từ chối', value: rejectedCount, pct: rejectedPct, color: '#8F1725' },
   ];
 
   if (loading) {
@@ -144,34 +91,35 @@ export default function AdminDashboard() {
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 text-emerald-700 text-xs font-mono font-semibold rounded-full border border-emerald-200/80">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-            Hệ thống vận hành ổn định
+            {errors.length ? 'Một số dữ liệu chưa tải được' : 'Dữ liệu đã tải'}
           </span>
         </div>
       </div>
 
+      {errors.length > 0 && <div role="alert" className="surface p-4 text-sm text-red-700">Không tải được: {errors.join(', ')}. Số liệu chưa xác minh không hiển thị bằng 0. <button type="button" className="underline font-semibold" onClick={() => setReload(v => v+1)}>Thử lại</button></div>}
       {/* Top 4 Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Tổng bài đăng"
-          value={stats?.totalItems ?? 0}
+          value={stats?.totalItems ?? '—'}
           icon={Package}
           color="burgundy"
         />
         <StatCard
           title="Người dùng"
-          value={stats?.totalUsers ?? 0}
+          value={stats?.totalUsers ?? '—'}
           icon={Users}
           color="green"
         />
         <StatCard
           title="Đang xử lý"
-          value={stats?.pendingClaims ?? 0}
+          value={claimsData ? pendingCount : '—'}
           icon={Clock}
           color="gold"
         />
         <StatCard
           title="Đã hoàn trả"
-          value={stats?.returnedItems ?? 0}
+          value={stats?.returnedItems ?? '—'}
           icon={ShieldCheck}
           color="blue"
         />
@@ -240,7 +188,7 @@ export default function AdminDashboard() {
               <h3 className="font-serif font-semibold text-lg text-[#1C2530] mt-0.5">Tỷ lệ xử lý</h3>
             </div>
             <span className="text-xs font-mono font-semibold text-[#AD222B] bg-red-50 border border-red-200/80 px-2.5 py-1 rounded-lg">
-              {returnedPct}%
+              {claimsData && totalClaimsCount ? returnedPct + '%' : '—'}
             </span>
           </div>
 
@@ -260,11 +208,11 @@ export default function AdminDashboard() {
                     <Cell key={`cell-${index}`} fill={entry.color} />
                   ))}
                 </Pie>
-                <Tooltip formatter={(val) => [`${val}%`, 'Tỷ lệ']} />
+                <Tooltip formatter={(val) => [val, 'Số yêu cầu']} />
               </PieChart>
             </ResponsiveContainer>
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-              <span className="text-3xl font-serif font-bold text-[#1C2530]">{returnedPct}%</span>
+              <span className="text-3xl font-serif font-bold text-[#1C2530]">{claimsData && totalClaimsCount ? returnedPct + '%' : '—'}</span>
               <span className="text-xs text-[#5B6574] font-mono">Thành công</span>
             </div>
           </div>
@@ -276,7 +224,7 @@ export default function AdminDashboard() {
                   <span className="w-2 h-2 rounded-full" style={{ backgroundColor: d.color }} />
                   <span className="text-xs font-medium text-[#5B6574]">{d.name}</span>
                 </div>
-                <p className="text-sm font-mono font-bold text-[#1C2530] mt-0.5">{d.value}%</p>
+                <p className="text-sm font-mono font-bold text-[#1C2530] mt-0.5">{claimsData && totalClaimsCount ? d.pct + '%' : '—'}</p>
               </div>
             ))}
           </div>
@@ -343,7 +291,7 @@ export default function AdminDashboard() {
               ) : (
                 <tr>
                   <td colSpan={5} className="px-6 py-8 text-center text-[#8C95A3]">
-                    Chưa có nhật ký hoạt động nào.
+                    {errors.includes('Nhật ký') ? 'Không tải được nhật ký.' : 'Chưa có nhật ký hoạt động nào.'}
                   </td>
                 </tr>
               )}

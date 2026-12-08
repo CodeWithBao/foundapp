@@ -2,7 +2,6 @@ import { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { Search, ClipboardList, Eye, User, Calendar, ExternalLink } from 'lucide-react';
 import claimService from '../../services/claimService';
-import itemService from '../../services/itemService';
 import { StatusBadge } from '../../components/common/Badge';
 import Select from '../../components/common/Select';
 import Pagination from '../../components/common/Pagination';
@@ -27,13 +26,8 @@ export default function AdminClaims() {
   const loadClaims = async () => {
     setLoading(true);
     try {
-      const [claimData, itemData] = await Promise.all([
-        claimService.getClaims({ status: statusFilter }),
-        itemService.getItems()
-      ]);
-      const itemMap = {};
-      itemData.forEach(i => { itemMap[i.id] = i; });
-      setClaims(claimData.map(c => ({ ...c, item: itemMap[c.itemId] })));
+      const claimData = await claimService.getClaims({ status: statusFilter });
+      setClaims(claimData.map(c => ({ ...c, claimantName: c.claimant?.name ?? c.claimantName, claimantEmail: c.claimant?.email ?? c.claimantEmail, claimantStudentId: c.claimant?.student_id ?? c.claimantStudentId })));
     } catch (err) {
       toast.error(err.message || 'Lỗi khi tải danh sách yêu cầu');
     } finally {

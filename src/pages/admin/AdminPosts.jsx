@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Search, Package, Trash2, Eye, Filter, Calendar, User, Ban, CheckCircle } from 'lucide-react';
 import itemService from '../../services/itemService';
@@ -14,6 +14,10 @@ import { toast } from 'sonner';
 export default function AdminPosts() {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [total, setTotal] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [reload, setReload] = useState(0);
+  const [mutating, setMutating] = useState(false);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -22,62 +26,48 @@ export default function AdminPosts() {
   const perPage = 10;
 
   useEffect(() => {
-    loadItems();
-  }, [typeFilter, statusFilter]);
-
-  const loadItems = async () => {
-    setLoading(true);
-    try {
-      const data = await itemService.getItems({ type: typeFilter, status: statusFilter });
-      setItems(data);
-    } catch (err) {
-      toast.error(err.message || 'Lỗi khi tải danh sách bài đăng');
-    } finally {
-      setLoading(false);
-    }
-  };
+    let active = true;
+    setLoading(true); setLoadError(''); setTotal(null); setItems([]);
+    const timer = setTimeout(async () => {
+      try {
+        const result = await itemService.getAdminItemsPage({page,limit:perPage,type:typeFilter,status:statusFilter,search});
+        if (!active) return;
+        setTotal(result.total);
+        if (page > Math.max(1,Math.ceil(result.total/perPage))) { setPage(Math.max(1,Math.ceil(result.total/perPage))); return; }
+        setItems(result.items);
+      } catch (err) { if(active) setLoadError(err.message || 'Không tải được bài đăng.'); }
+      finally { if(active) setLoading(false); }
+    },250);
+    return () => { active=false; clearTimeout(timer); };
+  }, [page,typeFilter,statusFilter,search,reload]);
 
   const handleDeleteConfirm = async () => {
-    if (!deleteItemObj) return;
+    if (!deleteItemObj || mutating) return;
+    setMutating(true);
     try {
       await itemService.deleteItem(deleteItemObj.id);
-      setItems(prev => prev.filter(i => i.id !== deleteItemObj.id));
+      setReload(v=>v+1);
       toast.success(`Đã xóa thành công bài đăng ${deleteItemObj.id}`);
     } catch (err) {
       toast.error(err.message || 'Không thể xóa bài đăng');
     } finally {
       setDeleteItemObj(null);
+      setMutating(false);
     }
   };
 
-  const handleToggleStatus = async (item) => {
+  const handleToggleStatus = async item => {
+    if (mutating) return;
+    setMutating(true);
     try {
-      const newStatus = item.status === 'RETURNED' ? (item.type || 'LOST') : 'RETURNED';
-      await itemService.updateItem(item.id, { status: newStatus });
-      setItems(prev => prev.map(i => i.id === item.id ? { ...i, status: newStatus } : i));
-      toast.success(newStatus === 'RETURNED' ? `Đã đóng/khóa bài ${item.id}` : `Đã mở lại bài ${item.id}`);
-    } catch (err) {
-      toast.error(err.message || 'Không thể cập nhật trạng thái');
-    }
+      await itemService.setAdminHidden(item.id,!item.is_hidden);
+      toast.success(item.is_hidden ? 'Đã hiện bài đăng' : 'Đã ẩn bài đăng');
+      setReload(v=>v+1);
+    } catch (err) { toast.error(err.message || 'Không thể cập nhật hiển thị'); }
+    finally { setMutating(false); }
   };
-
-  const filtered = useMemo(() => {
-    if (!search.trim()) return items;
-    const s = search.toLowerCase();
-    return items.filter(
-      i =>
-        String(i.id || '').toLowerCase().includes(s) ||
-        i.title?.toLowerCase().includes(s) ||
-        i.userName?.toLowerCase().includes(s) ||
-        i.category?.toLowerCase().includes(s) ||
-        i.location?.toLowerCase().includes(s)
-    );
-  }, [items, search]);
-
-  const totalPages = Math.ceil(filtered.length / perPage) || 1;
-  const paginated = useMemo(() => {
-    return filtered.slice((page - 1) * perPage, page * perPage);
-  }, [filtered, page, perPage]);
+  const totalPages = Math.max(1,Math.ceil((total ?? 0)/perPage));
+  const paginated = items;
 
   return (
     <div className="space-y-6">
@@ -90,7 +80,7 @@ export default function AdminPosts() {
         </div>
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold px-3 py-1.5 bg-cream-200 text-warm-gray-700 rounded-full border border-cream-300">
-            Tổng: {items.length} bài đăng
+            Tổng theo bộ lọc: {total ?? '—'} bài đăng
           </span>
         </div>
       </div>
@@ -103,7 +93,7 @@ export default function AdminPosts() {
             type="text"
             value={search}
             onChange={e => { setSearch(e.target.value); setPage(1); }}
-            placeholder="Tìm theo mã (P0XX), tên vật phẩm, người đăng..."
+            placeholder="Tìm theo tên hoặc mô tả vật phẩm..."
             className="w-full pl-10 pr-4 py-2 bg-cream-100 border border-cream-300 rounded-button text-sm text-text-dark placeholder-warm-gray-400 focus:outline-none focus:ring-2 focus:ring-burgundy-500/20 focus:border-burgundy-700 transition-colors"
           />
         </div>
@@ -133,6 +123,7 @@ export default function AdminPosts() {
         </div>
       </div>
 
+      {loadError && <div role="alert" className="surface p-4 text-red-700 text-sm">{loadError} <button className="underline" onClick={() => setReload(v => v+1)}>Thử lại</button></div>}
       {/* Table */}
       <div className="card overflow-hidden">
         <div className="overflow-x-auto">
@@ -200,7 +191,7 @@ export default function AdminPosts() {
                     </td>
 
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <StatusBadge status={item.status} />
+                      <StatusBadge status={item.status} /> {item.is_hidden && <span className="text-xs text-red-700">Đã ẩn</span>}
                     </td>
 
                     <td className="px-6 py-4 whitespace-nowrap text-xs text-warm-gray-500 font-mono">
@@ -217,17 +208,19 @@ export default function AdminPosts() {
                           <Eye className="w-4 h-4" />
                         </Link>
                         <button
+                          disabled={mutating}
                           onClick={() => handleToggleStatus(item)}
                           className={`p-1.5 rounded transition-colors ${
-                            item.status === 'RETURNED'
+                            item.is_hidden
                               ? 'text-emerald-700 hover:bg-emerald-50'
                               : 'text-amber-700 hover:bg-amber-50'
                           }`}
-                          title={item.status === 'RETURNED' ? 'Mở lại bài đăng' : 'Đóng / Khóa bài đăng'}
+                          title={item.is_hidden ? 'Hiện bài đăng' : 'Ẩn bài đăng'}
                         >
-                          {item.status === 'RETURNED' ? <CheckCircle className="w-4 h-4" /> : <Ban className="w-4 h-4" />}
+                          {item.is_hidden ? <CheckCircle className="w-4 h-4" /> : <Ban className="w-4 h-4" />}
                         </button>
                         <button
+                          disabled={mutating || item.is_locked}
                           onClick={() => setDeleteItemObj(item)}
                           className="p-1.5 rounded text-red-600 hover:bg-red-50 transition-colors"
                           title="Xóa bài đăng"
@@ -241,7 +234,7 @@ export default function AdminPosts() {
               ) : (
                 <tr>
                   <td colSpan={7} className="px-6 py-12 text-center">
-                    <EmptyState icon={Package} title="Không tìm thấy bài đăng nào" />
+                    <EmptyState icon={Package} title={loadError ? "Chưa tải được bài đăng" : "Không tìm thấy bài đăng nào"} />
                   </td>
                 </tr>
               )}

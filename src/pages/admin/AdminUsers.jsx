@@ -1,7 +1,7 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { Search, Lock, Unlock, UserCheck } from 'lucide-react';
-import userService from '../../services/userService';
-import itemService from '../../services/itemService';
+import adminService from '../../services/adminService';
+import { useAuth } from '../../context/AuthContext';
 import Select from '../../components/common/Select';
 import Badge from '../../components/common/Badge';
 import Pagination from '../../components/common/Pagination';
@@ -12,7 +12,11 @@ import { toast } from 'sonner';
 
 export default function AdminUsers() {
   const [users, setUsers] = useState([]);
-  const [items, setItems] = useState([]);
+  const { user: currentUser } = useAuth();
+  const [total, setTotal] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [reload, setReload] = useState(0);
+  const [mutating, setMutating] = useState(false);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
@@ -21,84 +25,48 @@ export default function AdminUsers() {
   const [actionUser, setActionUser] = useState(null);
   const perPage = 10;
 
-  async function loadData() {
-    setLoading(true);
-    try {
-      const [uData, iData] = await Promise.all([
-        userService.getUsers(),
-        itemService.getItems()
-      ]);
-      setUsers(uData);
-      setItems(iData);
-    } catch (err) {
-      toast.error(err.message || 'Lỗi khi tải dữ liệu người dùng');
-    } finally {
-      setLoading(false);
-    }
-  }
-
   useEffect(() => {
-    loadData();
-  }, []);
+    let active = true;
+    setLoading(true); setLoadError(''); setTotal(null); setUsers([]);
+    const timer = setTimeout(async () => {
+      try {
+        const data = await adminService.getUsersPage({ page, limit: perPage, search: search.trim(), role: roleFilter, status: statusFilter });
+        if (!active) return;
+        setTotal(data.total);
+        if (page > Math.max(1, Math.ceil(data.total / perPage))) { setPage(Math.max(1, Math.ceil(data.total / perPage))); return; }
+        setUsers(data.users);
+      } catch (err) {
+        if (active) setLoadError(err.message || 'Không thể tải danh sách tài khoản.');
+      } finally { if (active) setLoading(false); }
+    }, 250);
+    return () => { active = false; clearTimeout(timer); };
+  }, [page, search, roleFilter, statusFilter, reload]);
 
   const handleToggleBlock = async () => {
-    if (!actionUser) return;
+    if (!actionUser || mutating) return;
+    setMutating(true);
     try {
-      await userService.toggleBlock(actionUser.id);
-      const isCurrentlyBlocked = actionUser.status === 'blocked';
-      setUsers(prev =>
-        prev.map(u => (u.id === actionUser.id ? { ...u, status: isCurrentlyBlocked ? 'active' : 'blocked' } : u))
-      );
-      toast.success(isCurrentlyBlocked ? `Đã mở khóa cho tài khoản ${actionUser.name}` : `Đã khóa tài khoản ${actionUser.name}`);
-    } catch (err) {
-      toast.error(err.message || 'Không thể cập nhật trạng thái');
-    } finally {
-      setActionUser(null);
-    }
+      await adminService.changeUserStatus(actionUser.id, actionUser.status === 'blocked' ? 'ACTIVE' : 'BANNED');
+      toast.success('Đã cập nhật trạng thái tài khoản.');
+      setReload(v => v+1);
+    } catch (err) { toast.error(err.message || 'Không thể cập nhật trạng thái'); }
+    finally { setMutating(false); setActionUser(null); }
   };
 
   const handleChangeRole = async (userId, newRole) => {
+    const target = users.find(u => u.id === userId);
+    if (!target || mutating || target.role === newRole) return;
+    setMutating(true);
     try {
-      await userService.changeRole(userId, newRole);
-      setUsers(prev =>
-        prev.map(u => (u.id === userId ? { ...u, role: newRole } : u))
-      );
-      toast.success(`Đã cập nhật vai trò thành công sang ${newRole}`);
-    } catch (err) {
-      toast.error(err.message || 'Lỗi khi đổi vai trò');
-    }
+      await adminService.changeUserStatus(userId, target.rawStatus, newRole);
+      toast.success('Đã cập nhật vai trò.');
+      setReload(v => v+1);
+    } catch (err) { toast.error(err.message || 'Không thể đổi vai trò'); }
+    finally { setMutating(false); }
   };
 
-  // Map post counts per user
-  const userPostCounts = useMemo(() => {
-    const counts = {};
-    items.forEach(item => {
-      if (item.userId) {
-        counts[item.userId] = (counts[item.userId] || 0) + 1;
-      }
-    });
-    return counts;
-  }, [items]);
-
-  const filtered = useMemo(() => {
-    return users.filter(u => {
-      if (roleFilter !== 'all' && u.role !== roleFilter) return false;
-      if (statusFilter !== 'all' && u.status !== statusFilter) return false;
-      if (search.trim()) {
-        const s = search.toLowerCase();
-        const matchName = u.name?.toLowerCase().includes(s);
-        const matchEmail = u.email?.toLowerCase().includes(s);
-        const matchStudentId = u.studentId?.toLowerCase().includes(s);
-        if (!matchName && !matchEmail && !matchStudentId) return false;
-      }
-      return true;
-    });
-  }, [users, roleFilter, statusFilter, search]);
-
-  const totalPages = Math.ceil(filtered.length / perPage) || 1;
-  const paginated = useMemo(() => {
-    return filtered.slice((page - 1) * perPage, page * perPage);
-  }, [filtered, page, perPage]);
+  const totalPages = Math.max(1, Math.ceil((total ?? 0) / perPage));
+  const paginated = users;
 
   const roleBadge = (role) => {
     switch (role) {
@@ -121,7 +89,7 @@ export default function AdminUsers() {
         </div>
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold px-3 py-1.5 bg-cream-200 text-warm-gray-700 rounded-full border border-cream-300">
-            Tổng cộng: {users.length} tài khoản
+            Tổng theo bộ lọc: {total ?? '—'} tài khoản
           </span>
         </div>
       </div>
@@ -163,6 +131,7 @@ export default function AdminUsers() {
         </div>
       </div>
 
+      {loadError && <div role="alert" className="surface p-4 text-red-700 text-sm">{loadError} <button className="underline" onClick={() => setReload(v => v+1)}>Thử lại</button></div>}
       {/* Table */}
       <div className="card overflow-hidden">
         <div className="overflow-x-auto">
@@ -191,7 +160,7 @@ export default function AdminUsers() {
               ) : paginated.length > 0 ? (
                 paginated.map(user => {
                   const isBlocked = user.status === 'blocked';
-                  const postCount = userPostCounts[user.id] || 0;
+                  const postCount = user.post_count ?? '—';
 
                   return (
                     <tr key={user.id} className="hover:bg-cream-100 transition-colors">
@@ -248,6 +217,7 @@ export default function AdminUsers() {
                           {/* Change role select dropdown */}
                           <select
                             value={user.role}
+                            disabled={mutating || String(user.id) === String(currentUser?.id)}
                             onChange={e => handleChangeRole(user.id, e.target.value)}
                             aria-label={`Thay đổi vai trò cho ${user.name}`}
                             className="text-xs font-medium bg-white border border-cream-300 rounded px-2 py-1 text-text-dark hover:border-burgundy-500 focus:outline-none focus:ring-1 focus:ring-burgundy-500 transition-colors"
@@ -258,6 +228,7 @@ export default function AdminUsers() {
                           </select>
 
                           <button
+                            disabled={mutating || String(user.id) === String(currentUser?.id)}
                             onClick={() => setActionUser(user)}
                             className={`p-1.5 rounded transition-colors ${
                               isBlocked
@@ -280,7 +251,7 @@ export default function AdminUsers() {
               ) : (
                 <tr>
                   <td colSpan={8} className="px-6 py-12 text-center text-warm-gray-400">
-                    Không tìm thấy người dùng phù hợp.
+                    {loadError ? 'Chưa tải được danh sách.' : 'Không tìm thấy người dùng phù hợp.'}
                   </td>
                 </tr>
               )}
