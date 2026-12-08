@@ -108,6 +108,17 @@ test('ticket creation snapshots the owner, filters private lists and returns ord
   assert.equal((await call('GET', `${root}/missing`, owner)).status, 404);
 });
 
+test('staff ticket search matches ticket metadata and message text without wildcard semantics', async t => {
+  const { call } = fixture(t);
+  const library = await data(call('POST', root, owner, { topic: 'Library wallet', initialMessage: 'Black wallet near the reading room' }), 201);
+  await data(call('POST', root, other, { topic: 'Dormitory key', initialMessage: 'Key found near the entrance' }), 201);
+
+  assert.deepEqual((await data(call('GET', `${root}?search=library`, staff))).map(ticket => ticket.id), [library.id]);
+  assert.deepEqual((await data(call('GET', `${root}?search=black%20wallet`, staff))).map(ticket => ticket.id), [library.id]);
+  assert.deepEqual(await data(call('GET', `${root}?search=%25`, staff)), []);
+  assert.equal((await call('GET', `${root}?search=${'x'.repeat(101)}`, staff)).status, 400);
+});
+
 test('status and read operations update only the opposite-side unread flags and respect owner vs STAFF', async t => {
   const { call } = fixture(t);
   const { id } = await data(call('POST', root, owner, { topic: 'Workflow' }), 201);

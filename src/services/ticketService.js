@@ -33,7 +33,10 @@ const dispatch = (ticketId, action = 'update') => {
 const ticketService = {
   async getTickets(filters = {}) {
     return withFallback(async () => {
-      const query = filters.status && filters.status !== 'all' ? `?status=${encodeURIComponent(filters.status)}` : '';
+      const params = new URLSearchParams();
+      if (filters.status && filters.status !== 'all') params.set('status', filters.status);
+      if (filters.search?.trim()) params.set('search', filters.search.trim());
+      const query = params.toString() ? `?${params.toString()}` : '';
       return (await apiClient.get(`/tickets${query}`)).map(normalize);
     }, async () => {
       let result = localTickets().map(normalize);

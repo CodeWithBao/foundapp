@@ -95,10 +95,18 @@ export class TicketsRepository {
     ];
   }
 
-  async list(viewer: TicketViewer, status: string | null) {
+  async list(viewer: TicketViewer, status: string | null, search: string | null) {
+    const searchWhere = search ? ` AND (
+      instr(lower(t.id), lower(?)) > 0 OR instr(lower(coalesce(t.user_name, '')), lower(?)) > 0
+      OR instr(lower(coalesce(t.user_email, '')), lower(?)) > 0 OR instr(lower(coalesce(t.topic, '')), lower(?)) > 0
+      OR EXISTS (SELECT 1 FROM support_ticket_messages sm WHERE sm.ticket_id = t.id AND instr(lower(sm.text), lower(?)) > 0)
+    )` : '';
+    const searchValues = search ? Array(5).fill(search) : [];
+    const where = `${status ? 't.status = ?' : '1'}${searchWhere}`;
+    const values = [...(status ? [status] : []), ...searchValues] as SqlValue[];
     const [active, tickets, messages] = await this.batch([
       this.scoped(viewer, 'SELECT id FROM actor'),
-      ...this.threadStatements(viewer, status ? 't.status = ?' : '1', status ? [status] : []),
+      ...this.threadStatements(viewer, where, values),
     ]);
     return { active: active.results.length > 0, tickets: rows<TicketRow>(tickets), messages: rows<TicketMessageRow>(messages) };
   }
