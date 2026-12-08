@@ -35,7 +35,7 @@ export function itemSearchPlan(message: string, previousUserMessages: string[] =
   const short = current.split(' ').length <= 7;
   let context = current;
   let group = direct;
-  if (!group && short && (loc || color || /\b(con|o dau)\b/.test(current))) {
+  if (!group && !explicit && short && (loc || color || /\b(con|o dau)\b/.test(current))) {
     for (const prior of previousUserMessages.slice(-4).reverse()) {
       const normalized = foldVietnamese(prior);
       const candidate = aliases.find(g => g.terms.some(term => phrase(normalized,term)));
