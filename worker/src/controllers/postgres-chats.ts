@@ -25,10 +25,6 @@ async function conversation(db: PostgresDatabase, id: number, userId: number, li
   const result = await db.query(`SELECT c.id, c.item_id, c.participant_a, c.participant_b, c.blocked_by_a, c.blocked_by_b,
     c.archived_by_a, c.archived_by_b, c.pinned_by_a, c.pinned_by_b, c.manual_unread_by_a, c.manual_unread_by_b,
     c.last_message_at, c.created_at, c.updated_at, i.title AS item_title, i.status AS item_status, i.type AS item_type,
-    json_build_object('id', CASE WHEN c.participant_a = $1 THEN c.participant_b ELSE c.participant_a END,
-      'name', COALESCE(u.name, 'Người dùng DNTU'), 'avatar', COALESCE(NULLIF(u.avatar_url, ''), u.avatar)) AS recipient,
-    (c.blocked_by_a OR c.blocked_by_b) AS blocked,
-    CASE WHEN c.participant_a = $1 THEN c.blocked_by_a ELSE c.blocked_by_b END AS blocked_by_me, i.status AS item_status, i.type AS item_type,
     json_build_object('id', CASE WHEN c.participant_a = $2 THEN c.participant_b ELSE c.participant_a END,
       'name', COALESCE(u.name, 'Người dùng DNTU'), 'avatar', COALESCE(NULLIF(u.avatar_url, ''), u.avatar)) AS recipient,
     (c.blocked_by_a OR c.blocked_by_b) AS blocked,
@@ -66,7 +62,11 @@ export async function handlePostgresChats(request: Request, path: string, db: Po
         CASE WHEN c.participant_a = $1 THEN c.archived_by_a ELSE c.archived_by_b END AS archived,
         CASE WHEN c.participant_a = $1 THEN c.pinned_by_a ELSE c.pinned_by_b END AS pinned,
         CASE WHEN c.participant_a = $1 THEN c.manual_unread_by_a ELSE c.manual_unread_by_b END AS manual_unread,
-        c.last_message_at, c.created_at, c.updated_at, i.title AS item_title,
+        c.last_message_at, c.created_at, c.updated_at, i.title AS item_title, i.status AS item_status, i.type AS item_type,
+        json_build_object('id', CASE WHEN c.participant_a = $1 THEN c.participant_b ELSE c.participant_a END,
+          'name', COALESCE(u.name, 'Người dùng DNTU'), 'avatar', COALESCE(NULLIF(u.avatar_url, ''), u.avatar)) AS recipient,
+        (c.blocked_by_a OR c.blocked_by_b) AS blocked,
+        CASE WHEN c.participant_a = $1 THEN c.blocked_by_a ELSE c.blocked_by_b END AS blocked_by_me,
         (SELECT COUNT(*)::int FROM chat_messages m WHERE m.conversation_id = c.id AND m.sender_id <> $1 AND m.read_at IS NULL) AS unread_count,
         (SELECT row_to_json(last_message) FROM (SELECT ${messageColumns('lm')} FROM chat_messages lm WHERE lm.conversation_id = c.id ORDER BY lm.id DESC LIMIT 1) last_message) AS last_message
         FROM chat_conversations c JOIN items i ON i.id = c.item_id
@@ -114,7 +114,7 @@ export async function handlePostgresChats(request: Request, path: string, db: Po
     if (read && request.method === 'PUT') {
       const id = identifier(read[1]); const row = await assertParticipant(db, id, current.account.id); const body = await jsonObject(request);
       if (read[2] === 'read') { const updated = await db.query('UPDATE chat_messages SET read_at = NOW() WHERE conversation_id = $1 AND sender_id <> $2 AND read_at IS NULL', [id, current.account.id]); return success({ updated: updated.rowCount ?? 0 }); }
-      const value = body[read[2]] === true;
+      const value = (body[read[2]] ?? (read[2] === 'block' ? body.blocked : undefined)) === true;
       const suffix = row.participant_a === current.account.id ? '_by_a' : '_by_b';
       const columnPrefix = ({ block: 'blocked', pin: 'pinned', unread: 'manual_unread', archive: 'archived' } as Record<string, string>)[read[2]];
       const column = `${columnPrefix}${suffix}`;
