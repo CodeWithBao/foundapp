@@ -1,63 +1,68 @@
+import { lazy, Suspense } from 'react';
 import { Routes, Route } from 'react-router-dom';
 import { ProtectedRoute, RoleRoute } from './routes/guards';
 import { ROLES } from './constants';
 import { useSitePresence } from './hooks/useSitePresence';
+import SeoHead from './components/common/SeoHead';
 
 // Layouts
 import UserLayout from './components/layout/UserLayout';
-import StaffLayout from './components/layout/StaffLayout';
-import AdminLayout from './components/layout/AdminLayout';
 
 // Public Pages
 import HomePage from './pages/public/HomePage';
-import LoginPage from './pages/public/LoginPage';
-import AdminLoginPage from './pages/public/AdminLoginPage';
-import RegisterPage from './pages/public/RegisterPage';
-import ResetPasswordPage from './pages/public/ResetPasswordPage';
-import SearchPage from './pages/public/SearchPage';
-import ItemDetailPage from './pages/public/ItemDetailPage';
-import GuidePage from './pages/public/GuidePage';
-import CampusMapPage from './pages/public/CampusMapPage';
+const LoginPage = lazy(() => import('./pages/public/LoginPage'));
+const AdminLoginPage = lazy(() => import('./pages/public/AdminLoginPage'));
+const RegisterPage = lazy(() => import('./pages/public/RegisterPage'));
+const ResetPasswordPage = lazy(() => import('./pages/public/ResetPasswordPage'));
+const SearchPage = lazy(() => import('./pages/public/SearchPage'));
+const ItemDetailPage = lazy(() => import('./pages/public/ItemDetailPage'));
+const GuidePage = lazy(() => import('./pages/public/GuidePage'));
+const CampusMapPage = lazy(() => import('./pages/public/CampusMapPage'));
 
 // User Pages
-import ReportLostPage from './pages/user/ReportLostPage';
-import ReportFoundPage from './pages/user/ReportFoundPage';
-import ProfilePage from './pages/user/ProfilePage';
-import MyPostsPage from './pages/user/MyPostsPage';
-import MyClaimsPage from './pages/user/MyClaimsPage';
-import MatchesPage from './pages/user/MatchesPage';
-import NotificationsPage from './pages/user/NotificationsPage';
-import StudentCardPage from './pages/user/StudentCardPage';
-import MessagesPage from './pages/user/MessagesPage';
+const ReportLostPage = lazy(() => import('./pages/user/ReportLostPage'));
+const ReportFoundPage = lazy(() => import('./pages/user/ReportFoundPage'));
+const ProfilePage = lazy(() => import('./pages/user/ProfilePage'));
+const MyPostsPage = lazy(() => import('./pages/user/MyPostsPage'));
+const MyClaimsPage = lazy(() => import('./pages/user/MyClaimsPage'));
+const MatchesPage = lazy(() => import('./pages/user/MatchesPage'));
+const NotificationsPage = lazy(() => import('./pages/user/NotificationsPage'));
+const StudentCardPage = lazy(() => import('./pages/user/StudentCardPage'));
+const MessagesPage = lazy(() => import('./pages/user/MessagesPage'));
 
 // Staff Pages
-import StaffDashboard from './pages/staff/StaffDashboard';
-import StaffItems from './pages/staff/StaffItems';
-import StaffClaims from './pages/staff/StaffClaims';
-import StaffClaimDetail from './pages/staff/StaffClaimDetail';
-import StaffHandovers from './pages/staff/StaffHandovers';
-import StaffTickets from './pages/staff/StaffTickets';
+const StaffLayout = lazy(() => import('./components/layout/StaffLayout'));
+const StaffDashboard = lazy(() => import('./pages/staff/StaffDashboard'));
+const StaffItems = lazy(() => import('./pages/staff/StaffItems'));
+const StaffClaims = lazy(() => import('./pages/staff/StaffClaims'));
+const StaffClaimDetail = lazy(() => import('./pages/staff/StaffClaimDetail'));
+const StaffHandovers = lazy(() => import('./pages/staff/StaffHandovers'));
+const StaffTickets = lazy(() => import('./pages/staff/StaffTickets'));
 
 // Admin Pages
-import AdminDashboard from './pages/admin/AdminDashboard';
-import AdminUsers from './pages/admin/AdminUsers';
-import AdminCategories from './pages/admin/AdminCategories';
-import AdminLocations from './pages/admin/AdminLocations';
-import AdminPosts from './pages/admin/AdminPosts';
-import AdminClaims from './pages/admin/AdminClaims';
-import AdminAuditLogs from './pages/admin/AdminAuditLogs';
-import AdminStatistics from './pages/admin/AdminStatistics';
-import AdminReports from './pages/admin/AdminReports';
-import AdminSettings from './pages/admin/AdminSettings';
+const AdminLayout = lazy(() => import('./components/layout/AdminLayout'));
+const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
+const AdminUsers = lazy(() => import('./pages/admin/AdminUsers'));
+const AdminCategories = lazy(() => import('./pages/admin/AdminCategories'));
+const AdminLocations = lazy(() => import('./pages/admin/AdminLocations'));
+const AdminPosts = lazy(() => import('./pages/admin/AdminPosts'));
+const AdminClaims = lazy(() => import('./pages/admin/AdminClaims'));
+const AdminAuditLogs = lazy(() => import('./pages/admin/AdminAuditLogs'));
+const AdminStatistics = lazy(() => import('./pages/admin/AdminStatistics'));
+const AdminReports = lazy(() => import('./pages/admin/AdminReports'));
+const AdminSettings = lazy(() => import('./pages/admin/AdminSettings'));
 
 // Error Pages
-import ForbiddenPage from './pages/error/ForbiddenPage';
-import NotFoundPage from './pages/error/NotFoundPage';
+const ForbiddenPage = lazy(() => import('./pages/error/ForbiddenPage'));
+const NotFoundPage = lazy(() => import('./pages/error/NotFoundPage'));
 
 export default function App() {
   useSitePresence();
   return (
-    <Routes>
+    <>
+      <SeoHead />
+      <Suspense fallback={<div className="min-h-[40vh] flex items-center justify-center" role="status">Đang tải trang…</div>}>
+        <Routes>
       {/* Public Pages wrapped in UserLayout */}
           <Route element={<UserLayout />}>
             <Route path="/" element={<HomePage />} />
@@ -111,6 +116,8 @@ export default function App() {
       {/* Error Routes */}
       <Route path="/403" element={<ForbiddenPage />} />
       <Route path="*" element={<NotFoundPage />} />
-    </Routes>
+        </Routes>
+      </Suspense>
+    </>
   );
 }
