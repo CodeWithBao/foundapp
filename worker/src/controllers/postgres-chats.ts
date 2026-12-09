@@ -18,6 +18,8 @@ function messageDigest(body: Record<string, unknown>) {
   ]))).then(bytes => Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, '0')).join(''));
 }
 
+// Older PostgreSQL installations do not have users.last_active_at. The optional
+// JSON field returns NULL without failing the chat query or inventing presence.
 function messageColumns(alias = 'm') {
   return `${alias}.id, ${alias}.conversation_id, ${alias}.sender_id, ${alias}.client_message_id, ${alias}.reply_to_id,
     ${alias}.forward_source_id, ${alias}.recalled_at, ${alias}.text, ${alias}.image_url, ${alias}.read_at, ${alias}.created_at, ${alias}.updated_at`;
@@ -57,7 +59,7 @@ async function conversation(db: PostgresDatabase, id: number, userId: number, li
     json_build_object('id', CASE WHEN c.participant_a = $2 THEN c.participant_b ELSE c.participant_a END,
       'name', CASE WHEN u.deleted_at IS NULL THEN COALESCE(u.name, 'Người dùng DNTU') ELSE 'Tài khoản không còn khả dụng' END,
       'avatar', CASE WHEN u.deleted_at IS NULL THEN COALESCE(NULLIF(u.avatar_url, ''), u.avatar) ELSE NULL END,
-      'role', u.role, 'status', u.status, 'last_active_at', u.last_active_at,
+      'role', u.role, 'status', u.status, 'last_active_at', to_jsonb(u)->>'last_active_at',
       'available', (u.id IS NOT NULL AND u.deleted_at IS NULL AND u.status = 'ACTIVE')) AS recipient,
     (c.blocked_by_a OR c.blocked_by_b) AS blocked,
     CASE WHEN c.participant_a = $2 THEN c.blocked_by_a ELSE c.blocked_by_b END AS blocked_by_me,
@@ -106,7 +108,7 @@ export async function handlePostgresChats(request: Request, path: string, db: Po
         json_build_object('id', CASE WHEN c.participant_a = $1 THEN c.participant_b ELSE c.participant_a END,
           'name', CASE WHEN u.deleted_at IS NULL THEN COALESCE(u.name, 'Người dùng DNTU') ELSE 'Tài khoản không còn khả dụng' END,
           'avatar', CASE WHEN u.deleted_at IS NULL THEN COALESCE(NULLIF(u.avatar_url, ''), u.avatar) ELSE NULL END,
-          'role', u.role, 'status', u.status, 'last_active_at', u.last_active_at,
+          'role', u.role, 'status', u.status, 'last_active_at', to_jsonb(u)->>'last_active_at',
           'available', (u.id IS NOT NULL AND u.deleted_at IS NULL AND u.status = 'ACTIVE')) AS recipient,
         (c.blocked_by_a OR c.blocked_by_b) AS blocked,
         CASE WHEN c.participant_a = $1 THEN c.blocked_by_a ELSE c.blocked_by_b END AS blocked_by_me,
