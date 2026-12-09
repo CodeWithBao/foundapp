@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useSearchParams, useNavigate, useNavigationType } from 'react-router-dom';
+import { useSearchParams, useNavigate, useNavigationType, useLocation } from 'react-router-dom';
 import {
   Search, SlidersHorizontal, PackageSearch, LayoutGrid, List,
   RotateCcw, ChevronLeft, ChevronRight, X, Loader2
@@ -13,6 +13,7 @@ import CategoryIcon from '../../components/common/CategoryIcon';
 import EmptyState from '../../components/common/EmptyState';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import { useDebounce } from '../../hooks';
+import { scrollToPageAnchor } from '../../components/common/RouteScrollManager';
 
 const POPULAR_SEARCH_TAGS = [
   'iPhone', 'Ví', 'Thẻ sinh viên', 'AirPods', 'Balo', 'Chìa khóa', 'Laptop', 'Mũ bảo hiểm', 'Sổ tay'
@@ -32,14 +33,23 @@ const SIDEBAR_CATEGORIES = [
 ];
 
 export default function SearchPage() {
+  const location = useLocation();
+  const navType = useNavigationType();
+  const entryRef = useRef(location.key);
+  // External search navigation (including another query on /search) starts a
+  // new page; internal query synchronization via REPLACE keeps local state.
+  if (navType !== 'REPLACE') entryRef.current = location.key;
+  return <SearchResults key={entryRef.current} />;
+}
+
+function SearchResults() {
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const navType = useNavigationType();
 
   // Khôi phục snapshot khi quay lại từ nút Back / POP
-  const initialSnapshot = useMemo(() => {
-    return navType === 'POP' ? scrollRestorationService.getSnapshot('/search') : null;
-  }, [navType]);
+  const [initialSnapshot] = useState(() => navType === 'POP' ? scrollRestorationService.getSnapshot(location) : null);
   
   const [items, setItems] = useState([]);
   const [totalResults, setTotalResults] = useState(0);
@@ -55,12 +65,9 @@ export default function SearchPage() {
   const [showMobileFilters, setShowMobileFilters] = useState(false);
 
   const [filters, setFilters] = useState(() => {
-    if (initialSnapshot?.extra?.filters) {
-      return initialSnapshot.extra.filters;
-    }
     return {
       search: searchParams.get('q') || '',
-      type: searchParams.get('type') || 'all',
+      type: searchParams.get('type') || searchParams.get('status') || 'all',
       category: searchParams.get('category') || 'all',
       location: searchParams.get('location') || 'all',
       timeRange: searchParams.get('time') || 'all',
@@ -119,7 +126,8 @@ export default function SearchPage() {
     fetchItems();
   }, [fetchItems]);
 
-  // Sync to URL query parameters
+  // Avoid replacing the initial history entry while a POP restore is pending.
+  const syncedFiltersRef = useRef(null);
   useEffect(() => {
     const params = {};
     if (debouncedSearch) params.q = debouncedSearch;
@@ -129,52 +137,19 @@ export default function SearchPage() {
     if (filters.timeRange !== 'all') params.time = filters.timeRange;
     if (filters.sort !== 'newest') params.sort = filters.sort;
     if (page > 1) params.page = page.toString();
-    setSearchParams(params, { replace: true });
-  }, [debouncedSearch, filters.type, filters.category, filters.location, filters.timeRange, filters.sort, page, setSearchParams]);
-
-  // Ngăn reset trang về 1 khi trang vừa mount (giữ đúng trang phân trang khi quay lại)
-  const isFirstFilterRun = useRef(true);
-  useEffect(() => {
-    if (isFirstFilterRun.current) {
-      isFirstFilterRun.current = false;
-      return;
-    }
-    setPage(1);
-  }, [debouncedSearch, filters.type, filters.category, filters.location, filters.timeRange, filters.sort]);
-
-  const shouldRestoreRef = useRef(navType === 'POP');
-
-  useEffect(() => {
-    // Chỉ xét loại điều hướng lúc mount. Các lần đồng bộ query bằng REPLACE
-    // không được xóa snapshot đang chờ khôi phục sau nút Back.
-    if (!shouldRestoreRef.current) scrollRestorationService.clearSnapshot();
-  }, []);
-
-  // Yêu cầu 1, 2, 4: Sau khi dữ liệu tải xong, đưa bài vừa xem trở lại đúng vị trí trên màn hình
-  useEffect(() => {
-    if (!loading && shouldRestoreRef.current) {
-      const snapshot = scrollRestorationService.getSnapshot('/search');
-      if (snapshot) {
-        scrollRestorationService.restorePosition({
-          itemId: snapshot.itemId,
-          cardTop: snapshot.cardTop,
-          scrollY: snapshot.scrollY,
-          onComplete: () => {
-            scrollRestorationService.consumeSnapshot();
-            shouldRestoreRef.current = false;
-          }
-        });
-      } else {
-        shouldRestoreRef.current = false;
-      }
-    }
-  }, [loading]);
+    const signature = new URLSearchParams(params).toString();
+    if (syncedFiltersRef.current === null) { syncedFiltersRef.current = signature; return; }
+    if (syncedFiltersRef.current === signature) return;
+    syncedFiltersRef.current = signature;
+    if (signature !== searchParams.toString()) setSearchParams(params, { replace: true });
+  }, [debouncedSearch, filters.type, filters.category, filters.location, filters.timeRange, filters.sort, page, searchParams, setSearchParams]);
 
   // Lưu vị trí cuộn và ID bài viết trước khi mở trang chi tiết
   const handleItemClick = (item, e, navigationState = {}) => {
     const cardEl = document.getElementById(`item-card-${item.id}`) || e?.currentTarget;
     const cardTop = cardEl ? cardEl.getBoundingClientRect().top : null;
     scrollRestorationService.saveSnapshot({
+      key: location.key,
       path: '/search',
       fullPath: window.location.pathname + window.location.search,
       scrollY: window.scrollY || document.documentElement.scrollTop || 0,
@@ -190,6 +165,8 @@ export default function SearchPage() {
     navigate(`/items/${item.id}`, {
       state: {
         from: window.location.pathname + window.location.search,
+        returnPath: window.location.pathname + window.location.search,
+        returnIndex: window.history.state?.idx ?? 0,
         itemId: item.id,
         scrollY: window.scrollY || document.documentElement.scrollTop || 0,
         ...navigationState,
@@ -199,6 +176,7 @@ export default function SearchPage() {
 
   const updateFilter = (key, value) => {
     setFilters(prev => ({ ...prev, [key]: value }));
+    setPage(1);
   };
 
   const clearFilters = () => {
@@ -281,7 +259,7 @@ export default function SearchPage() {
   const paginatedItems = serverPaged ? filteredItems : filteredItems.slice((page - 1) * perPage, page * perPage);
 
   return (
-    <div className="min-h-screen bg-[#F8F6F3] pb-16 font-sans">
+    <div data-route-scroll-pending={loading ? "true" : undefined} className="min-h-screen bg-[#F8F6F3] pb-16 font-sans">
       {/* Hero Banner Area according to mockup 04_search.png */}
       <section className="relative overflow-hidden bg-[#3F0A0D] text-white border-b border-[#E8E2DD]">
         {/* Background photo of DNTU campus entrance & monument */}
@@ -527,7 +505,7 @@ export default function SearchPage() {
             {/* Header: Title, count, sorting & layout toggle */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-gray-200">
               <div>
-                <h2 className="text-xl font-bold text-gray-900 flex items-center gap-2">
+                <h2 id="search-results-heading" className="text-xl font-bold text-gray-900 flex items-center gap-2">
                   Kết quả tìm kiếm
                   {refreshing && <Loader2 className="h-4 w-4 animate-spin text-[#741216] motion-reduce:animate-none" aria-label="Đang cập nhật kết quả" />}
                 </h2>
@@ -623,7 +601,7 @@ export default function SearchPage() {
                     disabled={page <= 1}
                     onClick={() => {
                       setPage(p => Math.max(1, p - 1));
-                      window.scrollTo({ top: 400, behavior: 'smooth' });
+                      scrollToPageAnchor(document.getElementById('search-results-heading'));
                     }}
                     className="w-8 h-8 rounded-lg border border-gray-200 bg-white text-gray-600 flex items-center justify-center hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed text-sm"
                   >
@@ -638,7 +616,7 @@ export default function SearchPage() {
                         type="button"
                         onClick={() => {
                           setPage(p);
-                          window.scrollTo({ top: 400, behavior: 'smooth' });
+                          scrollToPageAnchor(document.getElementById('search-results-heading'));
                         }}
                         className={`w-8 h-8 rounded-lg text-xs font-semibold transition-colors ${
                           isActive
@@ -656,7 +634,7 @@ export default function SearchPage() {
                     disabled={page >= totalPages}
                     onClick={() => {
                       setPage(p => Math.min(totalPages, p + 1));
-                      window.scrollTo({ top: 400, behavior: 'smooth' });
+                      scrollToPageAnchor(document.getElementById('search-results-heading'));
                     }}
                     className="w-8 h-8 rounded-lg border border-gray-200 bg-white text-gray-600 flex items-center justify-center hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed text-sm"
                   >

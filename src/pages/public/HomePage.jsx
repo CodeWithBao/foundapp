@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
-import { Link, useNavigate, useNavigationType } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { Link, useNavigate, useNavigationType, useLocation } from 'react-router-dom';
 import {
   Search, Send, Package, Users, FileText, ShieldCheck, Heart,
   MapPin, ArrowRight, ChevronRight, CheckCircle2, AlertTriangle, HelpCircle, X
@@ -13,27 +13,12 @@ import LivePublicStatistics from '../../components/common/LivePublicStatistics';
 
 export default function HomePage() {
   const [items, setItems] = useState([]);
-  const [activeTab, setActiveTab] = useState('ALL');
+  const location = useLocation();
+  const navType = useNavigationType();
+  const [activeTab, setActiveTab] = useState(() => navType === 'POP' ? scrollRestorationService.getSnapshot(location)?.extra?.activeTab || 'ALL' : 'ALL');
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const navigate = useNavigate();
-  const navType = useNavigationType();
-  const shouldRestoreRef = useRef(false);
-
-  useEffect(() => {
-    if (navType === 'POP') {
-      const snap = scrollRestorationService.getSnapshot('/');
-      if (snap) {
-        shouldRestoreRef.current = true;
-        if (snap.extra?.activeTab) {
-          setActiveTab(snap.extra.activeTab);
-        }
-      }
-    } else {
-      scrollRestorationService.clearSnapshot();
-    }
-  }, [navType]);
-
   useEffect(() => {
     let active = true;
     itemService.getRecentItems(12).then(recent => {
@@ -46,25 +31,6 @@ export default function HomePage() {
     return () => { active = false; };
   }, []);
 
-  useEffect(() => {
-    if (!loading && shouldRestoreRef.current) {
-      const snap = scrollRestorationService.getSnapshot('/');
-      if (snap) {
-        scrollRestorationService.restorePosition({
-          itemId: snap.itemId,
-          cardTop: snap.cardTop,
-          scrollY: snap.scrollY,
-          onComplete: () => {
-            scrollRestorationService.consumeSnapshot();
-            shouldRestoreRef.current = false;
-          }
-        });
-      } else {
-        shouldRestoreRef.current = false;
-      }
-    }
-  }, [loading, items]);
-
   const handleSearch = (e) => {
     e.preventDefault();
     if (searchQuery.trim()) navigate(`/search?q=${encodeURIComponent(searchQuery)}`);
@@ -74,6 +40,7 @@ export default function HomePage() {
     const cardEl = document.getElementById(`item-card-${item.id}`) || e?.currentTarget;
     const cardTop = cardEl ? cardEl.getBoundingClientRect().top : null;
     scrollRestorationService.saveSnapshot({
+      key: location.key,
       path: '/',
       fullPath: '/',
       scrollY: window.scrollY || document.documentElement.scrollTop || 0,
@@ -88,6 +55,7 @@ export default function HomePage() {
       state: {
         from: 'home',
         returnPath: '/',
+        returnIndex: window.history.state?.idx ?? 0,
         itemId: item.id,
         ...navigationState,
       }
@@ -96,6 +64,7 @@ export default function HomePage() {
 
   const handleCampusClick = () => {
     scrollRestorationService.saveSnapshot({
+      key: location.key,
       path: '/',
       fullPath: '/',
       scrollY: window.scrollY || document.documentElement.scrollTop || 0,
@@ -121,7 +90,7 @@ export default function HomePage() {
   });
 
   return (
-    <div className="bg-[#F8F6F3] min-h-screen">
+    <div data-route-scroll-pending={loading ? "true" : undefined} className="bg-[#F8F6F3] min-h-screen">
       {/* Hero Section matching 01_home.png */}
       <section
         className="relative min-h-[520px] md:min-h-[580px] lg:min-h-[620px] flex items-center overflow-hidden"
