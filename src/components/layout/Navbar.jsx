@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { Bell, Menu, X, Search, User, Shield, FileText, CheckSquare, LogOut, CreditCard, Phone, Mail, Building2, ChevronDown, MessageCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import DNTULogo from '../common/DNTULogo';
@@ -22,6 +22,8 @@ export default function Navbar() {
   const [navSearch, setNavSearch] = useState('');
   const [navCategory, setNavCategory] = useState('all');
   const dropdownRef = useRef(null);
+  const location = useLocation();
+  useEffect(() => { setMobileMenuOpen(false); setUserDropdownOpen(false); }, [location.key]);
 
   const handleNavSearch = (e) => {
     e.preventDefault();
@@ -30,7 +32,7 @@ export default function Navbar() {
     if (navSearch.trim()) params.append('q', navSearch.trim());
     if (navCategory !== 'all') {
       if (navCategory === 'lost' || navCategory === 'found') {
-        params.append('status', navCategory.toUpperCase());
+        params.append('type', navCategory.toUpperCase());
       } else {
         params.append('category', navCategory);
       }

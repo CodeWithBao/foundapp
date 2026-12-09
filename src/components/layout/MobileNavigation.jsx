@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { Home, Search, Plus, Bell, User, AlertCircle, Package, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useRealtime } from '../../context/RealtimeContext';
@@ -9,6 +9,8 @@ export default function MobileNavigation() {
   const { unreadNotifications, unreadNotificationsLabel } = useRealtime();
   const navigate = useNavigate();
   const [showPostMenu, setShowPostMenu] = useState(false);
+  const location = useLocation();
+  useEffect(() => { setShowPostMenu(false); }, [location.key]);
 
   useEffect(() => {
     if (!showPostMenu) return;

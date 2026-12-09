@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useParams, useNavigate, Link, useLocation, useNavigationType } from 'react-router-dom';
+import { useParams, useNavigate, Link, useLocation } from 'react-router-dom';
 import {
   Home, ArrowLeft, MapPin, Calendar, Eye, Phone, Mail,
   Share2, ShieldAlert, ChevronRight,
@@ -22,15 +22,18 @@ import ItemGallery from '../../components/item/ItemGallery';
 import { formatDate, formatRelative, getItemOwnerId, isSameEntityId } from '../../utils';
 import { STORAGE_KEYS } from '../../constants';
 import storageService from '../../services/storageService';
-import scrollRestorationService from '../../services/scrollRestorationService';
+import scrollRestorationService, { backDestination, routePath } from '../../services/scrollRestorationService';
 import { toast } from 'sonner';
 import { getCampusLocationUrl, getCanonicalLocation } from '../../data/locations';
 
 export default function ItemDetailPage() {
   const { id } = useParams();
+  return <ItemDetail key={id} id={id} />;
+}
+
+function ItemDetail({ id }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const navType = useNavigationType();
   const { user, loading: authLoading } = useAuth();
   
   const [item, setItem] = useState(null);
@@ -57,47 +60,27 @@ export default function ItemDetailPage() {
   const [showFoundModal, setShowFoundModal] = useState(false);
   const [foundNote, setFoundNote] = useState('');
 
-  const loadItemData = useCallback(async () => {
+  useEffect(() => {
+    let active = true;
     setLoading(true);
-    setShowContact(false);
-    setFullContact(null);
-    setContactError('');
-    setContactLoading(false);
-    try {
-      const data = await itemService.getItemById(id);
+    itemService.getItemById(id).then(async data => {
+      if (!active) return;
       setItem(data);
-
-      // Load similar items in same category
-      const allItems = await itemService.getItems({ category: data.category });
-      const filtered = allItems.filter(i => i.id !== data.id).slice(0, 4);
-      setSimilarItems(filtered);
-    } catch (err) {
-      toast.error(err.message || 'Không thể tải thông tin vật phẩm');
-      navigate('/search');
-    } finally {
-      setLoading(false);
-    }
-  }, [id, navigate]);
-
-  useEffect(() => {
-    loadItemData();
-  }, [loadItemData, navType]);
-
-  useEffect(() => {
-    if (!loading && navType === 'POP') {
-      const snap = scrollRestorationService.getSnapshot(`/items/${id}`);
-      if (snap) {
-        scrollRestorationService.restorePosition({
-          itemId: snap.itemId,
-          cardTop: snap.cardTop,
-          scrollY: snap.scrollY,
-          onComplete: () => {
-            scrollRestorationService.consumeSnapshot();
-          }
-        });
+      try {
+        const allItems = await itemService.getItems({ category: data.category });
+        if (active) setSimilarItems(allItems.filter(i => String(i.id) !== String(data.id)).slice(0, 4));
+      } catch {
+        if (active) setSimilarItems([]);
       }
-    }
-  }, [loading, id, navType]);
+    }).catch(err => {
+      if (!active) return;
+      toast.error(err.message || 'Không thể tải thông tin vật phẩm');
+      navigate('/search', { replace: true });
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [id, navigate]);
 
   const getReporterInfo = () => {
     if (!item) return null;
@@ -186,18 +169,16 @@ export default function ItemDetailPage() {
   };
 
   const handleBack = () => {
-    if ((window.history.state && window.history.state.idx > 0) || window.history.length > 1) {
-      navigate(-1);
-    } else {
-      const snap = scrollRestorationService.getLastSnapshot();
-      navigate(location.state?.returnPath || snap?.fullPath || '/search');
-    }
+    const target = backDestination(location.state, window.history.state?.idx, routePath(location));
+    if (target.useHistory) navigate(-1);
+    else navigate(target.path, { replace: true });
   };
 
   const handleSimilarItemClick = (simItem, e) => {
     const cardEl = document.getElementById(`item-card-${simItem.id}`) || e?.currentTarget;
     const cardTop = cardEl ? cardEl.getBoundingClientRect().top : null;
     scrollRestorationService.saveSnapshot({
+      key: location.key,
       path: `/items/${id}`,
       fullPath: window.location.pathname + window.location.search,
       scrollY: window.scrollY || document.documentElement.scrollTop || 0,
@@ -207,7 +188,8 @@ export default function ItemDetailPage() {
     navigate(`/items/${simItem.id}`, {
       state: {
         from: 'detail',
-        returnPath: `/items/${id}`,
+        returnPath: routePath(location),
+        returnIndex: window.history.state?.idx ?? 0,
         itemId: simItem.id,
       }
     });
@@ -289,7 +271,7 @@ export default function ItemDetailPage() {
 
   if (loading) {
     return (
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 bg-[#F8F6F3] min-h-screen">
+      <div data-route-scroll-pending="true" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 bg-[#F8F6F3] min-h-screen">
         <LoadingSkeleton type="detail" count={4} />
       </div>
     );

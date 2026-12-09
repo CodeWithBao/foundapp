@@ -1,145 +1,77 @@
-/**
- * Service quản lý lưu trữ và khôi phục vị trí cuộn trang danh sách bài đăng (HomePage, SearchPage, DetailPage).
- * Hỗ trợ khôi phục đúng bài viết vừa mở, bộ lọc, trang phân trang, và tương thích cả nút Back trình duyệt lẫn nút Quay lại web.
- */
+const MAX_ENTRIES = 80;
+const MAX_AGE = 60 * 60 * 1000;
 
-const SNAPSHOT_KEY = 'unifind_scroll_snapshot';
-const SNAPSHOT_MAX_AGE_MS = 60 * 60 * 1000; // 60 phút
+export function routePath(location) {
+  return (location.pathname || '/') + (location.search || '');
+}
 
-export const scrollRestorationService = {
-  /**
-   * Lưu snapshot vị trí cuộn và thông tin bài viết được mở
-   */
-  saveSnapshot({ path, fullPath, scrollY, itemId, cardTop, extra = {} }) {
-    try {
-      const snapshot = {
-        path: path || window.location.pathname,
-        fullPath: fullPath || (window.location.pathname + window.location.search),
-        scrollY: typeof scrollY === 'number' ? scrollY : (window.scrollY || document.documentElement.scrollTop || 0),
-        itemId: itemId ? String(itemId) : null,
-        cardTop: typeof cardTop === 'number' ? cardTop : null,
-        extra,
-        timestamp: Date.now(),
-        consumed: false,
-      };
-      sessionStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snapshot));
-    } catch (e) {
-      console.warn('Không thể lưu scroll snapshot:', e);
-    }
-  },
+export function safeReturnPath(value) {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || /[\\\\\u0000-\u0020]/.test(value)) return '/search';
+  try {
+    const url = new URL(value, 'https://unifind.invalid');
+    if (url.origin !== 'https://unifind.invalid') return '/search';
+    if (url.pathname !== '/' && url.pathname !== '/search' && !/^\/items\/\d+$/.test(url.pathname)) return '/search';
+    return url.pathname + url.search;
+  } catch { return '/search'; }
+}
 
-  /**
-   * Lấy snapshot hợp lệ gần nhất (chưa bị tiêu thụ và chưa quá hạn)
-   */
-  getSnapshot(targetPath) {
-    try {
-      const raw = sessionStorage.getItem(SNAPSHOT_KEY);
-      if (!raw) return null;
-      const snapshot = JSON.parse(raw);
-      if (!snapshot || snapshot.consumed) return null;
-      if (Date.now() - snapshot.timestamp > SNAPSHOT_MAX_AGE_MS) {
-        sessionStorage.removeItem(SNAPSHOT_KEY);
-        return null;
-      }
-      if (targetPath && snapshot.path !== targetPath) {
-        return null;
-      }
-      return snapshot;
-    } catch {
-      return null;
-    }
-  },
+export function backDestination(state, currentIndex, currentPath) {
+  const requested = state?.returnPath;
+  const path = safeReturnPath(requested);
+  const valid = typeof requested === 'string' && path === requested && path !== currentPath;
+  return {
+    path: valid ? path : '/search',
+    useHistory: valid && Number.isInteger(state?.returnIndex) && Number.isInteger(currentIndex) && state.returnIndex >= 0 && currentIndex === state.returnIndex + 1,
+  };
+}
 
-  /**
-   * Lấy snapshot gần nhất mà không cần kiểm tra consumed (dùng cho nút Back tìm đường dẫn trước)
-   */
-  getLastSnapshot() {
-    try {
-      const raw = sessionStorage.getItem(SNAPSHOT_KEY);
-      if (!raw) return null;
-      return JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  },
+export function scrollAction(previous, next, navigationType) {
+  if (next.hash && (navigationType !== 'REPLACE' || previous?.hash !== next.hash || routePath(previous || {}) !== routePath(next))) return 'hash';
+  if (navigationType === 'POP') return 'restore';
+  if (navigationType === 'REPLACE' && previous?.pathname === next.pathname) return 'preserve';
+  return 'top';
+}
 
-  /**
-   * Đánh dấu snapshot đã được khôi phục xong để không áp dụng lại khi người dùng lướt tiếp
-   */
-  consumeSnapshot() {
-    try {
-      const raw = sessionStorage.getItem(SNAPSHOT_KEY);
-      if (raw) {
-        const snapshot = JSON.parse(raw);
-        snapshot.consumed = true;
-        sessionStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snapshot));
-      }
-    } catch {
-      // ignore
-    }
-  },
+export function restorationTop({ scrollY, cardTop, rectTop, currentY, maxY, expectsCard }) {
+  if (expectsCard && !Number.isFinite(rectTop)) return null;
+  const target = Number.isFinite(rectTop)
+    ? currentY + rectTop - (Number.isFinite(cardTop) ? cardTop : 100)
+    : scrollY;
+  if (!Number.isFinite(target)) return 0;
+  // Never clamp an obsolete offset to the footer of a much shorter page.
+  if (target > maxY + 24) return null;
+  return Math.max(0, Math.min(target, maxY));
+}
 
-  /**
-   * Xóa snapshot khi người dùng chủ động điều hướng sang mục mới
-   */
-  clearSnapshot() {
-    try {
-      sessionStorage.removeItem(SNAPSHOT_KEY);
-    } catch {
-      // ignore
-    }
-  },
-
-  /**
-   * Khôi phục vị trí bài viết trên màn hình
-   * 1. Tìm element thẻ bài viết theo itemId.
-   * 2. Nếu tìm thấy: tính toán khôi phục đúng vị trí hiển thị viewport trước đó (cardTop) hoặc căn giữa, và tạo hiệu ứng nhận diện.
-   * 3. Nếu không tìm thấy (bài bị xóa / danh sách thay đổi): khôi phục về scrollY gần nhất.
-   */
-  restorePosition({ itemId, cardTop, scrollY, maxAttempts = 6, onComplete }) {
-    let attempts = 0;
-    let frame;
-
-    const tryScroll = () => {
-      attempts++;
-      const el = itemId ? document.getElementById(`item-card-${itemId}`) : null;
-
-      if (el) {
-        if (typeof cardTop === 'number') {
-          const rect = el.getBoundingClientRect();
-          const currentY = window.scrollY || document.documentElement.scrollTop || 0;
-          const targetY = currentY + (rect.top - cardTop);
-          window.scrollTo({ top: Math.max(0, targetY), behavior: 'auto' });
-        } else {
-          el.scrollIntoView({ block: 'center', behavior: 'auto' });
-        }
-
-        // Tạo hiệu ứng nhận diện nhẹ nhàng (highlight ring) cho bài vừa xem
-        el.classList.add('ring-2', 'ring-[#741216]', 'ring-offset-2', 'shadow-md', 'transition-all', 'duration-500');
-        setTimeout(() => {
-          el.classList.remove('ring-2', 'ring-[#741216]', 'ring-offset-2', 'shadow-md');
-        }, 1800);
-
-        onComplete?.();
-        return;
-      }
-
-      if (attempts >= maxAttempts) {
-        // Fallback vị trí cuộn gần nhất nếu không tìm thấy element cụ thể
-        if (typeof scrollY === 'number') {
-          window.scrollTo({ top: Math.max(0, scrollY), behavior: 'auto' });
-        }
-        onComplete?.();
-        return;
-      }
-
-      // Chờ đúng chu kỳ render tiếp theo, không dùng độ trễ thời gian tùy ý.
-      frame = requestAnimationFrame(tryScroll);
-    };
-
-    frame = requestAnimationFrame(tryScroll);
-    return () => cancelAnimationFrame(frame);
+export function createScrollStore(now = Date.now) {
+  const entries = new Map();
+  const positions = new Map();
+  function boundedSet(map, key, value) {
+    map.delete(key);
+    map.set(key, value);
+    while (map.size > MAX_ENTRIES) map.delete(map.keys().next().value);
   }
-};
+  return {
+    saveSnapshot({ key, path, fullPath, scrollY, itemId, cardTop, extra = {} }) {
+      if (!key || !path || !fullPath) return;
+      boundedSet(entries, key, { path, fullPath, scrollY, itemId: itemId == null ? null : String(itemId), cardTop, extra, timestamp: now() });
+    },
+    getSnapshot(location) {
+      const snapshot = entries.get(location?.key);
+      if (!snapshot || snapshot.fullPath !== routePath(location) || now() - snapshot.timestamp > MAX_AGE) return null;
+      return snapshot;
+    },
+    savePosition(location, top) {
+      if (location?.key && Number.isFinite(top)) boundedSet(positions, location.key, { path: routePath(location), top });
+    },
+    getPosition(location) {
+      const value = positions.get(location?.key);
+      return value?.path === routePath(location) ? value.top : 0;
+    },
+  };
+}
 
+// In-memory per-history-entry state: a fresh tab or reload never inherits an old
+// sessionStorage snapshot from a different visit to the same route.
+const scrollRestorationService = createScrollStore();
 export default scrollRestorationService;
