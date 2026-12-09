@@ -15,6 +15,7 @@ import AvatarCropModal from '../../components/common/AvatarCropModal';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import authService from '../../services/authService';
 import notificationService from '../../services/notificationService';
+import { countUnreadNotifications } from '../../utils/notificationCounts';
 import { toast } from 'sonner';
 
 export default function ProfilePage() {
@@ -508,9 +509,11 @@ export default function ProfilePage() {
                     <Bell className="w-4 h-4 text-stone-500" />
                     <span>Thông báo</span>
                   </div>
-                  <span className="w-5 h-5 rounded-full bg-[#981B1E] text-white text-[11px] font-bold flex items-center justify-center">
-                    3
-                  </span>
+                  {countUnreadNotifications(notifications) > 0 && (
+                    <span className="w-5 h-5 rounded-full bg-[#981B1E] text-white text-[11px] font-bold flex items-center justify-center">
+                      {countUnreadNotifications(notifications)}
+                    </span>
+                  )}
                 </Link>
 
                 <button
