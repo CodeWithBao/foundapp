@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowDown, ArrowLeft, Check, CheckCheck, Image as ImageIcon, Loader2, MessageCircle, Search, Send, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, Ban, CalendarDays, Check, CheckCheck, ExternalLink, Image as ImageIcon, Loader2, MessageCircle, MoreVertical, Search, Send, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../../context/AuthContext';
 import chatService from '../../services/chatService';
 import Avatar from '../../components/common/Avatar';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import { useRealtime } from '../../context/RealtimeContext';
+import { formatDateTime } from '../../utils';
 
 const POLL_INTERVAL = 5000;
 const MAX_CHAT_IMAGE_BYTES = 1.25 * 1024 * 1024;
@@ -64,6 +65,25 @@ function conversationTime(value) {
   return new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit' }).format(date);
 }
 
+function recipientActivity(recipient, connectionState) {
+  if (connectionState === 'reconnecting') return { text: 'Mất kết nối · đang thử lại…', online: false };
+  if (recipient?.available === false) return { text: 'Tài khoản không còn khả dụng', online: false };
+  const timestamp = new Date(recipient?.lastActiveAt || '').getTime();
+  if (!Number.isFinite(timestamp)) return { text: '', online: false };
+  return {
+    text: recipient.online ? 'Đang hoạt động' : `Hoạt động gần nhất lúc ${formatDateTime(recipient.lastActiveAt)}`,
+    online: recipient.online,
+  };
+}
+
+const ITEM_AVAILABILITY = {
+  AVAILABLE: { label: 'Đang hiển thị', className: 'border-emerald-200 bg-emerald-50 text-emerald-700' },
+  HIDDEN: { label: 'Bài đã ẩn', className: 'border-amber-200 bg-amber-50 text-amber-700' },
+  DELETED: { label: 'Bài đã xóa', className: 'border-red-200 bg-red-50 text-red-700' },
+  RETURNED: { label: 'Đã hoàn trả', className: 'border-blue-200 bg-blue-50 text-blue-700' },
+  CLOSED: { label: 'Đã đóng', className: 'border-gray-200 bg-gray-100 text-gray-700' },
+};
+
 export default function MessagesPage() {
   const { user } = useAuth();
   const { conversations: realtimeConversations } = useRealtime();
@@ -79,7 +99,9 @@ export default function MessagesPage() {
   const [listError, setListError] = useState('');
   const [connectionState, setConnectionState] = useState('connected');
   const [showNewMessages, setShowNewMessages] = useState(false);
+  const [showActions, setShowActions] = useState(false);
   const fileInputRef = useRef(null);
+  const actionsRef = useRef(null);
   const messagesEndRef = useRef(null);
   const messagesViewportRef = useRef(null);
   const nearBottomRef = useRef(true);
@@ -171,11 +193,28 @@ export default function MessagesPage() {
     setActiveError('');
     setInputText('');
     setSelectedImage(null);
+    setShowActions(false);
     previousMessageIdsRef.current = new Set();
     nearBottomRef.current = true;
     setShowNewMessages(false);
     refreshActive();
   }, [refreshActive]);
+
+  useEffect(() => {
+    if (!showActions) return undefined;
+    const closeActions = event => {
+      if (!actionsRef.current?.contains(event.target)) setShowActions(false);
+    };
+    const closeOnEscape = event => {
+      if (event.key === 'Escape') setShowActions(false);
+    };
+    document.addEventListener('mousedown', closeActions);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('mousedown', closeActions);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [showActions]);
 
   useEffect(() => {
     const timer = window.setInterval(async () => {
@@ -335,7 +374,33 @@ export default function MessagesPage() {
     deliverMessage({ ...message, deliveryStatus: 'sending', deliveryError: '' });
   };
 
-  const isReadOnly = activeConversation?.itemStatus === 'RETURNED' || activeConversation?.itemStatus === 'CLOSED';
+  const handleToggleBlock = async () => {
+    if (!activeConversation?.id) return;
+    const nextBlocked = !activeConversation.blockedByMe;
+    setShowActions(false);
+    try {
+      await chatService.setBlocked(activeConversation.id, nextBlocked);
+      setActiveConversation(previous => previous ? {
+        ...previous,
+        blocked: nextBlocked || (previous.blocked && !previous.blockedByMe),
+        blockedByMe: nextBlocked,
+      } : previous);
+      setConversations(previous => previous.map(conversation =>
+        String(conversation.id) === String(activeConversation.id)
+          ? { ...conversation, blocked: nextBlocked || (conversation.blocked && !conversation.blockedByMe), blockedByMe: nextBlocked }
+          : conversation));
+      toast.success(nextBlocked ? 'Đã chặn người dùng.' : 'Đã bỏ chặn người dùng.');
+    } catch (err) {
+      toast.error(err.message || 'Không thể cập nhật trạng thái chặn.');
+    }
+  };
+
+  const isReadOnly = Boolean(activeConversation?.readOnly)
+    || activeConversation?.itemStatus === 'RETURNED'
+    || activeConversation?.itemStatus === 'CLOSED';
+  const activity = recipientActivity(activeConversation?.recipient, connectionState);
+  const itemAvailability = ITEM_AVAILABILITY[activeConversation?.itemAvailability] || ITEM_AVAILABILITY.AVAILABLE;
+  const canViewItem = activeConversation?.itemAvailability === 'AVAILABLE';
 
   return (
     <div className="messages-page h-full min-h-0 overflow-hidden bg-[#F8F6F3] py-3 sm:py-4">
@@ -409,18 +474,61 @@ export default function MessagesPage() {
               </div>
             ) : (
               <>
-                <header className="chat-header px-3 sm:px-5 py-2.5 sm:py-3 bg-white border-b border-[#E5DED8] flex items-center gap-2 sm:gap-3 shrink-0">
-                  <button type="button" onClick={closeMobileConversation} className="md:hidden w-11 h-11 -ml-2 shrink-0 rounded-lg hover:bg-gray-100 flex items-center justify-center" aria-label="Về danh sách trò chuyện">
-                    <ArrowLeft className="w-5 h-5" />
-                  </button>
-                  <Avatar name={activeConversation.recipient?.name} src={activeConversation.recipient?.avatar} size="md" />
-                  <div className="min-w-0 flex-1">
-                    <h2 className="font-bold text-sm sm:text-base text-gray-900 truncate">{activeConversation.recipient?.name || 'Người dùng DNTU'}</h2>
-                    <p className="text-xs text-gray-500 truncate">
-                      {connectionState === 'reconnecting' ? 'Mất kết nối · đang thử lại…' : `Về: ${activeConversation.itemTitle}`}
-                    </p>
+                <header className="chat-header shrink-0 border-b border-[#E5DED8] bg-white">
+                  <div className="flex min-w-0 items-center gap-2 px-2.5 py-2 sm:gap-3 sm:px-5 sm:py-2.5">
+                    <button type="button" onClick={closeMobileConversation} className="md:hidden w-11 h-11 -ml-2 shrink-0 rounded-lg hover:bg-gray-100 flex items-center justify-center" aria-label="Về danh sách trò chuyện">
+                      <ArrowLeft className="w-5 h-5" />
+                    </button>
+                    <div className="relative shrink-0">
+                      <Avatar name={activeConversation.recipient?.name} src={activeConversation.recipient?.avatar} size="md" />
+                      {activity.online && <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-emerald-500" aria-label="Đang hoạt động" />}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h2 className="truncate text-sm font-bold text-gray-900 sm:text-base">{activeConversation.recipient?.name || 'Người dùng DNTU'}</h2>
+                      {activity.text && <p className={`truncate text-[11px] sm:text-xs ${activity.online ? 'text-emerald-700' : 'text-gray-500'}`}>{activity.text}</p>}
+                    </div>
+                    <div className="relative shrink-0" ref={actionsRef}>
+                      <button type="button" onClick={() => setShowActions(value => !value)} className="flex h-11 w-11 items-center justify-center rounded-xl text-gray-500 hover:bg-gray-100 hover:text-gray-800" aria-label="Mở menu thao tác" aria-expanded={showActions}>
+                        <MoreVertical className="h-5 w-5" />
+                      </button>
+                      {showActions && (
+                        <div className="absolute right-0 top-full z-30 mt-1 w-52 overflow-hidden rounded-xl border border-gray-200 bg-white py-1.5 text-sm shadow-xl">
+                          {canViewItem && (
+                            <Link to={`/items/${activeConversation.itemId}`} onClick={() => setShowActions(false)} className="flex min-h-10 items-center gap-2 px-3 py-2 text-gray-700 hover:bg-gray-50">
+                              <ExternalLink className="h-4 w-4" /> Xem bài đăng
+                            </Link>
+                          )}
+                          <button type="button" onClick={handleToggleBlock} className="flex min-h-10 w-full items-center gap-2 px-3 py-2 text-left text-red-700 hover:bg-red-50">
+                            <Ban className="h-4 w-4" /> {activeConversation.blockedByMe ? 'Bỏ chặn người dùng' : 'Chặn người dùng'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  <Link to={`/items/${activeConversation.itemId}`} className="hidden min-[390px]:inline text-xs font-semibold text-[#8F1822] hover:underline shrink-0">Xem bài</Link>
+
+                  <div className="flex min-w-0 items-center gap-2.5 border-t border-[#EEE9E4] bg-[#FAF8F5] px-3 py-2 sm:gap-3 sm:px-5 sm:py-2.5">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-gray-200 bg-white sm:h-12 sm:w-12">
+                      {activeConversation.itemImage ? (
+                        <img src={activeConversation.itemImage} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        <ImageIcon className="h-5 w-5 text-gray-400" aria-hidden="true" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words text-xs font-bold leading-snug text-gray-900 sm:text-sm [overflow-wrap:anywhere]">{activeConversation.itemTitle}</p>
+                      <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-gray-500 sm:text-[11px]">
+                        <span className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${itemAvailability.className}`}>{itemAvailability.label}</span>
+                        {activeConversation.itemCreatedAt && (
+                          <span className="inline-flex items-center gap-1 whitespace-nowrap"><CalendarDays className="h-3 w-3" /> Đăng {formatDateTime(activeConversation.itemCreatedAt)}</span>
+                        )}
+                      </div>
+                    </div>
+                    {canViewItem ? (
+                      <Link to={`/items/${activeConversation.itemId}`} className="inline-flex min-h-10 shrink-0 items-center rounded-lg border border-[#8F1822]/20 bg-white px-2.5 text-[11px] font-semibold text-[#8F1822] hover:bg-red-50 sm:px-3 sm:text-xs">Xem bài</Link>
+                    ) : (
+                      <span className="hidden shrink-0 text-[11px] font-medium text-gray-400 min-[390px]:inline">Không khả dụng</span>
+                    )}
+                  </div>
                 </header>
 
                 <div className="chat-security-warning shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-[11px] text-amber-900">
@@ -475,7 +583,11 @@ export default function MessagesPage() {
                 <footer className="chat-composer shrink-0 border-t border-[#E5DED8] bg-white px-2.5 pb-2.5 pt-2 sm:p-3">
                   {isReadOnly || activeConversation.blocked ? (
                     <div className="rounded-xl bg-gray-100 p-3 text-center text-xs font-medium text-gray-500">
-                      {activeConversation.blocked ? 'Cuộc trò chuyện đang bị chặn.' : 'Vật phẩm đã đóng hoặc trao trả; cuộc trò chuyện ở chế độ chỉ đọc.'}
+                      {activeConversation.blocked
+                        ? 'Cuộc trò chuyện đang bị chặn.'
+                        : activeConversation.recipient?.available === false
+                          ? 'Tài khoản người nhận không còn khả dụng; lịch sử trò chuyện được giữ ở chế độ chỉ đọc.'
+                          : `${itemAvailability.label}; lịch sử trò chuyện được giữ ở chế độ chỉ đọc.`}
                     </div>
                   ) : (
                     <>
@@ -497,7 +609,7 @@ export default function MessagesPage() {
                             }
                           }}
                           rows={1}
-                          maxLength={2000}
+                          maxLength={5000}
                           className="min-w-0 min-h-11 max-h-28 flex-1 resize-none rounded-xl border border-gray-200 bg-gray-50 px-3 sm:px-3.5 py-3 text-sm outline-none focus:border-[#8F1822] focus:ring-2 focus:ring-[#8F1822]/10"
                           placeholder="Nhập tin nhắn..."
                           aria-label="Nội dung tin nhắn. Nhấn Enter để gửi, Shift và Enter để xuống dòng"

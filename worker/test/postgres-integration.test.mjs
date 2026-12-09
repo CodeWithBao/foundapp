@@ -5,6 +5,7 @@ import { withPostgres } from '../src/repositories/postgres.ts';
 import { handlePostgresAdmin } from '../src/controllers/postgres-admin.ts';
 import { handlePostgresItems } from '../src/controllers/postgres-items.ts';
 import { handlePostgresChats } from '../src/controllers/postgres-chats.ts';
+import { handlePostgresNotifications } from '../src/controllers/postgres-notifications.ts';
 import { issuePostgresToken } from '../src/services/postgres-auth.ts';
 
 const connectionString = process.env.POSTGRES_TEST_URL;
@@ -126,25 +127,41 @@ test('real PostgreSQL admin aggregates and paginated users isolate roles, hidden
 test('chat controller opens and sends real PostgreSQL messages for both participants', {skip}, async () => {
   const env={JWT_SECRET:'synthetic-chat-integration-secret'};
   await withPostgres({connectionString}, async db => {
-    await db.query("CREATE TEMP TABLE users (id BIGINT PRIMARY KEY,name TEXT,email TEXT,password_hash TEXT,role TEXT,phone TEXT,student_id TEXT,avatar TEXT,avatar_url TEXT,google_sub TEXT,auth_provider TEXT,status TEXT,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),deleted_at TIMESTAMPTZ,auth_revoked_at BIGINT DEFAULT 0)");
-    await db.query("CREATE TEMP TABLE items (id BIGINT PRIMARY KEY,user_id BIGINT,title TEXT,type TEXT,status TEXT,is_hidden BOOLEAN DEFAULT FALSE,deleted_at TIMESTAMPTZ)");
+    await db.query("CREATE TEMP TABLE users (id BIGINT PRIMARY KEY,name TEXT,email TEXT,password_hash TEXT,role TEXT,phone TEXT,student_id TEXT,avatar TEXT,avatar_url TEXT,google_sub TEXT,auth_provider TEXT,status TEXT,last_active_at TIMESTAMPTZ,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),deleted_at TIMESTAMPTZ,auth_revoked_at BIGINT DEFAULT 0)");
+    await db.query("CREATE TEMP TABLE items (id BIGINT PRIMARY KEY,user_id BIGINT,title TEXT,type TEXT,status TEXT,is_hidden BOOLEAN DEFAULT FALSE,created_at TIMESTAMPTZ DEFAULT NOW(),deleted_at TIMESTAMPTZ)");
+    await db.query("CREATE TEMP TABLE item_images (id BIGSERIAL PRIMARY KEY,item_id BIGINT,image_url TEXT,is_primary BOOLEAN DEFAULT FALSE,sort_order INTEGER DEFAULT 0)");
+    await db.query("CREATE TEMP TABLE claims (id BIGINT PRIMARY KEY,item_id BIGINT,claimant_id BIGINT,deleted_at TIMESTAMPTZ)");
     await db.query("CREATE TEMP TABLE chat_conversations (id BIGSERIAL PRIMARY KEY,item_id BIGINT,participant_a BIGINT,participant_b BIGINT,blocked_by_a BOOLEAN DEFAULT FALSE,blocked_by_b BOOLEAN DEFAULT FALSE,archived_by_a BOOLEAN DEFAULT FALSE,archived_by_b BOOLEAN DEFAULT FALSE,pinned_by_a BOOLEAN DEFAULT FALSE,pinned_by_b BOOLEAN DEFAULT FALSE,manual_unread_by_a BOOLEAN DEFAULT FALSE,manual_unread_by_b BOOLEAN DEFAULT FALSE,deleted_by_a_at TIMESTAMPTZ,deleted_by_b_at TIMESTAMPTZ,last_message_at TIMESTAMPTZ,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),UNIQUE(item_id,participant_a,participant_b))");
     await db.query("CREATE TEMP TABLE chat_messages (id BIGSERIAL PRIMARY KEY,conversation_id BIGINT,sender_id BIGINT,client_message_id TEXT,request_digest TEXT,reply_to_id BIGINT,forward_source_id BIGINT,recalled_at TIMESTAMPTZ,text TEXT,image_url TEXT,read_at TIMESTAMPTZ,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW())");
-    await db.query("CREATE TEMP TABLE notifications (user_id BIGINT,title TEXT,message TEXT,type TEXT,related_id BIGINT)");
-    await db.query("INSERT INTO users (id,name,email,role,status,auth_provider) VALUES (1,'User A','a@example.test','USER','ACTIVE','LOCAL'),(2,'User B','b@example.test','USER','ACTIVE','LOCAL'),(3,'User C','c@example.test','USER','ACTIVE','LOCAL')");
-    await db.query("INSERT INTO items (id,user_id,title,type,status) VALUES (7,2,'Mouse','FOUND','FOUND')");
+    await db.query("CREATE TEMP TABLE notifications (id BIGSERIAL PRIMARY KEY,user_id BIGINT,title TEXT,message TEXT,type TEXT,related_id BIGINT,is_read BOOLEAN DEFAULT FALSE,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW())");
+    await db.query("INSERT INTO users (id,name,email,role,status,auth_provider,last_active_at,avatar_url) VALUES (1,'User A','a@example.test','USER','ACTIVE','LOCAL',NOW(),'/a.png'),(2,'User B','b@example.test','USER','ACTIVE','LOCAL',NOW(),'/b.png'),(3,'User C','c@example.test','USER','ACTIVE','LOCAL',NOW(),'/c.png')");
+    await db.query("INSERT INTO items (id,user_id,title,type,status,created_at) VALUES (7,2,'Mouse','FOUND','FOUND',NOW() - INTERVAL '1 day')");
+    await db.query("INSERT INTO item_images (item_id,image_url,is_primary,sort_order) VALUES (7,'/mouse.png',TRUE,0)");
     const accounts=(await db.query('SELECT * FROM users ORDER BY id')).rows;
     const tokens=await Promise.all(accounts.map(account=>issuePostgresToken(account,env)));
     const call=(path,user=0,method='GET',body)=>handlePostgresChats(new Request('https://example.test'+path,{method,headers:{authorization:'Bearer '+tokens[user],'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})}),path.split('?')[0],db,env);
+    const notifyCall=(path,user=0,method='GET')=>handlePostgresNotifications(new Request('https://example.test'+path,{method,headers:{authorization:'Bearer '+tokens[user],'content-type':'application/json'}}),path,db,env);
     const created=await call('/api/v1/chats',0,'POST',{item_id:7,recipient_id:2});
     assert.equal(created.status,200);
     const conv=(await created.json()).data;
     assert.equal(conv.recipient.name,'User B');
+    assert.equal(conv.recipient.avatar,'/b.png');
+    assert.equal(conv.recipient.available,true);
+    assert.ok(conv.recipient.last_active_at);
+    assert.equal(conv.item_image,'/mouse.png');
+    assert.equal(conv.item_availability,'AVAILABLE');
+    assert.equal(conv.read_only,false);
     const path='/api/v1/chats/'+conv.id;
     const body={text:'Chào bạn\nCòn đồ không?',client_message_id:'test-message-a'};
     const sent=await call(path+'/messages',0,'POST',body);
     assert.equal(sent.status,201);
     const first=(await sent.json()).data;
+    const recipientNotifications=(await (await notifyCall('/api/v1/notifications',1)).json()).data;
+    assert.equal(recipientNotifications[0].type,'CHAT_MESSAGE');
+    assert.equal(recipientNotifications[0].related_id,conv.id);
+    assert.equal(recipientNotifications[0].target_type,'CONVERSATION');
+    assert.equal(recipientNotifications[0].target_id,conv.id);
+    assert.equal(recipientNotifications[0].target_available,true);
     const retry=await call(path+'/messages',0,'POST',body);
     assert.equal((await retry.json()).data.id,first.id);
     const detail=await call(path,1);
@@ -160,6 +177,7 @@ test('chat controller opens and sends real PostgreSQL messages for both particip
     assert.equal((await call(path+'/messages',2,'POST',{text:'not allowed'})).status,404);
     assert.equal((await call(path+'/read',1,'PUT',{})).status,200);
     assert.ok((await (await call(path,0)).json()).data.messages[0].read_at);
+    assert.equal((await db.query('SELECT is_read FROM notifications WHERE user_id=2 ORDER BY id LIMIT 1')).rows[0].is_read,true);
     assert.equal((await call(path+'/messages',1,'POST',{text:'Còn nhé',client_message_id:'test-message-b'})).status,201);
     assert.equal((await (await call(path,0)).json()).data.messages.length,2);
     const privateImage='data:image/png;base64,iVBORw0KGgo=';
@@ -168,7 +186,29 @@ test('chat controller opens and sends real PostgreSQL messages for both particip
     assert.equal((await call(path+'/messages',0,'POST',{image_url:'https://tracker.example/image.png',client_message_id:'external-image'})).status,415);
     assert.equal((await call(path+'/messages',0,'POST',{image_url:'data:image/png;base64,ZmFrZQ==',client_message_id:'spoofed-image'})).status,415);
     assert.equal((await db.query('SELECT COUNT(*)::int AS count FROM notifications')).rows[0].count,3);
+    await db.query("INSERT INTO claims (id,item_id,claimant_id) VALUES (9,7,1)");
+    await db.query("INSERT INTO notifications (user_id,title,message,type,related_id) VALUES (2,'Claim','Created','claim_created',9),(1,'Claim','Updated','CLAIM_UPDATED',9),(1,'Handover','Done','handover_completed',9)");
+    const ownerClaimNotification=(await (await notifyCall('/api/v1/notifications',1)).json()).data.find(row=>row.type==='CLAIM_CREATED');
+    assert.equal(ownerClaimNotification.related_id,9);
+    assert.equal(ownerClaimNotification.target_type,'ITEM');
+    assert.equal(ownerClaimNotification.target_id,7);
+    const claimantNotifications=(await (await notifyCall('/api/v1/notifications',0)).json()).data;
+    assert.deepEqual(claimantNotifications.filter(row=>row.type!=='CHAT_MESSAGE').map(row=>[row.type,row.target_type,row.target_id]),[
+      ['HANDOVER_COMPLETED','CLAIM',9],
+      ['CLAIM_UPDATED','CLAIM',9],
+    ]);
     assert.equal((await call(path+'/block',1,'PUT',{block:true})).status,200);
     assert.equal((await call(path+'/messages',0,'POST',{text:'blocked'})).status,409);
+    assert.equal((await call(path+'/block',1,'PUT',{block:false})).status,200);
+    await db.query('UPDATE items SET is_hidden=TRUE WHERE id=7');
+    const hiddenConversation=(await (await call(path,1)).json()).data;
+    assert.equal(hiddenConversation.item_availability,'HIDDEN');
+    assert.equal(hiddenConversation.read_only,true);
+    assert.equal(hiddenConversation.messages.length,3);
+    assert.equal((await call(path+'/messages',0,'POST',{text:'hidden item'})).status,409);
+    await db.query('UPDATE items SET is_hidden=FALSE,deleted_at=NOW() WHERE id=7');
+    const deletedConversation=(await (await call(path,1)).json()).data;
+    assert.equal(deletedConversation.item_availability,'DELETED');
+    assert.equal(deletedConversation.read_only,true);
   });
 });

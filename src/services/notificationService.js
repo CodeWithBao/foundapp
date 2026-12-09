@@ -8,10 +8,20 @@ const notifyDataChanged = () => {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('unifind:data-changed'));
 };
 
+const notifyReadOptimistically = (id = null, type = null) => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('unifind:notification-read', { detail: { id, type } }));
+  }
+};
+
 export const normalizeNotification = notification => ({
   ...notification,
+  type: String(notification.type ?? '').trim().toUpperCase(),
   userId: notification.userId ?? notification.user_id,
   relatedId: notification.relatedId ?? notification.related_id,
+  targetType: notification.targetType ?? notification.target_type ?? null,
+  targetId: notification.targetId ?? notification.target_id ?? null,
+  targetAvailable: notification.targetAvailable ?? notification.target_available ?? true,
   read: notification.read ?? notification.is_read ?? false,
   createdAt: notification.createdAt || notification.created_at,
 });
@@ -45,7 +55,8 @@ const notificationService = {
     );
   },
 
-  async markAsRead(notifId) {
+  async markAsRead(notifId, type = null) {
+    notifyReadOptimistically(notifId, type);
     const result = await withFallback(
       async () => {
         return await apiClient.put(`/notifications/${notifId}/read`, {});
@@ -65,6 +76,7 @@ const notificationService = {
   },
 
   async markAllAsRead(userId) {
+    notifyReadOptimistically();
     const result = await withFallback(
       async () => {
         return await apiClient.put('/notifications/read-all', {});

@@ -31,5 +31,7 @@ test('notification listing resolves current and legacy chat links only through r
   assert.match(query, /c\.id = n\.related_id/);
   assert.match(query, /c\.item_id = n\.related_id/);
   assert.match(query, /c\.participant_a = \$1 OR c\.participant_b = \$1/);
-  assert.deepEqual(values, [account.id]);
+  assert.match(query, /c\.deleted_by_a_at IS NULL/);
+  assert.match(query, /target_type/);
+  assert.deepEqual(values, [account.id, account.role]);
 });

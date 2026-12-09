@@ -50,14 +50,23 @@ async function conversation(db: PostgresDatabase, id: number, userId: number, li
   const result = await db.query(`SELECT c.id, c.item_id, c.participant_a, c.participant_b, c.blocked_by_a, c.blocked_by_b,
     c.archived_by_a, c.archived_by_b, c.pinned_by_a, c.pinned_by_b, c.manual_unread_by_a, c.manual_unread_by_b,
     c.last_message_at, c.created_at, c.updated_at, i.title AS item_title, i.status AS item_status, i.type AS item_type,
+    i.created_at AS item_created_at, i.is_hidden AS item_hidden, (i.deleted_at IS NOT NULL) AS item_deleted,
+    (SELECT im.image_url FROM item_images im WHERE im.item_id = i.id ORDER BY im.is_primary DESC, im.sort_order, im.id LIMIT 1) AS item_image,
+    CASE WHEN i.deleted_at IS NOT NULL THEN 'DELETED' WHEN i.is_hidden THEN 'HIDDEN'
+      WHEN i.status = 'RETURNED' THEN 'RETURNED' WHEN i.status = 'CLOSED' THEN 'CLOSED' ELSE 'AVAILABLE' END AS item_availability,
     json_build_object('id', CASE WHEN c.participant_a = $2 THEN c.participant_b ELSE c.participant_a END,
-      'name', COALESCE(u.name, 'Người dùng DNTU'), 'avatar', COALESCE(NULLIF(u.avatar_url, ''), u.avatar)) AS recipient,
+      'name', CASE WHEN u.deleted_at IS NULL THEN COALESCE(u.name, 'Người dùng DNTU') ELSE 'Tài khoản không còn khả dụng' END,
+      'avatar', CASE WHEN u.deleted_at IS NULL THEN COALESCE(NULLIF(u.avatar_url, ''), u.avatar) ELSE NULL END,
+      'role', u.role, 'status', u.status, 'last_active_at', u.last_active_at,
+      'available', (u.id IS NOT NULL AND u.deleted_at IS NULL AND u.status = 'ACTIVE')) AS recipient,
     (c.blocked_by_a OR c.blocked_by_b) AS blocked,
     CASE WHEN c.participant_a = $2 THEN c.blocked_by_a ELSE c.blocked_by_b END AS blocked_by_me,
+    (i.deleted_at IS NOT NULL OR i.is_hidden OR i.status IN ('RETURNED', 'CLOSED') OR u.id IS NULL OR u.deleted_at IS NOT NULL OR u.status <> 'ACTIVE') AS read_only,
     (SELECT COUNT(*)::int FROM chat_messages m WHERE m.conversation_id=c.id AND m.sender_id<>$2 AND m.read_at IS NULL) AS unread_count
     FROM chat_conversations c JOIN items i ON i.id = c.item_id
-    LEFT JOIN users u ON u.id = CASE WHEN c.participant_a = $2 THEN c.participant_b ELSE c.participant_a END AND u.deleted_at IS NULL
-    WHERE c.id = $1 AND (c.participant_a = $2 OR c.participant_b = $2)`, [id, userId]);
+    LEFT JOIN users u ON u.id = CASE WHEN c.participant_a = $2 THEN c.participant_b ELSE c.participant_a END
+    WHERE c.id = $1 AND (c.participant_a = $2 OR c.participant_b = $2)
+      AND CASE WHEN c.participant_a = $2 THEN c.deleted_by_a_at IS NULL ELSE c.deleted_by_b_at IS NULL END`, [id, userId]);
   const row = result.rows[0] as Record<string, any> | undefined;
   if (!row) throw new HttpError(404, 'CONVERSATION_NOT_FOUND', 'Cuộc trò chuyện không tồn tại.');
   const values: unknown[] = [id, limit];
@@ -68,7 +77,9 @@ async function conversation(db: PostgresDatabase, id: number, userId: number, li
 }
 
 async function assertParticipant(db: PostgresDatabase, id: number, userId: number) {
-  const result = await db.query<{ id: number; participant_a: number; participant_b: number; blocked_by_a: boolean; blocked_by_b: boolean }>('SELECT id, participant_a, participant_b, blocked_by_a, blocked_by_b FROM chat_conversations WHERE id = $1 AND (participant_a = $2 OR participant_b = $2)', [id, userId]);
+  const result = await db.query<{ id: number; participant_a: number; participant_b: number; blocked_by_a: boolean; blocked_by_b: boolean }>(`SELECT id, participant_a, participant_b, blocked_by_a, blocked_by_b FROM chat_conversations
+    WHERE id = $1 AND (participant_a = $2 OR participant_b = $2)
+      AND CASE WHEN participant_a = $2 THEN deleted_by_a_at IS NULL ELSE deleted_by_b_at IS NULL END`, [id, userId]);
   if (!result.rows[0]) throw new HttpError(404, 'CONVERSATION_NOT_FOUND', 'Cuộc trò chuyện không tồn tại.');
   return result.rows[0];
 }
@@ -88,14 +99,22 @@ export async function handlePostgresChats(request: Request, path: string, db: Po
         CASE WHEN c.participant_a = $1 THEN c.pinned_by_a ELSE c.pinned_by_b END AS pinned,
         CASE WHEN c.participant_a = $1 THEN c.manual_unread_by_a ELSE c.manual_unread_by_b END AS manual_unread,
         c.last_message_at, c.created_at, c.updated_at, i.title AS item_title, i.status AS item_status, i.type AS item_type,
+        i.created_at AS item_created_at, i.is_hidden AS item_hidden, (i.deleted_at IS NOT NULL) AS item_deleted,
+        (SELECT im.image_url FROM item_images im WHERE im.item_id = i.id ORDER BY im.is_primary DESC, im.sort_order, im.id LIMIT 1) AS item_image,
+        CASE WHEN i.deleted_at IS NOT NULL THEN 'DELETED' WHEN i.is_hidden THEN 'HIDDEN'
+          WHEN i.status = 'RETURNED' THEN 'RETURNED' WHEN i.status = 'CLOSED' THEN 'CLOSED' ELSE 'AVAILABLE' END AS item_availability,
         json_build_object('id', CASE WHEN c.participant_a = $1 THEN c.participant_b ELSE c.participant_a END,
-          'name', COALESCE(u.name, 'Người dùng DNTU'), 'avatar', COALESCE(NULLIF(u.avatar_url, ''), u.avatar)) AS recipient,
+          'name', CASE WHEN u.deleted_at IS NULL THEN COALESCE(u.name, 'Người dùng DNTU') ELSE 'Tài khoản không còn khả dụng' END,
+          'avatar', CASE WHEN u.deleted_at IS NULL THEN COALESCE(NULLIF(u.avatar_url, ''), u.avatar) ELSE NULL END,
+          'role', u.role, 'status', u.status, 'last_active_at', u.last_active_at,
+          'available', (u.id IS NOT NULL AND u.deleted_at IS NULL AND u.status = 'ACTIVE')) AS recipient,
         (c.blocked_by_a OR c.blocked_by_b) AS blocked,
         CASE WHEN c.participant_a = $1 THEN c.blocked_by_a ELSE c.blocked_by_b END AS blocked_by_me,
+        (i.deleted_at IS NOT NULL OR i.is_hidden OR i.status IN ('RETURNED', 'CLOSED') OR u.id IS NULL OR u.deleted_at IS NOT NULL OR u.status <> 'ACTIVE') AS read_only,
         (SELECT COUNT(*)::int FROM chat_messages m WHERE m.conversation_id = c.id AND m.sender_id <> $1 AND m.read_at IS NULL) AS unread_count,
         (SELECT row_to_json(last_message) FROM (SELECT ${messageColumns('lm')} FROM chat_messages lm WHERE lm.conversation_id = c.id ORDER BY lm.id DESC LIMIT 1) last_message) AS last_message
         FROM chat_conversations c JOIN items i ON i.id = c.item_id
-        LEFT JOIN users u ON u.id = CASE WHEN c.participant_a = $1 THEN c.participant_b ELSE c.participant_a END AND u.deleted_at IS NULL
+        LEFT JOIN users u ON u.id = CASE WHEN c.participant_a = $1 THEN c.participant_b ELSE c.participant_a END
         WHERE (c.participant_a = $1 OR c.participant_b = $1)
           AND (CASE WHEN c.participant_a = $1 THEN c.deleted_by_a_at IS NULL ELSE c.deleted_by_b_at IS NULL END)
           AND (CASE WHEN c.participant_a = $1 THEN c.archived_by_a ELSE c.archived_by_b END) = $4
@@ -115,7 +134,11 @@ export async function handlePostgresChats(request: Request, path: string, db: Po
       const recipient = await db.query('SELECT id FROM users WHERE id = $1 AND status = \'ACTIVE\' AND deleted_at IS NULL', [recipientId]);
       if (!recipient.rows[0]) throw new HttpError(404, 'USER_NOT_FOUND', 'Người nhận không tồn tại.');
       const a = Math.min(current.account.id, recipientId); const b = Math.max(current.account.id, recipientId);
-      const result = await db.query<{ id: number }>(`INSERT INTO chat_conversations (item_id, participant_a, participant_b, created_at, updated_at) VALUES ($1, $2, $3, NOW(), NOW()) ON CONFLICT (item_id, participant_a, participant_b) DO UPDATE SET updated_at = chat_conversations.updated_at RETURNING id`, [itemId, a, b]);
+      const result = await db.query<{ id: number }>(`INSERT INTO chat_conversations (item_id, participant_a, participant_b, created_at, updated_at) VALUES ($1, $2, $3, NOW(), NOW())
+        ON CONFLICT (item_id, participant_a, participant_b) DO UPDATE SET
+          deleted_by_a_at = CASE WHEN chat_conversations.participant_a = $4 THEN NULL ELSE chat_conversations.deleted_by_a_at END,
+          deleted_by_b_at = CASE WHEN chat_conversations.participant_b = $4 THEN NULL ELSE chat_conversations.deleted_by_b_at END
+        RETURNING id`, [itemId, a, b, current.account.id]);
       return success(await conversation(db, result.rows[0].id, current.account.id));
     }
     const detail = new RegExp(`^${base}/(\\d+)$`).exec(path);
@@ -138,7 +161,20 @@ export async function handlePostgresChats(request: Request, path: string, db: Po
     const read = new RegExp(`^${base}/(\\d+)/(read|pin|unread|block|archive)$`).exec(path);
     if (read && request.method === 'PUT') {
       const id = identifier(read[1]); const row = await assertParticipant(db, id, current.account.id); const body = await jsonObject(request);
-      if (read[2] === 'read') { const updated = await db.query('UPDATE chat_messages SET read_at = NOW() WHERE conversation_id = $1 AND sender_id <> $2 AND read_at IS NULL', [id, current.account.id]); return success({ updated: updated.rowCount ?? 0 }); }
+      if (read[2] === 'read') {
+        const updated = await db.transaction(async tx => {
+          const messages = await tx.query('UPDATE chat_messages SET read_at = NOW() WHERE conversation_id = $1 AND sender_id <> $2 AND read_at IS NULL', [id, current.account.id]);
+          await tx.query(`UPDATE notifications n SET is_read = TRUE, updated_at = NOW()
+            WHERE n.user_id = $2 AND n.is_read = FALSE AND UPPER(TRIM(COALESCE(n.type, ''))) = 'CHAT_MESSAGE'
+              AND ((n.type <> LOWER(n.type) AND n.related_id = $1)
+                OR (n.type = LOWER(n.type)
+                  AND n.related_id = (SELECT item_id FROM chat_conversations WHERE id = $1)
+                  AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.conversation_id = $1 AND m.sender_id <> $2
+                    AND m.created_at BETWEEN n.created_at - INTERVAL '10 minutes' AND n.created_at + INTERVAL '10 minutes')))`, [id, current.account.id]);
+          return messages.rowCount ?? 0;
+        });
+        return success({ updated });
+      }
       const value = (body[read[2]] ?? (read[2] === 'block' ? body.blocked : undefined)) === true;
       const suffix = row.participant_a === current.account.id ? '_by_a' : '_by_b';
       const columnPrefix = ({ block: 'blocked', pin: 'pinned', unread: 'manual_unread', archive: 'archived' } as Record<string, string>)[read[2]];
@@ -178,10 +214,17 @@ async function sendMessage(db: PostgresDatabase, conversationId: number, senderI
   if (!text && !image && !source) throw new HttpError(400, 'INVALID_REQUEST', 'Tin nhắn phải có nội dung hoặc ảnh.');
   const digest = await messageDigest(body);
   return db.transaction(async tx => {
-    const c = await tx.query<{ participant_a: number; participant_b: number; blocked_by_a: boolean; blocked_by_b: boolean; item_status: string | null }>('SELECT c.participant_a, c.participant_b, c.blocked_by_a, c.blocked_by_b, i.status AS item_status FROM chat_conversations c LEFT JOIN items i ON i.id = c.item_id WHERE c.id = $1 FOR UPDATE OF c', [conversationId]);
+    const c = await tx.query<{ participant_a: number; participant_b: number; blocked_by_a: boolean; blocked_by_b: boolean; item_status: string | null; item_hidden: boolean | null; item_deleted_at: string | null; recipient_status: string | null; recipient_deleted_at: string | null }>(`SELECT c.participant_a, c.participant_b, c.blocked_by_a, c.blocked_by_b,
+      i.status AS item_status, i.is_hidden AS item_hidden, i.deleted_at AS item_deleted_at,
+      recipient.status AS recipient_status, recipient.deleted_at AS recipient_deleted_at
+      FROM chat_conversations c
+      LEFT JOIN items i ON i.id = c.item_id
+      LEFT JOIN users recipient ON recipient.id = CASE WHEN c.participant_a = $2 THEN c.participant_b ELSE c.participant_a END
+      WHERE c.id = $1 FOR UPDATE OF c`, [conversationId, senderId]);
     const row = c.rows[0]; if (!row || (row.participant_a !== senderId && row.participant_b !== senderId)) throw new HttpError(404, 'CONVERSATION_NOT_FOUND', 'Cuộc trò chuyện không tồn tại.');
     if (row.blocked_by_a || row.blocked_by_b) throw new HttpError(409, 'CONVERSATION_BLOCKED', 'Cuộc trò chuyện đã bị chặn.');
-    if (row.item_status === 'RETURNED' || row.item_status === 'CLOSED' || row.item_status === null) throw new HttpError(409, 'CHAT_READ_ONLY', 'Vật phẩm đã được bàn giao hoặc đóng, cuộc trò chuyện chỉ có thể xem.');
+    if (row.item_status === 'RETURNED' || row.item_status === 'CLOSED' || row.item_status === null || row.item_hidden || row.item_deleted_at) throw new HttpError(409, 'CHAT_READ_ONLY', 'Bài đăng không còn khả dụng, cuộc trò chuyện chỉ có thể xem.');
+    if (row.recipient_status !== 'ACTIVE' || row.recipient_deleted_at) throw new HttpError(409, 'CHAT_READ_ONLY', 'Tài khoản người nhận không còn khả dụng, cuộc trò chuyện chỉ có thể xem.');
     if (clientId) { const previous = await tx.query<{ request_digest: string; id: number }>('SELECT request_digest, id FROM chat_messages WHERE conversation_id = $1 AND sender_id = $2 AND client_message_id = $3', [conversationId, senderId, clientId]); if (previous.rows[0]) { if (previous.rows[0].request_digest && previous.rows[0].request_digest !== digest) throw new HttpError(409, 'IDEMPOTENCY_CONFLICT', 'Mã tin nhắn đã được dùng cho nội dung khác.'); return tx.query(`SELECT ${messageColumns()} FROM chat_messages m WHERE m.id = $1`, [previous.rows[0].id]).then(result => result.rows[0]); } }
     if (replyTo) {
       const reply = await tx.query('SELECT id FROM chat_messages WHERE id = $1 AND conversation_id = $2 AND recalled_at IS NULL', [replyTo, conversationId]);

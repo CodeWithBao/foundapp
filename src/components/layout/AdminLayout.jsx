@@ -200,19 +200,14 @@ export default function AdminLayout() {
     };
   }, []);
 
-  const handleNotificationClick = async (notif) => {
+  const handleNotificationClick = (notif) => {
     setNotifDropdownOpen(false);
-    try {
-      if (!notif.read) {
-        await notificationService.markAsRead(notif.id);
-        setNotifications((prev) =>
-          prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
-        );
-      }
-      const destination = notificationDestination(notif, 'ADMIN');
-      if (destination) navigate(destination);
-    } catch (err) {
-      console.error(err);
+    const destination = notificationDestination(notif, 'ADMIN');
+    if (destination) navigate(destination);
+    if (!notif.read) {
+      setNotifications(previous => previous.map(notification =>
+        notification.id === notif.id ? { ...notification, read: true } : notification));
+      notificationService.markAsRead(notif.id, notif.type).catch(err => console.error(err));
     }
   };
 

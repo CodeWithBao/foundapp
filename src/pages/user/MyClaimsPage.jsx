@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { Package, CheckCircle2, XCircle, MapPin, Check, ExternalLink } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Package, XCircle, MapPin, Check, ExternalLink } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import claimService from '../../services/claimService';
 import EmptyState from '../../components/common/EmptyState';
@@ -21,13 +21,26 @@ const TIMELINE_STEPS = [
 
 export default function MyClaimsPage() {
   const { user } = useAuth();
+  const [searchParams] = useSearchParams();
   const [claims, setClaims] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('all');
+  const highlightedClaimId = searchParams.get('claim');
 
   useEffect(() => {
     if (user?.id) loadClaims();
   }, [user?.id]);
+
+  useEffect(() => {
+    if (loading || !highlightedClaimId) return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      setActiveTab('all');
+      window.requestAnimationFrame(() => {
+        document.getElementById(`claim-${highlightedClaimId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [highlightedClaimId, loading]);
 
   const loadClaims = async () => {
     setLoading(true);
@@ -99,7 +112,7 @@ export default function MyClaimsPage() {
             const isReadyForHandover = claim.status === 'READY_FOR_HANDOVER' || claim.status === 'APPROVED';
             
             return (
-              <div key={claim.id} className="surface hover:shadow-card-hover transition-all duration-200 overflow-hidden">
+              <div id={`claim-${claim.id}`} key={claim.id} className={`surface overflow-hidden transition-all duration-200 hover:shadow-card-hover ${String(claim.id) === highlightedClaimId ? 'ring-2 ring-[#AD222B] ring-offset-2' : ''}`}>
                 {/* Card Header */}
                 <div className="p-5 border-b border-[#E0E2E6] bg-[#FAF8F2]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex items-center gap-4 min-w-0">

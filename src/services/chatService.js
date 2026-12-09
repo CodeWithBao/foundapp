@@ -1,7 +1,6 @@
 import apiClient, { withFallback } from './apiClient';
 import { STORAGE_KEYS } from '../constants';
 import storageService from './storageService';
-import notificationService from './notificationService';
 import { isSameEntityId } from '../utils';
 
 const delay = (ms = 120) => new Promise(resolve => setTimeout(resolve, ms));
@@ -28,14 +27,31 @@ function normalizeConversation(conversation = {}) {
   const messages = Array.isArray(conversation.messages)
     ? conversation.messages.map(normalizeMessage)
     : [];
+  const lastActiveAt = conversation.recipient?.lastActiveAt ?? conversation.recipient?.last_active_at ?? null;
+  const lastActiveTime = new Date(lastActiveAt || '').getTime();
+  const recipient = conversation.recipient ? {
+    ...conversation.recipient,
+    avatar: conversation.recipient.avatar ?? conversation.recipient.avatar_url ?? null,
+    lastActiveAt,
+    online: conversation.recipient.available !== false
+      && Number.isFinite(lastActiveTime)
+      && Date.now() - lastActiveTime <= 5 * 60 * 1000,
+    available: conversation.recipient.available !== false,
+  } : null;
   return {
     ...conversation,
+    recipient,
     itemId: conversation.itemId ?? conversation.item_id,
     itemTitle: conversation.itemTitle ?? conversation.item_title ?? 'Vật phẩm',
     itemImage: conversation.itemImage ?? conversation.item_image ?? null,
     itemType: conversation.itemType ?? conversation.item_type,
     itemStatus: conversation.itemStatus ?? conversation.item_status,
+    itemCreatedAt: conversation.itemCreatedAt ?? conversation.item_created_at,
+    itemHidden: conversation.itemHidden ?? conversation.item_hidden ?? false,
+    itemDeleted: conversation.itemDeleted ?? conversation.item_deleted ?? false,
+    itemAvailability: conversation.itemAvailability ?? conversation.item_availability ?? 'AVAILABLE',
     itemLocation: conversation.itemLocation ?? conversation.item_location ?? '',
+    readOnly: conversation.readOnly ?? conversation.read_only ?? false,
     blockedByMe: conversation.blockedByMe ?? conversation.blocked_by_me ?? false,
     unreadCount: conversation.unreadCount ?? conversation.unread_count ?? 0,
     lastMessageAt: conversation.lastMessageAt ?? conversation.last_message_at ?? conversation.updated_at,
@@ -175,7 +191,7 @@ export const chatService = {
         localChat.saveChats(chats);
       },
     );
-    if (result?.updated === undefined || result.updated > 0) notifyDataChanged();
+    notifyDataChanged();
     return result;
   },
 

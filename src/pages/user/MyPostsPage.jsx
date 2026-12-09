@@ -33,6 +33,7 @@ export default function MyPostsPage() {
   const [deleteError, setDeleteError] = useState('');
   const [closeError, setCloseError] = useState('');
   const [activeTab, setActiveTab] = useState(() => location.state?.createdItemType === 'FOUND' ? 'FOUND' : 'LOST');
+  const highlightedItemId = searchParams.get('item');
 
   const [categories, setCategories] = useState([]);
   const [locations, setLocations] = useState([]);
@@ -128,6 +129,19 @@ export default function MyPostsPage() {
     handleOpenEdit(targetItem);
   }, [items, loading, searchParams]);
 
+  useEffect(() => {
+    if (loading || !highlightedItemId) return undefined;
+    const targetItem = items.find(item => isSameEntityId(item.id, highlightedItemId));
+    if (!targetItem) return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      setActiveTab(targetItem.type);
+      window.requestAnimationFrame(() => {
+        document.getElementById(`item-${highlightedItemId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [highlightedItemId, items, loading]);
+
   const handleSaveEdit = async (e) => {
     e.preventDefault();
     if (!editForm.title.trim()) {
@@ -195,7 +209,7 @@ export default function MyPostsPage() {
             const isClosed = ['RETURNED', 'CLOSED'].includes(item.status);
 
             return (
-              <article key={item.id} className="surface min-w-0 p-4 transition-all duration-200 hover:shadow-card-hover sm:p-5">
+              <article id={`item-${item.id}`} key={item.id} className={`surface min-w-0 p-4 transition-all duration-200 hover:shadow-card-hover sm:p-5 ${String(item.id) === highlightedItemId ? 'ring-2 ring-[#AD222B] ring-offset-2' : ''}`}>
                 <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-[5rem_minmax(0,1fr)] lg:grid-cols-[5rem_minmax(0,1fr)_auto] lg:items-center">
                   <img
                     src={item.images?.[0] || 'https://placehold.co/640x400/png?text=Item'}
