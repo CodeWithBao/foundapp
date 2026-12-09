@@ -127,27 +127,31 @@ test('real PostgreSQL admin aggregates and paginated users isolate roles, hidden
 test('chat controller opens and sends real PostgreSQL messages for both participants', {skip}, async () => {
   const env={JWT_SECRET:'synthetic-chat-integration-secret'};
   await withPostgres({connectionString}, async db => {
-    await db.query("CREATE TEMP TABLE users (id BIGINT PRIMARY KEY,name TEXT,email TEXT,password_hash TEXT,role TEXT,phone TEXT,student_id TEXT,avatar TEXT,avatar_url TEXT,google_sub TEXT,auth_provider TEXT,status TEXT,last_active_at TIMESTAMPTZ,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),deleted_at TIMESTAMPTZ,auth_revoked_at BIGINT DEFAULT 0)");
+    await db.query("CREATE TEMP TABLE users (id BIGINT PRIMARY KEY,name TEXT,email TEXT,password_hash TEXT,role TEXT,phone TEXT,student_id TEXT,avatar TEXT,avatar_url TEXT,google_sub TEXT,auth_provider TEXT,status TEXT,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),deleted_at TIMESTAMPTZ,auth_revoked_at BIGINT DEFAULT 0)");
     await db.query("CREATE TEMP TABLE items (id BIGINT PRIMARY KEY,user_id BIGINT,title TEXT,type TEXT,status TEXT,is_hidden BOOLEAN DEFAULT FALSE,created_at TIMESTAMPTZ DEFAULT NOW(),deleted_at TIMESTAMPTZ)");
     await db.query("CREATE TEMP TABLE item_images (id BIGSERIAL PRIMARY KEY,item_id BIGINT,image_url TEXT,is_primary BOOLEAN DEFAULT FALSE,sort_order INTEGER DEFAULT 0)");
     await db.query("CREATE TEMP TABLE claims (id BIGINT PRIMARY KEY,item_id BIGINT,claimant_id BIGINT,deleted_at TIMESTAMPTZ)");
     await db.query("CREATE TEMP TABLE chat_conversations (id BIGSERIAL PRIMARY KEY,item_id BIGINT,participant_a BIGINT,participant_b BIGINT,blocked_by_a BOOLEAN DEFAULT FALSE,blocked_by_b BOOLEAN DEFAULT FALSE,archived_by_a BOOLEAN DEFAULT FALSE,archived_by_b BOOLEAN DEFAULT FALSE,pinned_by_a BOOLEAN DEFAULT FALSE,pinned_by_b BOOLEAN DEFAULT FALSE,manual_unread_by_a BOOLEAN DEFAULT FALSE,manual_unread_by_b BOOLEAN DEFAULT FALSE,deleted_by_a_at TIMESTAMPTZ,deleted_by_b_at TIMESTAMPTZ,last_message_at TIMESTAMPTZ,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),UNIQUE(item_id,participant_a,participant_b))");
     await db.query("CREATE TEMP TABLE chat_messages (id BIGSERIAL PRIMARY KEY,conversation_id BIGINT,sender_id BIGINT,client_message_id TEXT,request_digest TEXT,reply_to_id BIGINT,forward_source_id BIGINT,recalled_at TIMESTAMPTZ,text TEXT,image_url TEXT,read_at TIMESTAMPTZ,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW())");
     await db.query("CREATE TEMP TABLE notifications (id BIGSERIAL PRIMARY KEY,user_id BIGINT,title TEXT,message TEXT,type TEXT,related_id BIGINT,is_read BOOLEAN DEFAULT FALSE,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW())");
-    await db.query("INSERT INTO users (id,name,email,role,status,auth_provider,last_active_at,avatar_url) VALUES (1,'User A','a@example.test','USER','ACTIVE','LOCAL',NOW(),'/a.png'),(2,'User B','b@example.test','USER','ACTIVE','LOCAL',NOW(),'/b.png'),(3,'User C','c@example.test','USER','ACTIVE','LOCAL',NOW(),'/c.png')");
+    await db.query("INSERT INTO users (id,name,email,role,status,auth_provider,avatar_url) VALUES (1,'User A','a@example.test','USER','ACTIVE','LOCAL','/a.png'),(2,'User B','b@example.test','USER','ACTIVE','LOCAL','/b.png'),(3,'User C','c@example.test','USER','ACTIVE','LOCAL','/c.png')");
     await db.query("INSERT INTO items (id,user_id,title,type,status,created_at) VALUES (7,2,'Mouse','FOUND','FOUND',NOW() - INTERVAL '1 day')");
     await db.query("INSERT INTO item_images (item_id,image_url,is_primary,sort_order) VALUES (7,'/mouse.png',TRUE,0)");
     const accounts=(await db.query('SELECT * FROM users ORDER BY id')).rows;
     const tokens=await Promise.all(accounts.map(account=>issuePostgresToken(account,env)));
     const call=(path,user=0,method='GET',body)=>handlePostgresChats(new Request('https://example.test'+path,{method,headers:{authorization:'Bearer '+tokens[user],'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})}),path.split('?')[0],db,env);
     const notifyCall=(path,user=0,method='GET')=>handlePostgresNotifications(new Request('https://example.test'+path,{method,headers:{authorization:'Bearer '+tokens[user],'content-type':'application/json'}}),path,db,env);
+    // Match the original Go/PostgreSQL users schema (no last_active_at column).
+    const emptyList=await call('/api/v1/chats',0);
+    assert.equal(emptyList.status,200);
+    assert.deepEqual((await emptyList.json()).data,[]);
     const created=await call('/api/v1/chats',0,'POST',{item_id:7,recipient_id:2});
     assert.equal(created.status,200);
     const conv=(await created.json()).data;
     assert.equal(conv.recipient.name,'User B');
     assert.equal(conv.recipient.avatar,'/b.png');
     assert.equal(conv.recipient.available,true);
-    assert.ok(conv.recipient.last_active_at);
+    assert.equal(conv.recipient.last_active_at,null);
     assert.equal(conv.item_image,'/mouse.png');
     assert.equal(conv.item_availability,'AVAILABLE');
     assert.equal(conv.read_only,false);
@@ -173,6 +177,15 @@ test('chat controller opens and sends real PostgreSQL messages for both particip
     const listed=(await (await call('/api/v1/chats',1)).json()).data;
     assert.equal(listed[0].recipient.name,'User A');
     assert.equal(listed[0].item_status,'FOUND');
+    assert.equal(listed[0].recipient.last_active_at,null);
+    assert.equal(received.recipient.last_active_at,null);
+    // Newer schemas may provide a genuine timestamp; keep supporting it.
+    await db.query('ALTER TABLE users ADD COLUMN last_active_at TIMESTAMPTZ');
+    await db.query('UPDATE users SET last_active_at = NOW() WHERE id = 1');
+    const withPresence=(await (await call(path,1)).json()).data;
+    assert.ok(Number.isFinite(Date.parse(withPresence.recipient.last_active_at)));
+    const listWithPresence=(await (await call('/api/v1/chats',1)).json()).data;
+    assert.ok(Number.isFinite(Date.parse(listWithPresence[0].recipient.last_active_at)));
     assert.equal((await call(path,2)).status,404);
     assert.equal((await call(path+'/messages',2,'POST',{text:'not allowed'})).status,404);
     assert.equal((await call(path+'/read',1,'PUT',{})).status,200);
