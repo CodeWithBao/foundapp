@@ -6,6 +6,7 @@ import { handlePostgresAdmin } from '../src/controllers/postgres-admin.ts';
 import { handlePostgresItems } from '../src/controllers/postgres-items.ts';
 import { handlePostgresChats } from '../src/controllers/postgres-chats.ts';
 import { handlePostgresNotifications } from '../src/controllers/postgres-notifications.ts';
+import { handlePostgresClaims } from '../src/controllers/postgres-claims.ts';
 import { issuePostgresToken } from '../src/services/postgres-auth.ts';
 
 const connectionString = process.env.POSTGRES_TEST_URL;
@@ -223,5 +224,36 @@ test('chat controller opens and sends real PostgreSQL messages for both particip
     const deletedConversation=(await (await call(path,1)).json()).data;
     assert.equal(deletedConversation.item_availability,'DELETED');
     assert.equal(deletedConversation.read_only,true);
+  });
+});
+
+
+test('legacy claims schema supports authenticated list and detail without client_request_id', {skip}, async () => {
+  const env = {JWT_SECRET:'synthetic-legacy-claims-test'};
+  await withPostgres({connectionString}, async db => {
+    await db.query("CREATE TEMP TABLE users (id BIGINT PRIMARY KEY,name TEXT,email TEXT,password_hash TEXT,role TEXT,phone TEXT,student_id TEXT,avatar TEXT,avatar_url TEXT,google_sub TEXT,auth_provider TEXT,status TEXT,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),deleted_at TIMESTAMPTZ,auth_revoked_at BIGINT DEFAULT 0)");
+    await db.query("CREATE TEMP TABLE items (id BIGINT PRIMARY KEY,user_id BIGINT,title TEXT,type TEXT,status TEXT,description TEXT,date TEXT,time TEXT,color TEXT,brand TEXT,distinct_features TEXT,category_id BIGINT,location_id BIGINT,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),deleted_at TIMESTAMPTZ)");
+    await db.query("CREATE TEMP TABLE item_images (id BIGSERIAL PRIMARY KEY,item_id BIGINT,image_url TEXT,is_primary BOOLEAN DEFAULT FALSE,sort_order INTEGER DEFAULT 0)");
+    await db.query("CREATE TEMP TABLE claims (id BIGINT PRIMARY KEY,item_id BIGINT,claimant_id BIGINT,reason TEXT,secret_details TEXT,status TEXT,review_note TEXT,reviewed_by BIGINT,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),deleted_at TIMESTAMPTZ)");
+    await db.query("CREATE TEMP TABLE claim_evidences (id BIGINT PRIMARY KEY,claim_id BIGINT,image_url TEXT,description TEXT)");
+    await db.query("INSERT INTO users (id,name,email,role,status,auth_provider) VALUES (1,'QA A','a@example.test','USER','ACTIVE','LOCAL'),(2,'QA B','b@example.test','USER','ACTIVE','LOCAL')");
+    await db.query("INSERT INTO items (id,user_id,title,type,status) VALUES (7,2,'Mouse','FOUND','FOUND')");
+    const users=(await db.query('SELECT * FROM users ORDER BY id')).rows;
+    const tokens=await Promise.all(users.map(u=>issuePostgresToken(u,env)));
+    const call=(path,user=0)=>handlePostgresClaims(new Request('https://example.test'+path,{headers:{authorization:'Bearer '+tokens[user]}}),path.split('?')[0],db,env);
+    const empty=await call('/api/v1/claims?claimant_id=1');
+    assert.equal(empty.status,200);
+    assert.deepEqual((await empty.json()).data,[]);
+    await db.query("INSERT INTO claims (id,item_id,claimant_id,reason,status) VALUES (9,7,1,'Test','PENDING')");
+    const list=await call('/api/v1/claims?claimant_id=1');
+    assert.equal(list.status,200);
+    const claims=(await list.json()).data;
+    assert.equal(claims.length,1);
+    assert.equal(claims[0].client_request_id,null);
+    const detail=await call('/api/v1/claims/9');
+    assert.equal(detail.status,200);
+    assert.equal((await detail.json()).data.item.title,'Mouse');
+    assert.equal((await call('/api/v1/claims/9',1)).status,403);
+    assert.deepEqual((await (await call('/api/v1/claims',1)).json()).data,[]);
   });
 });

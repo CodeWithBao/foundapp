@@ -5,7 +5,7 @@ import { verifyPostgresToken, type PostgresAuthEnv } from '../services/postgres-
 const statuses = new Set(['PENDING', 'UNDER_REVIEW', 'APPROVED', 'REJECTED', 'READY_FOR_HANDOVER', 'COMPLETED']);
 
 const claimColumns = `c.id, c.item_id, c.claimant_id, c.reason, c.secret_details, c.status, c.review_note,
-  c.reviewed_by, c.client_request_id, c.created_at, c.updated_at,
+  c.reviewed_by, to_jsonb(c)->>'client_request_id' AS client_request_id, c.created_at, c.updated_at,
   (SELECT json_build_object(
     'id', i.id, 'title', i.title, 'user_id', i.user_id, 'type', i.type, 'status', i.status,
     'description', i.description, 'date', i.date, 'time', i.time, 'color', i.color, 'brand', i.brand,
