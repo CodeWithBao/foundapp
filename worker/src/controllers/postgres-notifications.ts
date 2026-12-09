@@ -13,7 +13,17 @@ export async function handlePostgresNotifications(request: Request, path: string
   try {
     const current = await actor(request, db, env);
     if (request.method === 'GET' && path === '/api/v1/notifications') {
-      const rows = await db.query('SELECT id, user_id, title, message, type, related_id, is_read, created_at, updated_at FROM notifications WHERE user_id = $1 ORDER BY created_at DESC, id DESC', [current.account.id]);
+      const rows = await db.query(`SELECT n.id, n.user_id, n.title, n.message, n.type,
+        CASE WHEN UPPER(n.type) = 'CHAT_MESSAGE' THEN COALESCE(
+          (SELECT c.id FROM chat_conversations c
+            WHERE c.id = n.related_id AND (c.participant_a = $1 OR c.participant_b = $1)
+            LIMIT 1),
+          (SELECT c.id FROM chat_conversations c
+            WHERE c.item_id = n.related_id AND (c.participant_a = $1 OR c.participant_b = $1)
+            ORDER BY c.last_message_at DESC NULLS LAST, c.id DESC LIMIT 1)
+        ) ELSE n.related_id END AS related_id,
+        n.is_read, n.created_at, n.updated_at
+        FROM notifications n WHERE n.user_id = $1 ORDER BY n.created_at DESC, n.id DESC`, [current.account.id]);
       return success(rows.rows);
     }
     if (request.method === 'PUT' && path === '/api/v1/notifications/read-all') {
