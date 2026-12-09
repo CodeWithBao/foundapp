@@ -670,7 +670,7 @@ function ItemDetail({ id }) {
                   <p className="text-[11px] text-gray-500 leading-relaxed">
                     Chỉ liên hệ qua hệ thống UniFind. Tuyệt đối không chia sẻ thông tin cá nhân nhạy cảm.
                   </p>
-                  <Link to="/guidelines" className="inline-block text-[11px] font-bold text-[#741216] hover:underline">
+                  <Link to="/guide" className="inline-block text-[11px] font-bold text-[#741216] hover:underline">
                     Xem hướng dẫn an toàn →
                   </Link>
                 </div>

@@ -50,6 +50,10 @@ jobs:
         run: npm run test:production-guard
       - name: Build
         run: npm run build
+      - name: Test SEO artifact and metadata
+        run: npm run test:seo
+      - name: Test Pages routing functions
+        run: npm run test:routing
 
   postgres-integration:
     name: postgres-integration

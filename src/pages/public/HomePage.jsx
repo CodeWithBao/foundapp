@@ -96,7 +96,7 @@ export default function HomePage() {
       <section
         className="relative min-h-[520px] md:min-h-[580px] lg:min-h-[620px] flex items-center overflow-hidden"
         style={{
-          backgroundImage: `url(/DNTU_Web_Asset_Kit/asset/campus_colorful_building.jpg)`,
+          backgroundImage: `url(/DNTU_Web_Asset_Kit/asset/campus_colorful_building.webp)`,
           backgroundSize: 'cover',
           backgroundPosition: 'right center',
         }}
@@ -166,7 +166,7 @@ export default function HomePage() {
                   <Send className="w-5 h-5 text-white" />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="font-bold text-base leading-tight">Báo mất đồ</h3>
+                  <div className="font-bold text-base leading-tight">Báo mất đồ</div>
                   <p className="text-xs text-white/80 mt-0.5 truncate">Đăng thông tin đồ bị mất</p>
                 </div>
               </Link>
@@ -180,7 +180,7 @@ export default function HomePage() {
                   <Package className="w-5 h-5 text-[#981B1E]" />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="font-bold text-base leading-tight">Báo nhặt được</h3>
+                  <div className="font-bold text-base leading-tight">Báo nhặt được</div>
                   <p className="text-xs text-ink-muted mt-0.5 truncate">Giúp trả lại người đánh mất</p>
                 </div>
               </Link>

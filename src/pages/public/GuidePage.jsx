@@ -25,7 +25,7 @@ export default function GuidePage() {
       desc: 'Người nhận đồ gửi yêu cầu kèm theo lý do, bằng chứng hoặc các đặc điểm nhận dạng ẩn (mật mã, giấy tờ bên trong, vết trầy xước đặc trưng) chỉ có chủ sở hữu mới biết.',
       icon: ShieldCheck,
       color: 'bg-gold-tint text-gold-hover ring-1 ring-gold-border',
-      badge: 'bg-gold text-white',
+      badge: 'bg-gold text-[#2d2100]',
     },
     {
       num: '03',
@@ -104,9 +104,9 @@ export default function GuidePage() {
                     </span>
                   </div>
 
-                  <h3 className="font-serif font-bold text-lg sm:text-xl text-ink mb-1 group-hover:text-accent transition-colors">
+                  <div className="font-serif font-bold text-lg sm:text-xl text-ink mb-1 group-hover:text-accent transition-colors">
                     {step.title}
-                  </h3>
+                  </div>
                   <p className="label-micro text-ink-muted mb-3 font-semibold normal-case text-xs">
                     {step.subtitle}
                   </p>

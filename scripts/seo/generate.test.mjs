@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+
+const dist = path.resolve('dist');
+
+async function read(name) {
+  return readFile(path.join(dist, name), 'utf8');
+}
+
+test('build artifact contains crawl controls and an explicit 404 document', async () => {
+  const robots = await read('robots.txt');
+  const sitemap = await read('sitemap.xml');
+  const notFound = await read('404.html');
+  assert.match(robots, /Sitemap: https:\/\/unifind-dntu\.pages\.dev\/sitemap\.xml/);
+  assert.doesNotMatch(robots, /Allow: \/api\//);
+  assert.match(sitemap, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
+  assert.match(sitemap, /https:\/\/unifind-dntu\.pages\.dev\//);
+  assert.doesNotMatch(sitemap, /\/profile|\/messages|\/admin|\/staff|\/items\//);
+  assert.match(notFound, /noindex,follow/);
+});
+
+test('static public route documents expose unique SEO head and crawlable initial content', async () => {
+  const routes = [
+    ['index.html', 'UniFind DNTU | Tìm đồ thất lạc tại DNTU', 'https://unifind-dntu.pages.dev/'],
+    ['search/index.html', 'Tìm đồ thất lạc DNTU | UniFind DNTU', 'https://unifind-dntu.pages.dev/search/'],
+    ['guide/index.html', 'Hướng dẫn tìm đồ thất lạc DNTU | UniFind DNTU', 'https://unifind-dntu.pages.dev/guide/'],
+    ['campus/index.html', 'Bản đồ campus DNTU | UniFind DNTU', 'https://unifind-dntu.pages.dev/campus/'],
+  ];
+  for (const [file, title, canonical] of routes) {
+    const html = await read(file);
+    assert.match(html, new RegExp(`<title>${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}<\\/title>`));
+    assert.match(html, new RegExp(`<link rel="canonical" href="${canonical.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`));
+    assert.match(html, /property="og:image"/);
+    assert.match(html, /name="twitter:card" content="summary_large_image"/);
+    assert.match(html, /<h1>/);
+  }
+});
+
+test('private static route documents carry noindex and contain no private data', async () => {
+  for (const file of ['login/index.html', 'profile/index.html', 'messages/index.html', 'admin/users/index.html', 'staff/items/index.html']) {
+    const html = await read(file);
+    assert.match(html, /name="robots" content="noindex,nofollow"/);
+    assert.doesNotMatch(html, /password|student_id|phone|email/i);
+  }
+});
