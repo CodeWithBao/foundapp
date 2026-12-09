@@ -101,11 +101,11 @@ export async function consumePasswordResetOtp(db: PostgresDatabase, id: number) 
   await db.query('UPDATE password_reset_otps SET consumed_at = NOW() WHERE id = $1 AND consumed_at IS NULL', [id]);
 }
 
-export async function updateProfile(db: PostgresDatabase, id: number, changes: { name?: string; phone?: string; studentId?: string }) {
+export async function updateProfile(db: PostgresDatabase, id: number, changes: { name?: string; phone?: string; studentId?: string; avatar?: string }) {
   const result = await db.query<PostgresAccount>(
-    `UPDATE users SET name = COALESCE($1, name), phone = COALESCE($2, phone), student_id = COALESCE($3, student_id), updated_at = NOW()
-     WHERE id = $4 AND deleted_at IS NULL AND status = 'ACTIVE' RETURNING ${columns}`,
-    [changes.name ?? null, changes.phone ?? null, changes.studentId ?? null, id],
+    `UPDATE users SET name = COALESCE($1, name), phone = COALESCE($2, phone), student_id = COALESCE($3, student_id), avatar = COALESCE($4, avatar), avatar_url = COALESCE($4, avatar_url), updated_at = NOW()
+     WHERE id = $5 AND deleted_at IS NULL AND status = 'ACTIVE' RETURNING ${columns}`,
+    [changes.name ?? null, changes.phone ?? null, changes.studentId ?? null, changes.avatar ?? null, id],
   );
   return result.rows[0] ?? null;
 }
