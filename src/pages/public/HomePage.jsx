@@ -5,6 +5,7 @@ import {
   MapPin, ArrowRight, ChevronRight, CheckCircle2, AlertTriangle, HelpCircle, X
 } from 'lucide-react';
 import ItemCard from '../../components/common/ItemCard';
+import ItemSearchInput from '../../components/common/ItemSearchInput';
 import CategoryIcon from '../../components/common/CategoryIcon';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import itemService from '../../services/itemService';
@@ -128,12 +129,12 @@ export default function HomePage() {
             >
               <div className="flex min-w-0 flex-1 items-center">
                 <Search className="w-5 h-5 text-ink-muted mr-2.5 sm:mr-3 shrink-0 pointer-events-none" />
-                <input
-                  type="text"
+                <ItemSearchInput
                   value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
+                  onChange={setSearchQuery}
+                  onSelect={item => handleItemClick(item)}
                   placeholder="Tìm điện thoại, ví, thẻ sinh viên..."
-                  className="w-0 min-w-0 flex-1 bg-transparent py-2 sm:py-2.5 pr-2 text-sm sm:text-base leading-6 text-ink placeholder:text-ink-muted focus:outline-none"
+                  className="w-full min-w-0 bg-transparent py-2 sm:py-2.5 pr-2 text-sm sm:text-base leading-6 text-ink placeholder:text-ink-muted focus:outline-none"
                 />
                 {searchQuery && (
                   <button

@@ -9,6 +9,7 @@ import adminService from '../../services/adminService';
 import { mockLocations, resolveLocationMapKey } from '../../data/locations';
 import scrollRestorationService from '../../services/scrollRestorationService';
 import ItemCard from '../../components/common/ItemCard';
+import ItemSearchInput from '../../components/common/ItemSearchInput';
 import CategoryIcon from '../../components/common/CategoryIcon';
 import EmptyState from '../../components/common/EmptyState';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
@@ -52,6 +53,7 @@ function SearchResults() {
   const [initialSnapshot] = useState(() => navType === 'POP' ? scrollRestorationService.getSnapshot(location) : null);
   
   const [items, setItems] = useState([]);
+  const [loadedQuery, setLoadedQuery] = useState(null);
   const [totalResults, setTotalResults] = useState(0);
   const [serverPaged, setServerPaged] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -107,6 +109,7 @@ function SearchResults() {
       });
       if (requestSequence !== requestSequenceRef.current) return;
       setItems(data.items);
+      setLoadedQuery(debouncedSearch);
       setTotalResults(data.total);
       setServerPaged(true);
     } catch (err) {
@@ -234,7 +237,7 @@ function SearchResults() {
       }
 
       // Fast in-memory search filter
-      if (filters.search && filters.search.trim()) {
+      if (!serverPaged && filters.search && filters.search.trim()) {
         const q = filters.search.trim().toLowerCase();
         const title = (item.title || '').toLowerCase();
         const desc = (item.description || '').toLowerCase();
@@ -290,12 +293,15 @@ function SearchResults() {
                   className="bg-white rounded-full p-1.5 pl-4 sm:pl-6 shadow-md border border-gray-200/90 flex items-center max-w-2xl focus-within:ring-2 focus-within:ring-[#981B1E]/20 focus-within:border-[#981B1E] transition-all"
                 >
                   <Search className="w-5 h-5 text-gray-400 mr-2.5 sm:mr-3 shrink-0" />
-                  <input
-                    type="text"
+                  <ItemSearchInput
                     value={filters.search}
-                    onChange={e => updateFilter('search', e.target.value)}
+                    onChange={value => updateFilter('search', value)}
+                    onSelect={item => handleItemClick(item)}
+                    suppliedResults={loadedQuery === filters.search && !loading && !refreshing && !loadError ? {items: filteredItems, total: totalResults} : null}
+                    suppliedError={Boolean(loadError)}
+                    reuseResults
                     placeholder="Tìm kiếm đồ thất lạc (ví, thẻ SV, điện thoại...)"
-                    className="flex-1 min-w-0 bg-transparent border-none text-sm sm:text-base text-gray-900 placeholder:text-gray-400 focus:outline-none"
+                    className="w-full min-w-0 bg-transparent border-none text-sm sm:text-base text-gray-900 placeholder:text-gray-400 focus:outline-none"
                   />
                   {filters.search && (
                     <button
