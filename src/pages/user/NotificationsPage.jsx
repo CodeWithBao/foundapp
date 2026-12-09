@@ -16,13 +16,16 @@ import {
   Bell,
   ChevronRight,
   CheckCheck,
+  Handshake,
   Loader2,
+  MessageCircle,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import notificationService from '../../services/notificationService';
+import { notificationDestination, notificationType } from '../../services/notificationDestination';
 import EmptyState from '../../components/common/EmptyState';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
-import { formatRelative } from '../../utils';
+import { formatDateTime } from '../../utils';
 import { toast } from 'sonner';
 
 export default function NotificationsPage() {
@@ -47,26 +50,27 @@ export default function NotificationsPage() {
       if (String(activeUserIdRef.current) === String(requestUserId) && userNotifs) {
         // Map user notifications to match UI presentation
         const mappedUserNotifs = userNotifs.map((n) => {
+          const normalizedType = notificationType(n);
           let badge = 'Xem chi tiết';
           let badgeType = 'detail';
           let isImportant = false;
           let isSystem = false;
           let type = 'item';
 
-          if (n.type?.includes('match')) {
+          if (normalizedType === 'ITEM_MATCHED' || normalizedType === 'MATCH') {
             badge = '★ Trùng khớp';
             badgeType = 'important';
             isImportant = true;
             type = 'item';
-          } else if (n.type?.includes('claim')) {
+          } else if (normalizedType === 'CLAIM_CREATED' || normalizedType === 'CLAIM_UPDATED') {
             badge = 'Xác minh';
             badgeType = 'detail';
-            type = 'security';
-          } else if (n.type?.includes('handover')) {
+            type = 'verification';
+          } else if (normalizedType === 'HANDOVER_COMPLETED') {
             badge = 'Bàn giao';
             badgeType = 'community';
-            type = 'thanks';
-          } else if (n.type?.includes('chat_message')) {
+            type = 'handover';
+          } else if (normalizedType === 'CHAT_MESSAGE') {
             badge = 'Xem tin nhắn';
             badgeType = 'message';
             isImportant = true;
@@ -75,6 +79,7 @@ export default function NotificationsPage() {
             badge = 'Hệ thống';
             badgeType = 'system';
             isSystem = true;
+            type = 'system';
           }
 
           return {
@@ -82,16 +87,16 @@ export default function NotificationsPage() {
             title: n.title,
             message: n.message,
             type,
+            notificationType: normalizedType,
             badge,
             badgeType,
             isImportant,
             isSystem,
-            timeText: formatRelative(n.createdAt) || 'Gần đây',
+            timeText: formatDateTime(n.createdAt) || 'Không rõ thời gian',
             read: n.read,
             relatedId: n.relatedId,
-            link: n.type?.includes('chat_message')
-              ? '/messages'
-              : (n.relatedId ? `/items/${n.relatedId}` : null),
+            targetAvailable: n.targetAvailable,
+            link: notificationDestination(n, user?.role),
           };
         });
 
@@ -103,7 +108,7 @@ export default function NotificationsPage() {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [user?.id]);
+  }, [user?.id, user?.role]);
 
   useEffect(() => {
     activeUserIdRef.current = user?.id;
@@ -125,33 +130,30 @@ export default function NotificationsPage() {
     };
   }, [loadUserNotifications, user?.id]);
 
-  const handleNotificationClick = async (item) => {
-    if (markingIds.has(item.id) || markingAll) return;
-    try {
-      if (!item.read) {
-        setMarkingIds(previous => new Set(previous).add(item.id));
-        if (user?.id) {
-          await notificationService.markAsRead(item.id);
-        }
-        setNotifications((prev) =>
-          prev.map((n) => (n.id === item.id ? { ...n, read: true } : n))
-        );
-      }
+  const handleNotificationClick = (item) => {
+    if (markingAll) return;
 
-      if (item.link) {
-        navigate(item.link);
+    if (!item.read && !markingIds.has(item.id)) {
+      setMarkingIds(previous => new Set(previous).add(item.id));
+      setNotifications(previous => previous.map(notification =>
+        notification.id === item.id ? { ...notification, read: true } : notification));
+      if (user?.id) {
+        notificationService.markAsRead(item.id, item.notificationType).catch(err => {
+          console.error(err);
+          toast.error(err.message || 'Không thể đồng bộ trạng thái thông báo.');
+          loadUserNotifications({ silent: true });
+        }).finally(() => {
+          setMarkingIds(previous => {
+            const next = new Set(previous);
+            next.delete(item.id);
+            return next;
+          });
+        });
       }
-    } catch (err) {
-      console.error(err);
-      toast.error(err.message || 'Không thể đồng bộ trạng thái thông báo.');
-      loadUserNotifications({ silent: true });
-    } finally {
-      setMarkingIds(previous => {
-        const next = new Set(previous);
-        next.delete(item.id);
-        return next;
-      });
     }
+
+    if (item.link) navigate(item.link);
+    else if (item.targetAvailable === false) toast.info('Nội dung này đã bị xóa hoặc không còn khả dụng.');
   };
 
   const handleMarkAllRead = async () => {
@@ -228,22 +230,28 @@ export default function NotificationsPage() {
             <Calendar className="w-5 h-5" />
           </div>
         );
-      case 'security':
+      case 'verification':
         return (
           <div className="w-12 h-12 rounded-full bg-[#EDFDF5] text-[#0D7A4D] flex items-center justify-center shrink-0">
             <ShieldCheck className="w-5 h-5" />
           </div>
         );
-      case 'thanks':
+      case 'handover':
         return (
           <div className="w-12 h-12 rounded-full bg-[#FDF2F2] text-[#E02424] flex items-center justify-center shrink-0">
-            <Heart className="w-5 h-5" />
+            <Handshake className="w-5 h-5" />
           </div>
         );
       case 'message':
-      default:
         return (
           <div className="w-12 h-12 rounded-full bg-[#EDEBFE] text-[#6C2BD9] flex items-center justify-center shrink-0">
+            <MessageCircle className="w-5 h-5" />
+          </div>
+        );
+      case 'system':
+      default:
+        return (
+          <div className="w-12 h-12 rounded-full bg-stone-100 text-stone-700 flex items-center justify-center shrink-0">
             <Bell className="w-5 h-5" />
           </div>
         );
@@ -483,11 +491,12 @@ export default function NotificationsPage() {
             </div>
           ) : (
             filteredNotifications.map((n) => (
-              <div
+              <button
+                type="button"
                 key={n.id}
                 onClick={() => handleNotificationClick(n)}
                 aria-busy={markingIds.has(n.id) || undefined}
-                className={`bg-white rounded-2xl border border-[#ECE7E0] p-4 sm:p-5 flex items-start justify-between gap-3 sm:gap-4 transition-all duration-200 hover:shadow-card-hover hover:border-[#D9D2C7] cursor-pointer group ${
+                className={`w-full text-left bg-white rounded-2xl border border-[#ECE7E0] p-4 sm:p-5 flex items-start justify-between gap-3 sm:gap-4 transition-all duration-200 hover:shadow-card-hover hover:border-[#D9D2C7] cursor-pointer group ${
                   !n.read ? 'bg-red-50/15' : ''
                 }`}
               >
@@ -519,7 +528,7 @@ export default function NotificationsPage() {
                   </span>
                   <ChevronRight className="hidden w-5 h-5 text-stone-400 group-hover:text-[#7A1D24] group-hover:translate-x-0.5 transition-all sm:block" />
                 </div>
-              </div>
+              </button>
             ))
           )}
         </div>

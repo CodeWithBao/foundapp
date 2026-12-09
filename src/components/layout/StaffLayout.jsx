@@ -7,6 +7,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useRealtime } from '../../context/RealtimeContext';
 import notificationService from '../../services/notificationService';
+import { notificationDestination } from '../../services/notificationDestination';
 import ticketService from '../../services/ticketService';
 import { formatRelative } from '../../utils';
 import { toast } from 'sonner';
@@ -228,29 +229,14 @@ export default function StaffLayout() {
     };
   }, []);
 
-  const handleNotificationClick = async (notif) => {
+  const handleNotificationClick = (notif) => {
     setNotifDropdownOpen(false);
-    try {
-      if (!notif.read) {
-        await notificationService.markAsRead(notif.id);
-        setNotifications((prev) =>
-          prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
-        );
-      }
-      const relIdStr = String(notif.relatedId || '');
-      if (relIdStr.startsWith('CL')) {
-        navigate(`/staff/claims/${notif.relatedId}`);
-      } else if (
-        notif.type?.includes('claim') ||
-        notif.type?.includes('handover') ||
-        notif.type?.includes('match')
-      ) {
-        navigate('/staff/claims');
-      } else if (notif.relatedId) {
-        navigate('/staff/items');
-      }
-    } catch (err) {
-      console.error(err);
+    const destination = notificationDestination(notif, 'STAFF');
+    if (destination) navigate(destination);
+    if (!notif.read) {
+      setNotifications(previous => previous.map(notification =>
+        notification.id === notif.id ? { ...notification, read: true } : notification));
+      notificationService.markAsRead(notif.id, notif.type).catch(err => console.error(err));
     }
   };
 

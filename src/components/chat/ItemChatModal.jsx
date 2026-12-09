@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   X, Send, Image as ImageIcon, ShieldAlert, Flag, Ban, Check, CheckCheck, 
-  Lock, MapPin, AlertCircle, Info, ChevronRight, CornerDownLeft, ArrowDown, Loader2
+  Lock, MapPin, AlertCircle, Info, ChevronRight, CornerDownLeft, ArrowDown, CalendarDays, Loader2
 } from 'lucide-react';
 import { toast } from 'sonner';
 import Avatar from '../common/Avatar';
@@ -10,7 +10,10 @@ import CategoryIcon from '../common/CategoryIcon';
 import LoadingSkeleton from '../common/LoadingSkeleton';
 import chatService from '../../services/chatService';
 import apiClient from '../../services/apiClient';
-import { formatDate, getItemOwnerId, isSameEntityId } from '../../utils';
+import { formatDate, formatDateTime, getItemOwnerId, isSameEntityId } from '../../utils';
+
+const MAX_CHAT_IMAGE_BYTES = 1.25 * 1024 * 1024;
+const CHAT_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 const QUICK_CHIPS = [
   'Chào bạn, mình muốn hỏi thêm về món đồ này.',
@@ -94,6 +97,7 @@ export default function ItemChatModal({
 
   const itemId = item?.id;
   const isReturned = item?.status === 'RETURNED' || conversation?.itemStatus === 'RETURNED';
+  const isReadOnly = isReturned || Boolean(conversation?.readOnly);
   const isFound = item?.type === 'FOUND' || item?.status === 'FOUND';
 
   // Fallback target user if not explicitly provided
@@ -104,6 +108,18 @@ export default function ItemChatModal({
     avatar: item?.contactAvatar || null
   };
   const isSelfChat = isSameEntityId(currentUser?.id, recipient?.id);
+  const displayRecipient = conversation?.recipient?.name
+    ? { ...recipient, ...conversation.recipient }
+    : recipient;
+  const lastActiveAt = new Date(displayRecipient?.lastActiveAt || '').getTime();
+  const isRecipientOnline = displayRecipient?.online === true;
+  const recipientActivityText = connectionState === 'reconnecting'
+    ? 'Mất kết nối • đang thử lại…'
+    : isRecipientOnline
+      ? 'Đang hoạt động'
+      : Number.isFinite(lastActiveAt)
+        ? `Hoạt động gần nhất lúc ${formatDateTime(displayRecipient.lastActiveAt)}`
+        : '';
 
   // Close menu on click outside
   useEffect(() => {
@@ -281,8 +297,8 @@ export default function ItemChatModal({
       toast.error('Bạn không thể gửi tin nhắn cho chính mình.');
       return;
     }
-    if (isReturned) {
-      toast.info('Vật phẩm này đã được bàn giao, cuộc trò chuyện ở chế độ chỉ đọc.');
+    if (isReadOnly) {
+      toast.info('Bài đăng hoặc tài khoản người nhận không còn khả dụng; cuộc trò chuyện ở chế độ chỉ đọc.');
       return;
     }
     if (isBlocked) {
@@ -323,14 +339,14 @@ export default function ItemChatModal({
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
-      toast.error('Chỉ hỗ trợ tệp hình ảnh.');
+    if (!CHAT_IMAGE_TYPES.has(file.type)) {
+      toast.error('Chỉ hỗ trợ ảnh JPG, PNG hoặc WebP.');
       e.target.value = '';
       return;
     }
 
-    if (file.size > 3 * 1024 * 1024) {
-      toast.error('Kích thước ảnh tối đa 3MB.');
+    if (file.size <= 0 || file.size > MAX_CHAT_IMAGE_BYTES) {
+      toast.error('Kích thước ảnh tối đa 1,25 MB.');
       e.target.value = '';
       return;
     }
@@ -393,7 +409,7 @@ export default function ItemChatModal({
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
         role="dialog"
         aria-modal="true"
-        aria-label={`Trò chuyện với ${recipient.name}`}
+        aria-label={`Trò chuyện với ${displayRecipient.name || 'người dùng DNTU'}`}
         onClick={onClose}
     >
       <div
@@ -404,23 +420,19 @@ export default function ItemChatModal({
         <header className="px-3 py-2.5 sm:px-4 sm:py-3 bg-[#741216] text-white flex items-center justify-between gap-2 shadow-sm shrink-0" style={{ paddingTop: 'max(0.625rem, env(safe-area-inset-top))' }}>
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <div className="relative shrink-0">
-              <Avatar name={recipient.name} src={recipient.avatar} size="md" className="ring-2 ring-white/20" />
-              <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-400 border-2 border-[#741216] rounded-full" />
+              <Avatar name={displayRecipient.name} src={displayRecipient.avatar} size="md" className="ring-2 ring-white/20" />
+              {isRecipientOnline && <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-400 border-2 border-[#741216] rounded-full" aria-label="Đang hoạt động" />}
             </div>
             <div className="min-w-0">
               <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
                 <h3 className="font-bold text-sm sm:text-base leading-snug truncate">
-                  {recipient.name}
+                  {displayRecipient.name}
                 </h3>
                 <span className="hidden min-[390px]:inline-flex shrink-0 text-[10px] uppercase font-semibold px-2 py-0.5 rounded-full bg-white/15 text-white/90">
-                  {recipient.role || (isFound ? 'Người nhặt được' : 'Người đăng')}
+                  {displayRecipient.role || (isFound ? 'Người nhặt được' : 'Người đăng')}
                 </span>
               </div>
-              <p className="hidden min-[390px]:block text-xs text-white/75 truncate" aria-live="polite">
-                {connectionState === 'reconnecting'
-                  ? 'Mất kết nối • đang thử lại…'
-                  : 'Đại học Công nghệ Đồng Nai • Trò chuyện bảo mật'}
-              </p>
+              {recipientActivityText && <p className="hidden min-[390px]:block text-xs text-white/75 truncate" aria-live="polite">{recipientActivityText}</p>}
             </div>
           </div>
 
@@ -498,7 +510,13 @@ export default function ItemChatModal({
                 }`}>
                   {isReturned ? 'Đã trao trả' : isFound ? 'Đã nhặt được' : 'Đang tìm'}
                 </span>
-                <span className="flex items-center gap-0.5 truncate">
+                {(item.createdAt || item.created_at || item.date) && (
+                  <span className="flex shrink-0 items-center gap-0.5">
+                    <CalendarDays className="w-3 h-3 text-[#741216]" />
+                    {formatDate(item.createdAt || item.created_at || item.date)}
+                  </span>
+                )}
+                <span className="hidden items-center gap-0.5 truncate sm:flex">
                   <MapPin className="w-3 h-3 text-[#741216] shrink-0" />
                   <span className="truncate">{locationText}</span>
                 </span>
@@ -599,7 +617,7 @@ export default function ItemChatModal({
                   <button
                     key={idx}
                     type="button"
-                    disabled={isReturned || isBlocked}
+                    disabled={isReadOnly || isBlocked}
                     onClick={() => setInputText(chip)}
                     className="text-xs px-3 py-1.5 rounded-full bg-white border border-gray-200 text-gray-700 hover:border-[#741216] hover:text-[#741216] transition shadow-2xs"
                   >
@@ -738,7 +756,7 @@ export default function ItemChatModal({
         )}
 
         {/* Quick Suggestion Chips (when not typing) */}
-        {!inputText && !selectedImage && !isReturned && !isBlocked && messages.length > 0 && (
+        {!inputText && !selectedImage && !isReadOnly && !isBlocked && messages.length > 0 && (
           <div className="px-4 py-1.5 bg-[#FAF8F5] border-t border-[#E8E2DD] flex items-center gap-1.5 overflow-x-auto text-xs no-scrollbar shrink-0">
             {QUICK_CHIPS.slice(0, 3).map((chip, idx) => (
               <button
@@ -755,9 +773,9 @@ export default function ItemChatModal({
 
         {/* Chat Input Bar */}
         <footer className="px-2.5 pt-2.5 sm:p-3 bg-white border-t border-[#E8E2DD] shrink-0" style={{ paddingBottom: 'max(0.625rem, env(safe-area-inset-bottom))' }}>
-          {isReturned ? (
+          {isReadOnly ? (
             <div className="p-2.5 rounded-xl bg-gray-100 text-center text-xs text-gray-500 font-medium">
-              Vật phẩm đã bàn giao thành công. Cuộc trò chuyện này ở trạng thái chỉ đọc.
+              Bài đăng hoặc tài khoản người nhận không còn khả dụng. Lịch sử trò chuyện được giữ ở trạng thái chỉ đọc.
             </div>
           ) : isBlocked ? (
             <div className="p-2.5 rounded-xl bg-gray-100 text-center text-xs text-gray-500 font-medium">
@@ -786,6 +804,7 @@ export default function ItemChatModal({
                 type="text"
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
+                maxLength={5000}
                 placeholder="Nhập tin nhắn trao đổi về đồ vật..."
                 className="min-w-0 flex-1 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2.5 text-xs sm:px-3.5 sm:text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#741216]/20 focus:border-[#741216] transition"
                 disabled={initialLoading || !conversation?.id || !currentUser?.id || !recipient?.id}

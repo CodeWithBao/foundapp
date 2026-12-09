@@ -36,7 +36,7 @@ export function RealtimeProvider({ children }) {
       ) return;
       setConversations(chatRows);
       setUnreadMessagesCount(chatRows.reduce((total, row) => total + Number(row.unreadCount || 0), 0));
-      setUnreadNotificationsCount(notificationRows.filter(row => !row.read && row.type !== 'chat_message').length);
+      setUnreadNotificationsCount(notificationRows.filter(row => !row.read && row.type !== 'CHAT_MESSAGE').length);
     } catch {
       // Giữ số gần nhất khi mất mạng; lần reconnect/focus kế tiếp sẽ đồng bộ lại từ backend.
     } finally {
@@ -63,6 +63,11 @@ export function RealtimeProvider({ children }) {
       sync();
       channel?.postMessage({ type: 'refresh', userId });
     };
+    const handleNotificationRead = event => {
+      const type = String(event.detail?.type ?? '').trim().toUpperCase();
+      if (!event.detail?.id) setUnreadNotificationsCount(0);
+      else if (type !== 'CHAT_MESSAGE') setUnreadNotificationsCount(count => Math.max(0, count - 1));
+    };
     const handleChannel = event => {
       if (event.data?.type === 'refresh' && String(event.data.userId) === String(userId)) sync();
     };
@@ -72,6 +77,7 @@ export function RealtimeProvider({ children }) {
     window.addEventListener('online', sync);
     window.addEventListener('focus', sync);
     window.addEventListener('unifind:data-changed', handleLocalChange);
+    window.addEventListener('unifind:notification-read', handleNotificationRead);
     document.addEventListener('visibilitychange', handleVisible);
     if (channel) channel.addEventListener('message', handleChannel);
 
@@ -81,6 +87,7 @@ export function RealtimeProvider({ children }) {
       window.removeEventListener('online', sync);
       window.removeEventListener('focus', sync);
       window.removeEventListener('unifind:data-changed', handleLocalChange);
+      window.removeEventListener('unifind:notification-read', handleNotificationRead);
       document.removeEventListener('visibilitychange', handleVisible);
       if (channel) {
         channel.removeEventListener('message', handleChannel);
