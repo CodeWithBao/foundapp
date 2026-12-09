@@ -46,6 +46,7 @@ export default function ProfilePage() {
   // Avatar Crop Modal state
   const [isCropModalOpen, setIsCropModalOpen] = useState(false);
   const [cropImageSrc, setCropImageSrc] = useState('');
+  useEffect(() => () => { if (cropImageSrc) URL.revokeObjectURL(cropImageSrc); }, [cropImageSrc]);
 
   // Modal Edit Profile State
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
@@ -132,15 +133,15 @@ export default function ProfilePage() {
     setSaving(true);
     try {
       const cleanQuote = editForm.quote?.trim() || DEFAULT_QUOTE;
-      await updateProfile({
-        ...user,
+      const updated = await updateProfile({
         name: editForm.name.trim(),
         phone: editForm.phone.trim(),
-        avatar: editForm.avatar.trim(),
+        ...(editForm.avatar.startsWith('data:image/jpeg;base64,') ? { avatar: editForm.avatar } : {}),
         faculty: editForm.faculty.trim(),
         studentId: editForm.studentId.trim(),
         quote: cleanQuote,
       });
+      if (!updated) throw new Error('Phiên đăng nhập đã thay đổi.');
       setQuoteInput(cleanQuote);
       toast.success('Cập nhật hồ sơ cá nhân thành công!');
       setIsEditModalOpen(false);
@@ -156,7 +157,6 @@ export default function ProfilePage() {
     setSavingQuote(true);
     try {
       await updateProfile({
-        ...user,
         quote: cleanQuote,
       });
       setEditForm(p => ({ ...p, quote: cleanQuote }));
@@ -179,22 +179,17 @@ export default function ProfilePage() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       toast.error('Vui lòng chọn file hình ảnh hợp lệ');
       return;
     }
-    if (file.size > 8 * 1024 * 1024) {
-      toast.error('Ảnh tải lên không được vượt quá 8MB');
+    if (file.size > 25 * 1024 * 1024) {
+      toast.error('Ảnh gốc không được vượt quá 25 MB');
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      setCropImageSrc(String(reader.result || ''));
-      setIsCropModalOpen(true);
-    };
-    reader.onerror = () => toast.error('Không thể đọc file ảnh');
-    reader.readAsDataURL(file);
+    setCropImageSrc(URL.createObjectURL(file));
+    setIsCropModalOpen(true);
   };
 
   const handleCropSave = async (croppedDataUrl) => {
@@ -203,15 +198,9 @@ export default function ProfilePage() {
 
     // Nếu đang ở màn hình ngoài (click đổi nhanh từ avatar sidebar):
     if (!isEditModalOpen && user) {
-      try {
-        await updateProfile({
-          ...user,
-          avatar: croppedDataUrl,
-        });
-        toast.success('Cập nhật ảnh đại diện thành công!');
-      } catch (err) {
-        toast.error('Không thể lưu ảnh đại diện');
-      }
+      const updated = await updateProfile({ avatar: croppedDataUrl });
+      if (!updated) throw new Error('Phiên đăng nhập đã thay đổi.');
+      toast.success('Cập nhật ảnh đại diện thành công!');
     } else {
       toast.success('Đã căn chỉnh ảnh đại diện! Nhấn "Lưu thay đổi" để áp dụng.');
     }
@@ -1051,7 +1040,7 @@ export default function ProfilePage() {
               >
                 Tải ảnh mới từ máy
               </Button>
-              <p className="text-[11px] text-stone-500 mt-1">Hỗ trợ JPG, PNG, WEBP tối đa 8MB. Cho phép căn chỉnh khung tròn.</p>
+              <p className="text-[11px] text-stone-500 mt-1">Hỗ trợ JPG, PNG, WebP tối đa 25 MB. Tự nén ảnh sau khi căn chỉnh.</p>
             </div>
           </div>
 
@@ -1177,7 +1166,7 @@ export default function ProfilePage() {
       <input
         ref={avatarInputRef}
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp"
         className="hidden"
         onChange={handleAvatarUpload}
       />
@@ -1187,7 +1176,7 @@ export default function ProfilePage() {
         key={cropImageSrc || 'empty'}
         isOpen={isCropModalOpen}
         imageSrc={cropImageSrc}
-        onClose={() => setIsCropModalOpen(false)}
+        onClose={() => { setIsCropModalOpen(false); setCropImageSrc(''); }}
         onSave={handleCropSave}
         title="Chọn ảnh đại diện"
       />

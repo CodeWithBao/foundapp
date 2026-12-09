@@ -9,6 +9,19 @@ async function identity(request: Request, db: PostgresDatabase, env: PostgresAut
   return verifyPostgresToken(db, header.slice(7).trim(), env);
 }
 
+const AVATAR_DATA_LIMIT = 160 * 1024;
+function avatarBytes(value: unknown) {
+  if (typeof value !== 'string' || !value.startsWith('data:image/jpeg;base64,')) throw new HttpError(400, 'INVALID_AVATAR', 'Ảnh đại diện không hợp lệ.');
+  if (value.length > AVATAR_DATA_LIMIT) throw new HttpError(413, 'REQUEST_TOO_LARGE', 'Ảnh đại diện sau nén quá lớn.');
+  const encoded = value.slice('data:image/jpeg;base64,'.length);
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) || encoded.length % 4 !== 0) throw new HttpError(400, 'INVALID_AVATAR', 'Ảnh đại diện không hợp lệ.');
+  let bytes: Uint8Array;
+  try { bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0)); }
+  catch { throw new HttpError(400, 'INVALID_AVATAR', 'Ảnh đại diện không hợp lệ.'); }
+  if (bytes.length < 5 || bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255 || bytes[bytes.length - 2] !== 255 || bytes[bytes.length - 1] !== 217) throw new HttpError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Ảnh đại diện phải là JPG hợp lệ.');
+  return bytes;
+}
+
 const userProjection = `id, name, email, role, phone, student_id, avatar, avatar_url,
   auth_provider, status, created_at, updated_at`;
 
@@ -49,12 +62,23 @@ export async function handlePostgresUsers(request: Request, path: string, db: Po
     }
 
     if (request.method === 'PUT' && path === '/api/v1/users/profile') {
-      const body = await jsonObject(request);
-      const updated = await updateProfile(db, actor.account.id, {
+      const body = await jsonObject(request, 192 * 1024);
+      const changes = {
         name: body.name === undefined ? undefined : field(body.name, 100, true),
         phone: body.phone === undefined ? undefined : field(body.phone, 20),
         studentId: body.student_id === undefined ? undefined : field(body.student_id, 50),
-      });
+      };
+      // The cropped image is bounded independently; ordinary profile updates
+      // retain the old URL. Persist image bytes and both avatar fields atomically.
+      const bytes = body.avatar_data === undefined ? null : avatarBytes(body.avatar_data);
+      const updated = bytes ? await db.transaction(async tx => {
+        const id = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+        await tx.query(`INSERT INTO uploaded_images (id, user_id, content_type, file_name, size, data, created_at)
+          VALUES ($1, $2, 'image/jpeg', 'profile-avatar.jpg', $3, $4, NOW())`, [id, actor.account.id, bytes.length, bytes]);
+        const account = await updateProfile(tx, actor.account.id, { ...changes, avatar: '/api/v1/uploads/' + id });
+        if (!account) throw new HttpError(401, 'INVALID_SESSION', 'Tài khoản không còn hoạt động.');
+        return account;
+      }) : await updateProfile(db, actor.account.id, changes);
       if (!updated) throw new HttpError(401, 'INVALID_SESSION', 'Tài khoản không còn hoạt động.');
       return success(publicAccount(updated));
     }

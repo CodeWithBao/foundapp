@@ -7,6 +7,8 @@ import { handlePostgresItems } from '../src/controllers/postgres-items.ts';
 import { handlePostgresChats } from '../src/controllers/postgres-chats.ts';
 import { handlePostgresNotifications } from '../src/controllers/postgres-notifications.ts';
 import { handlePostgresClaims } from '../src/controllers/postgres-claims.ts';
+import { handlePostgresUsers } from '../src/controllers/postgres-users.ts';
+import { handlePostgresUploads } from '../src/controllers/postgres-uploads.ts';
 import { issuePostgresToken } from '../src/services/postgres-auth.ts';
 
 const connectionString = process.env.POSTGRES_TEST_URL;
@@ -255,5 +257,62 @@ test('legacy claims schema supports authenticated list and detail without client
     assert.equal((await detail.json()).data.item.title,'Mouse');
     assert.equal((await call('/api/v1/claims/9',1)).status,403);
     assert.deepEqual((await (await call('/api/v1/claims',1)).json()).data,[]);
+  });
+});
+
+test('authenticated profile avatar stores bounded JPEG and returns durable URL', {skip}, async () => {
+  const env={JWT_SECRET:'synthetic-avatar-integration-test'};
+  await withPostgres({connectionString}, async db => {
+    await db.query("CREATE TEMP TABLE users (id BIGINT PRIMARY KEY,name TEXT,email TEXT,password_hash TEXT,role TEXT,phone TEXT,student_id TEXT,avatar TEXT,avatar_url TEXT,google_sub TEXT,auth_provider TEXT,status TEXT,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),deleted_at TIMESTAMPTZ,auth_revoked_at BIGINT DEFAULT 0)");
+    await db.query("CREATE TEMP TABLE uploaded_images (id TEXT PRIMARY KEY,user_id BIGINT,content_type TEXT,file_name TEXT,size INTEGER,data BYTEA,created_at TIMESTAMPTZ)");
+    await db.query("INSERT INTO users (id,name,email,role,status,auth_provider,avatar,avatar_url) VALUES (1,'QA A','a@example.test','USER','ACTIVE','LOCAL','/old.jpg','/old.jpg'),(2,'QA B','b@example.test','USER','ACTIVE','LOCAL','/b.jpg','/b.jpg')");
+    const account=(await db.query('SELECT * FROM users WHERE id=1')).rows[0];
+    const token=await issuePostgresToken(account,env);
+    const path='/api/v1/users/profile';
+    const call=body=>handlePostgresUsers(new Request('https://example.test'+path,{method:'PUT',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body)}),path,db,env);
+    const bytes=Buffer.alloc(22000,1); bytes.set([255,216,255]); bytes.set([255,217],bytes.length-2);
+    const avatar_data='data:image/jpeg;base64,'+bytes.toString('base64');
+    const result=await call({avatar_data,id:2,role:'ADMIN'});
+    assert.equal(result.status,200);
+    const user=(await result.json()).data;
+    assert.match(user.avatar,/^\/api\/v1\/uploads\/[a-f0-9]{32}$/);
+    assert.equal(user.avatar,user.avatar_url);
+    assert.equal(user.id,1);
+    assert.equal(user.role,'USER');
+    const get=await handlePostgresUploads(new Request('https://example.test'+user.avatar),user.avatar,db,env);
+    assert.equal(get.status,200);
+    assert.deepEqual(Buffer.from(await get.arrayBuffer()),bytes);
+    const unchanged=await call({name:'New Name'});
+    assert.equal((await unchanged.json()).data.avatar,user.avatar);
+    assert.equal((await call({avatar_data:'data:image/jpeg;base64,'+Buffer.alloc(130000).toString('base64')})).status,413);
+    assert.equal((await call({avatar_data:'data:image/jpeg;base64,AAAA'})).status,415);
+    assert.equal((await db.query('SELECT COUNT(*)::int AS n FROM uploaded_images')).rows[0].n,1);
+    assert.equal((await db.query('SELECT avatar FROM users WHERE id=2')).rows[0].avatar,'/b.jpg');
+  });
+});
+
+test('public item search matches Vietnamese category and unaccented text, excludes hidden and deleted rows', {skip}, async () => {
+  await withPostgres({connectionString}, async db => {
+    await db.query("CREATE TEMP TABLE categories (id BIGINT PRIMARY KEY,name TEXT,slug TEXT)");
+    await db.query("CREATE TEMP TABLE locations (id BIGINT PRIMARY KEY,name TEXT,code TEXT)");
+    await db.query("CREATE TEMP TABLE items (id BIGINT PRIMARY KEY,client_request_id TEXT,title TEXT,type TEXT,category_id BIGINT,location_id BIGINT,date TEXT,time TEXT,description TEXT,color TEXT,brand TEXT,distinct_features TEXT,image_fingerprint TEXT,current_storage_location TEXT,custody_status TEXT,status TEXT,views INTEGER,user_id BIGINT,is_locked BOOLEAN DEFAULT FALSE,is_hidden BOOLEAN DEFAULT FALSE,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),deleted_at TIMESTAMPTZ)");
+    await db.query("CREATE TEMP TABLE item_images (id BIGSERIAL PRIMARY KEY,item_id BIGINT,image_url TEXT,is_primary BOOLEAN,sort_order INTEGER)");
+    await db.query("INSERT INTO categories VALUES (1,'Điện thoại','phone'),(2,'Ví','wallet')");
+    await db.query("INSERT INTO locations VALUES (1,'Thư viện','library')");
+    await db.query("INSERT INTO items (id,title,type,status,category_id,location_id,is_hidden,deleted_at) VALUES (1,'iPhone 14 Pro Max','FOUND','FOUND',1,1,FALSE,NULL),(2,'Samsung Galaxy','LOST','LOST',1,1,FALSE,NULL),(3,'Hidden phone','FOUND','FOUND',1,1,TRUE,NULL),(4,'Deleted phone','FOUND','FOUND',1,1,FALSE,NOW()),(5,'Ví da','FOUND','FOUND',2,1,FALSE,NULL)");
+    const search=async (term,extra='')=>{
+      const path='/api/v1/items';
+      const res=await handlePostgresItems(new Request('https://example.test'+path+'?search='+encodeURIComponent(term)+extra),path,db,{});
+      assert.equal(res.status,200);
+      return (await res.json()).data;
+    };
+    for(const q of ['điện thoại','dien thoai','ĐIỆN THOẠI']) {
+      const data=await search(q,'&limit=6');
+      assert.equal(data.total,2);
+      assert.deepEqual(data.items.map(i=>i.id).sort(),[1,2]);
+    }
+    assert.equal((await search('iPhone')).total,1);
+    assert.equal((await search('dien thoai','&type=FOUND')).total,1);
+    assert.equal((await search('%')).total,0);
   });
 });
