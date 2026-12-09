@@ -28,7 +28,7 @@ export function backDestination(state, currentIndex, currentPath) {
 export function scrollAction(previous, next, navigationType) {
   if (next.hash && (navigationType !== 'REPLACE' || previous?.hash !== next.hash || routePath(previous || {}) !== routePath(next))) return 'hash';
   if (navigationType === 'POP') return 'restore';
-  if (navigationType === 'REPLACE' && previous?.pathname === next.pathname) return 'preserve';
+  if (navigationType === 'REPLACE' && routePath(previous || {}) === routePath(next)) return 'preserve';
   return 'top';
 }
 
