@@ -8,7 +8,6 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import itemService from '../../services/itemService';
-import claimService from '../../services/claimService';
 import Button from '../../components/common/Button';
 import Input from '../../components/common/Input';
 import Modal from '../../components/common/Modal';
@@ -22,18 +21,20 @@ export default function ProfilePage() {
   const { user, updateProfile, logout } = useAuth();
   const navigate = useNavigate();
   const avatarInputRef = useRef(null);
+  const profileRequestRef = useRef(0);
 
   const DEFAULT_QUOTE = 'Sống tích cực, lan tỏa điều tốt đẹp cùng cộng đồng DNTU!';
 
   const [stats, setStats] = useState({
-    posts: 0,
-    claims: 0,
-    returned: 0,
-    thanks: 0,
-    views: 0
+    posts: null,
+    returned: null,
+    thanks: null,
+    views: null
   });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [postsUnavailable, setPostsUnavailable] = useState(false);
+  const [notificationsUnavailable, setNotificationsUnavailable] = useState(false);
 
   // Filter tabs for "Bài đăng của tôi"
   const [postFilterTab, setPostFilterTab] = useState('ALL'); // ALL, ACTIVE, RETURNED, HIDDEN
@@ -84,39 +85,40 @@ export default function ProfilePage() {
       setQuoteInput(user.quote || DEFAULT_QUOTE);
       loadData();
     }
+    return () => { profileRequestRef.current += 1; };
   }, [user]);
 
   const loadData = async () => {
+    if (!user?.id) return;
+    const requestId = ++profileRequestRef.current;
+    setLoading(true);
+    setLoadError('');
+    // The overview does not display a claim count. Do not make it depend on
+    // an unrelated claims request, and keep successful sections independent.
     try {
-      setLoading(true);
-      setLoadError('');
-      const [myItems, claims, userNotifications] = await Promise.all([
-        itemService.getItemsByUser(user?.id),
-        claimService.getClaims({ claimantId: user?.id }),
-        notificationService.getByUser(user?.id),
+      const [itemsResult, notificationResult] = await Promise.allSettled([
+        itemService.getItemsByUser(user.id),
+        notificationService.getByUser(user.id),
       ]);
-      setNotifications(userNotifications);
-      const thanks = userNotifications.filter(notification => String(notification.type || '').toUpperCase().includes('THANK')).length;
-      const returnedItems = myItems.filter(i => ['RETURNED', 'RESOLVED', 'CLOSED'].includes(i.status));
-
-      if (myItems.length > 0) {
-        setUserPosts(myItems);
-        setStats({
-          posts: myItems.length,
-          claims: claims.length,
-          returned: returnedItems.length,
-          thanks,
-          views: myItems.reduce((total, item) => total + Number(item.views || 0), 0)
-        });
-      } else {
-        setUserPosts([]);
-        setStats({ posts: 0, claims: claims.length, returned: 0, thanks, views: 0 });
-      }
-    } catch (err) {
-      console.error(err);
-      setLoadError(err.message || 'Không thể tải dữ liệu hồ sơ.');
+      if (requestId !== profileRequestRef.current) return;
+      const errors = [];
+      const items = itemsResult.status === 'fulfilled' && Array.isArray(itemsResult.value) ? itemsResult.value : null;
+      const rows = notificationResult.status === 'fulfilled' && Array.isArray(notificationResult.value) ? notificationResult.value : null;
+      setPostsUnavailable(items === null);
+      setNotificationsUnavailable(rows === null);
+      setUserPosts(items ?? []);
+      setNotifications(rows ?? []);
+      setStats({
+        posts: items?.length ?? null,
+        returned: items ? items.filter(i => ['RETURNED', 'RESOLVED', 'CLOSED'].includes(i.status)).length : null,
+        views: items ? items.reduce((total, item) => total + Number(item.views || 0), 0) : null,
+        thanks: rows ? rows.filter(n => String(n.type || '').toUpperCase().includes('THANK')).length : null,
+      });
+      if (!items) errors.push('bài đăng và thống kê vật phẩm');
+      if (!rows) errors.push('thông báo');
+      if (errors.length) setLoadError('Chưa tải được ' + errors.join(', ') + '. Vui lòng thử lại.');
     } finally {
-      setLoading(false);
+      if (requestId === profileRequestRef.current) setLoading(false);
     }
   };
 
@@ -310,15 +312,15 @@ export default function ProfilePage() {
         </div>
       </section>
 
+      {/* MAIN CONTENT LAYOUT (2 Columns) */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-12 sm:-mt-16 md:-mt-20 relative z-20 pb-16">
       {loadError && (
-        <div className="relative z-30 mx-auto mt-4 flex max-w-7xl flex-col gap-3 px-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8" role="alert">
-          <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{loadError}</p>
+        <div className="mb-4 flex flex-col gap-2 rounded-2xl border border-red-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between" role="alert">
+          <p className="text-sm text-red-800">{loadError}</p>
           <Button type="button" variant="outline" size="sm" onClick={loadData}>Thử tải lại</Button>
         </div>
       )}
 
-      {/* MAIN CONTENT LAYOUT (2 Columns) */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-12 sm:-mt-16 md:-mt-20 relative z-20 pb-16">
         <div className="flex flex-col lg:flex-row gap-6">
 
           {/* LEFT COLUMN: User Profile Sidebar */}
@@ -471,7 +473,7 @@ export default function ProfilePage() {
                     <FileText className="w-4 h-4 text-stone-500" />
                     <span>Bài đăng của tôi</span>
                   </div>
-                  <span className="text-xs text-stone-400">{stats.posts}</span>
+                  <span className="text-xs text-stone-400">{stats.posts ?? '—'}</span>
                 </Link>
 
                 <Link
@@ -549,7 +551,7 @@ export default function ProfilePage() {
                 </div>
                 <div>
                   <div className="text-xl sm:text-2xl font-extrabold text-stone-900 leading-none">
-                    {stats.posts}
+                    {stats.posts ?? '—'}
                   </div>
                   <div className="text-[12px] sm:text-xs text-stone-500 mt-1 font-medium">
                     Bài đăng của tôi
@@ -564,7 +566,7 @@ export default function ProfilePage() {
                 </div>
                 <div>
                   <div className="text-xl sm:text-2xl font-extrabold text-stone-900 leading-none">
-                    {stats.thanks}
+                    {stats.thanks ?? '—'}
                   </div>
                   <div className="text-[12px] sm:text-xs text-stone-500 mt-1 font-medium">
                     Lượt cảm ơn
@@ -579,7 +581,7 @@ export default function ProfilePage() {
                 </div>
                 <div>
                   <div className="text-xl sm:text-2xl font-extrabold text-stone-900 leading-none">
-                    {stats.views}
+                    {stats.views ?? '—'}
                   </div>
                   <div className="text-[12px] sm:text-xs text-stone-500 mt-1 font-medium">
                     Lượt xem
@@ -594,7 +596,7 @@ export default function ProfilePage() {
                 </div>
                 <div>
                   <div className="text-xl sm:text-2xl font-extrabold text-stone-900 leading-none">
-                    {stats.returned}
+                    {stats.returned ?? '—'}
                   </div>
                   <div className="text-[12px] sm:text-xs text-stone-500 mt-1 font-medium">
                     Đồ đã nhận lại
@@ -807,10 +809,10 @@ export default function ProfilePage() {
                   {/* Filter Tabs */}
                   <div className="flex items-center gap-2 border-b border-[#F0EDE8] pb-3 mb-4 text-xs font-medium overflow-x-auto">
                     {[
-                      { key: 'ALL', label: `Tất cả (${postCounts.ALL})` },
-                      { key: 'ACTIVE', label: `Đang hiển thị (${postCounts.ACTIVE})` },
-                      { key: 'RETURNED', label: `Đã nhận lại (${postCounts.RETURNED})` },
-                      { key: 'HIDDEN', label: `Đã ẩn (${postCounts.HIDDEN})` }
+                      { key: 'ALL', label: `Tất cả (${postsUnavailable ? '—' : postCounts.ALL})` },
+                      { key: 'ACTIVE', label: `Đang hiển thị (${postsUnavailable ? '—' : postCounts.ACTIVE})` },
+                      { key: 'RETURNED', label: `Đã nhận lại (${postsUnavailable ? '—' : postCounts.RETURNED})` },
+                      { key: 'HIDDEN', label: `Đã ẩn (${postsUnavailable ? '—' : postCounts.HIDDEN})` }
                     ].map(tab => (
                       <button
                         key={tab.key}
@@ -829,6 +831,8 @@ export default function ProfilePage() {
 
                   {/* Posts List */}
                   <div className="space-y-3">
+                    {postsUnavailable && <p className="text-sm text-red-700">Chưa tải được bài đăng.</p>}
+                    {!postsUnavailable && filteredUserPosts.length === 0 && <p className="text-sm text-stone-500">Không có bài đăng phù hợp.</p>}
                     {filteredUserPosts.map((item) => (
                       <div
                         key={item.id}
@@ -905,7 +909,7 @@ export default function ProfilePage() {
                       <Bell className="w-4 h-4 text-[#981B1E]" />
                       <h4 className="text-sm font-bold text-stone-900">Thông báo mới</h4>
                       <span className="w-5 h-5 rounded-full bg-[#981B1E] text-white text-[10px] font-bold flex items-center justify-center">
-                        {notifications.filter(notification => !notification.read).length}
+                        {notificationsUnavailable ? '—' : notifications.filter(notification => !notification.read).length}
                       </span>
                     </div>
                     <Link
@@ -933,7 +937,7 @@ export default function ProfilePage() {
                       </div>
                     ))}
                     {notifications.length === 0 && (
-                      <p className="text-xs text-stone-500 py-3 text-center">Chưa có thông báo mới.</p>
+                      <p className="text-xs text-stone-500 py-3 text-center">{notificationsUnavailable ? 'Chưa tải được thông báo.' : 'Chưa có thông báo mới.'}</p>
                     )}
                   </div>
                 </div>

@@ -47,16 +47,30 @@ export function validateApiHealth(health) {
   return health;
 }
 
-export async function verifyHealth({ sourceSha, deploymentId, deploymentUrl, productionUrl = 'https://unifind-dntu.pages.dev', fetchJson = request }) {
+export async function verifyHealth({ sourceSha, deploymentId, deploymentUrl, productionUrl = 'https://unifind-dntu.pages.dev', fetchJson = request, attempts = 6, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
   assertSha(sourceSha, 'source SHA');
   if (!deploymentId || !deploymentUrl) throw new Error('deployment identity is incomplete');
-  const [productionRelease, apiHealth] = await Promise.all([
-    fetchJson(new URL('/release.json', productionUrl).href, { headers: { 'cache-control': 'no-cache' } }),
-    fetchJson(new URL('/api/health', productionUrl).href, { headers: { 'cache-control': 'no-cache' } }),
-  ]);
-  if (productionRelease?.schema !== 1 || productionRelease.source_sha !== sourceSha) throw new Error('deployed release provenance does not match the exact source SHA');
-  validateApiHealth(apiHealth);
-  return { deploymentId, deploymentUrl, productionUrl };
+  if (new URL(productionUrl).origin !== 'https://unifind-dntu.pages.dev') throw new Error('production verification target is invalid');
+  // Immutable deployment URLs can be Access-protected. The canonical site
+  // must independently attest both the frontend and the live Worker SHA.
+  let failure;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const options = { headers: { 'cache-control': 'no-cache, no-store', pragma: 'no-cache' }, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000) };
+    try {
+      const [productionRelease, apiHealth] = await Promise.all([
+        fetchJson(new URL('/release.json', productionUrl).href, options),
+        fetchJson(new URL('/api/health', productionUrl).href, options),
+      ]);
+      if (productionRelease?.schema !== 1 || productionRelease.source_sha !== sourceSha) throw new Error('deployed release provenance does not match the exact source SHA');
+      validateApiHealth(apiHealth);
+      if (apiHealth.release_sha !== sourceSha || apiHealth.ready !== true || apiHealth.business_ready !== true || apiHealth.storage !== 'hyperdrive') throw new Error('production Worker release or readiness does not match the exact source SHA');
+      return { deploymentId, deploymentUrl, productionUrl };
+    } catch (error) {
+      failure = error;
+      if (attempt + 1 < attempts) await sleep(5000);
+    }
+  }
+  throw failure ?? new Error('production verification failed');
 }
 
 export async function createAttestation({ sourceSha, deploymentId, deploymentUrl, manifestSha256, repository, runId, actor, triggeringActor, output }) {
