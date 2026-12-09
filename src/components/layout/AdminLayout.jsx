@@ -8,6 +8,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useRealtime } from '../../context/RealtimeContext';
 import notificationService from '../../services/notificationService';
+import { notificationDestination } from '../../services/notificationDestination';
 import { formatRelative } from '../../utils';
 import { toast } from 'sonner';
 
@@ -208,13 +209,8 @@ export default function AdminLayout() {
           prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
         );
       }
-      if (notif.type?.includes('claim')) {
-        navigate('/admin/claims');
-      } else if (notif.type?.includes('user')) {
-        navigate('/admin/users');
-      } else {
-        navigate('/admin/posts');
-      }
+      const destination = notificationDestination(notif, 'ADMIN');
+      if (destination) navigate(destination);
     } catch (err) {
       console.error(err);
     }

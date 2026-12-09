@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import notificationService from '../../services/notificationService';
+import { notificationDestination, notificationType } from '../../services/notificationDestination';
 import EmptyState from '../../components/common/EmptyState';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import { formatRelative } from '../../utils';
@@ -47,26 +48,27 @@ export default function NotificationsPage() {
       if (String(activeUserIdRef.current) === String(requestUserId) && userNotifs) {
         // Map user notifications to match UI presentation
         const mappedUserNotifs = userNotifs.map((n) => {
+          const normalizedType = notificationType(n);
           let badge = 'Xem chi tiết';
           let badgeType = 'detail';
           let isImportant = false;
           let isSystem = false;
           let type = 'item';
 
-          if (n.type?.includes('match')) {
+          if (normalizedType.includes('MATCH')) {
             badge = '★ Trùng khớp';
             badgeType = 'important';
             isImportant = true;
             type = 'item';
-          } else if (n.type?.includes('claim')) {
+          } else if (normalizedType.includes('CLAIM')) {
             badge = 'Xác minh';
             badgeType = 'detail';
             type = 'security';
-          } else if (n.type?.includes('handover')) {
+          } else if (normalizedType.includes('HANDOVER')) {
             badge = 'Bàn giao';
             badgeType = 'community';
             type = 'thanks';
-          } else if (n.type?.includes('chat_message')) {
+          } else if (normalizedType === 'CHAT_MESSAGE') {
             badge = 'Xem tin nhắn';
             badgeType = 'message';
             isImportant = true;
@@ -89,9 +91,7 @@ export default function NotificationsPage() {
             timeText: formatRelative(n.createdAt) || 'Gần đây',
             read: n.read,
             relatedId: n.relatedId,
-            link: n.type?.includes('chat_message')
-              ? '/messages'
-              : (n.relatedId ? `/items/${n.relatedId}` : null),
+            link: notificationDestination(n, user?.role),
           };
         });
 
@@ -103,7 +103,7 @@ export default function NotificationsPage() {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [user?.id]);
+  }, [user?.id, user?.role]);
 
   useEffect(() => {
     activeUserIdRef.current = user?.id;
@@ -128,6 +128,10 @@ export default function NotificationsPage() {
   const handleNotificationClick = async (item) => {
     if (markingIds.has(item.id) || markingAll) return;
     try {
+      if (item.link) {
+        navigate(item.link);
+      }
+
       if (!item.read) {
         setMarkingIds(previous => new Set(previous).add(item.id));
         if (user?.id) {
@@ -138,9 +142,6 @@ export default function NotificationsPage() {
         );
       }
 
-      if (item.link) {
-        navigate(item.link);
-      }
     } catch (err) {
       console.error(err);
       toast.error(err.message || 'Không thể đồng bộ trạng thái thông báo.');
@@ -483,11 +484,12 @@ export default function NotificationsPage() {
             </div>
           ) : (
             filteredNotifications.map((n) => (
-              <div
+              <button
+                type="button"
                 key={n.id}
                 onClick={() => handleNotificationClick(n)}
                 aria-busy={markingIds.has(n.id) || undefined}
-                className={`bg-white rounded-2xl border border-[#ECE7E0] p-4 sm:p-5 flex items-start justify-between gap-3 sm:gap-4 transition-all duration-200 hover:shadow-card-hover hover:border-[#D9D2C7] cursor-pointer group ${
+                className={`w-full text-left bg-white rounded-2xl border border-[#ECE7E0] p-4 sm:p-5 flex items-start justify-between gap-3 sm:gap-4 transition-all duration-200 hover:shadow-card-hover hover:border-[#D9D2C7] cursor-pointer group ${
                   !n.read ? 'bg-red-50/15' : ''
                 }`}
               >
@@ -519,7 +521,7 @@ export default function NotificationsPage() {
                   </span>
                   <ChevronRight className="hidden w-5 h-5 text-stone-400 group-hover:text-[#7A1D24] group-hover:translate-x-0.5 transition-all sm:block" />
                 </div>
-              </div>
+              </button>
             ))
           )}
         </div>
