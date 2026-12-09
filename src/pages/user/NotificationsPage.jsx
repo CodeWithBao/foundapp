@@ -23,14 +23,20 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import notificationService from '../../services/notificationService';
 import { notificationDestination, notificationType } from '../../services/notificationDestination';
+import { readPublicStatistics } from '../../services/publicStatistics';
+import { useLiveStatistics } from '../../hooks/useLiveStatistics';
 import EmptyState from '../../components/common/EmptyState';
 import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import { formatDateTime } from '../../utils';
 import { toast } from 'sonner';
 
+const numberFormat = new Intl.NumberFormat('vi-VN');
+const percentFormat = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 });
+
 export default function NotificationsPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { data: publicStatistics } = useLiveStatistics(readPublicStatistics);
   const [activeTab, setActiveTab] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [notifications, setNotifications] = useState([]);
@@ -553,7 +559,7 @@ export default function NotificationsPage() {
               </div>
               <div>
                 <div className="text-base sm:text-lg font-bold text-[#1C2530] leading-none">
-                  1.200+
+                  {publicStatistics ? numberFormat.format(publicStatistics.members) : '—'}
                 </div>
                 <div className="text-[11px] sm:text-xs text-stone-500 mt-1 font-normal break-words">
                   Thành viên tham gia
@@ -568,7 +574,7 @@ export default function NotificationsPage() {
               </div>
               <div>
                 <div className="text-base sm:text-lg font-bold text-[#1C2530] leading-none">
-                  680+
+                  {publicStatistics ? numberFormat.format(publicStatistics.returned) : '—'}
                 </div>
                 <div className="text-[11px] sm:text-xs text-stone-500 mt-1 font-normal break-words">
                   Vật phẩm đã được trao trả
@@ -583,7 +589,7 @@ export default function NotificationsPage() {
               </div>
               <div>
                 <div className="text-base sm:text-lg font-bold text-[#1C2530] leading-none">
-                  100%
+                  {publicStatistics?.rate == null ? '—' : `${percentFormat.format(publicStatistics.rate)}%`}
                 </div>
                 <div className="text-[11px] sm:text-xs text-stone-500 mt-1 font-normal break-words">
                   Vì một cộng đồng tử tế
