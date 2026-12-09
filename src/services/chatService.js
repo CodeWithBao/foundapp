@@ -14,6 +14,7 @@ function normalizeMessage(message = {}) {
   return {
     ...message,
     conversationId: message.conversationId ?? message.conversation_id,
+    clientId: message.clientId ?? message.client_message_id,
     senderId: message.senderId ?? message.sender_id,
     senderName: message.senderName ?? message.sender_name ?? message.sender?.name ?? 'Người dùng DNTU',
     senderAvatar: message.senderAvatar ?? message.sender_avatar ?? message.sender?.avatar_url ?? message.sender?.avatar ?? null,
@@ -131,7 +132,8 @@ export const chatService = {
     return withFallback(
       async () => {
         const rows = await apiClient.get('/chats');
-        return (Array.isArray(rows) ? rows : []).map(normalizeConversation);
+        if (!Array.isArray(rows)) throw new Error('Dữ liệu hội thoại không hợp lệ.');
+        return rows.map(normalizeConversation);
       },
       async () => {
         await delay();
@@ -173,7 +175,7 @@ export const chatService = {
         localChat.saveChats(chats);
       },
     );
-    notifyDataChanged();
+    if (result?.updated === undefined || result.updated > 0) notifyDataChanged();
     return result;
   },
 
