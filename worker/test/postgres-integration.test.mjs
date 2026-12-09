@@ -257,3 +257,29 @@ test('legacy claims schema supports authenticated list and detail without client
     assert.deepEqual((await (await call('/api/v1/claims',1)).json()).data,[]);
   });
 });
+
+test('public item search matches Vietnamese category and unaccented text, excludes hidden and deleted rows', {skip}, async () => {
+  await withPostgres({connectionString}, async db => {
+    await db.query("CREATE TEMP TABLE categories (id BIGINT PRIMARY KEY,name TEXT,slug TEXT)");
+    await db.query("CREATE TEMP TABLE locations (id BIGINT PRIMARY KEY,name TEXT,code TEXT)");
+    await db.query("CREATE TEMP TABLE items (id BIGINT PRIMARY KEY,client_request_id TEXT,title TEXT,type TEXT,category_id BIGINT,location_id BIGINT,date TEXT,time TEXT,description TEXT,color TEXT,brand TEXT,distinct_features TEXT,image_fingerprint TEXT,current_storage_location TEXT,custody_status TEXT,status TEXT,views INTEGER,user_id BIGINT,is_locked BOOLEAN DEFAULT FALSE,is_hidden BOOLEAN DEFAULT FALSE,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),deleted_at TIMESTAMPTZ)");
+    await db.query("CREATE TEMP TABLE item_images (id BIGSERIAL PRIMARY KEY,item_id BIGINT,image_url TEXT,is_primary BOOLEAN,sort_order INTEGER)");
+    await db.query("INSERT INTO categories VALUES (1,'Điện thoại','phone'),(2,'Ví','wallet')");
+    await db.query("INSERT INTO locations VALUES (1,'Thư viện','library')");
+    await db.query("INSERT INTO items (id,title,type,status,category_id,location_id,is_hidden,deleted_at) VALUES (1,'iPhone 14 Pro Max','FOUND','FOUND',1,1,FALSE,NULL),(2,'Samsung Galaxy','LOST','LOST',1,1,FALSE,NULL),(3,'Hidden phone','FOUND','FOUND',1,1,TRUE,NULL),(4,'Deleted phone','FOUND','FOUND',1,1,FALSE,NOW()),(5,'Ví da','FOUND','FOUND',2,1,FALSE,NULL)");
+    const search=async (term,extra='')=>{
+      const path='/api/v1/items';
+      const res=await handlePostgresItems(new Request('https://example.test'+path+'?search='+encodeURIComponent(term)+extra),path,db,{});
+      assert.equal(res.status,200);
+      return (await res.json()).data;
+    };
+    for(const q of ['điện thoại','dien thoai','ĐIỆN THOẠI']) {
+      const data=await search(q,'&limit=6');
+      assert.equal(data.total,2);
+      assert.deepEqual(data.items.map(i=>i.id).sort(),[1,2]);
+    }
+    assert.equal((await search('iPhone')).total,1);
+    assert.equal((await search('dien thoai','&type=FOUND')).total,1);
+    assert.equal((await search('%')).total,0);
+  });
+});

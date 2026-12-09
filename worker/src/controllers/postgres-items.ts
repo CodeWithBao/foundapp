@@ -99,7 +99,13 @@ export async function handlePostgresItems(request: Request, path: string, db: Po
         }
         add('i.created_at >= ?', parsedDate.toISOString());
       }
-      if (url.searchParams.get('search')) { const search = `%${url.searchParams.get('search')!.trim()}%`; add('(i.title ILIKE ? OR i.description ILIKE ?)', search); values.push(search); where[where.length - 1] = `(i.title ILIKE $${values.length - 1} OR i.description ILIKE $${values.length})`; }
+      const rawSearch = url.searchParams.get('search')?.trim();
+      if (rawSearch) {
+        const query = field(rawSearch, 200).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replaceAll('đ', 'd');
+        const pattern = '%' + query.replace(/[!%_]/g, ch => '!' + ch) + '%';
+        const fields = "concat_ws(' ', i.title, i.description, i.brand, i.color, (SELECT name FROM categories sc WHERE sc.id=i.category_id), (SELECT name FROM locations sl WHERE sl.id=i.location_id))";
+        add(`translate(lower(${fields}), 'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ', 'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd') LIKE ? ESCAPE '!'`, pattern);
+      }
       const count = await db.query<{ count: string }>(`SELECT COUNT(*)::text AS count FROM items i WHERE ${where.join(' AND ')}`, values);
       const offset = (page - 1) * limit;
       const sort = url.searchParams.get('sort');

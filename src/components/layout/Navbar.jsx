@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import DNTULogo from '../common/DNTULogo';
 import Avatar from '../common/Avatar';
 import Button from '../common/Button';
+import ItemSearchInput from '../common/ItemSearchInput';
 import { ROLES } from '../../constants';
 import { useRealtime } from '../../context/RealtimeContext';
 
@@ -148,12 +149,14 @@ export default function Navbar() {
             <div className="h-3.5 w-px bg-[#E4DDD5] mx-1.5 shrink-0" />
 
             <div className="relative flex w-36 min-w-0 items-center">
-              <input
-                type="text"
+              <ItemSearchInput
                 value={navSearch}
-                onChange={(e) => setNavSearch(e.target.value)}
+                onChange={setNavSearch}
+                onSelect={item => navigate('/items/' + item.id)}
+                category={['all','lost','found'].includes(navCategory) ? 'all' : navCategory}
+                type={['lost','found'].includes(navCategory) ? navCategory.toUpperCase() : 'all'}
                 placeholder="Tìm đồ thất lạc..."
-                className="min-w-0 flex-1 bg-transparent px-1 text-xs text-ink placeholder:text-ink-muted/80 focus:outline-none"
+                className="w-full min-w-0 bg-transparent px-1 text-xs text-ink placeholder:text-ink-muted/80 focus:outline-none"
               />
               {navSearch && (
                 <button
@@ -330,12 +333,14 @@ export default function Navbar() {
             className="flex items-center bg-[#F5F2EB] rounded-xl px-3 py-2 border border-[#E4DDD5] focus-within:border-accent focus-within:bg-white transition-all shadow-2xs mb-2"
           >
             <Search className="w-4 h-4 text-ink-muted mr-2 shrink-0" />
-            <input
-              type="text"
+            <ItemSearchInput
               value={navSearch}
-              onChange={(e) => setNavSearch(e.target.value)}
+              onChange={setNavSearch}
+              onSelect={item => { setMobileMenuOpen(false); navigate('/items/' + item.id); }}
+              category={['all','lost','found'].includes(navCategory) ? 'all' : navCategory}
+              type={['lost','found'].includes(navCategory) ? navCategory.toUpperCase() : 'all'}
               placeholder="Tìm kiếm đồ thất lạc..."
-              className="min-w-0 bg-transparent text-sm text-ink placeholder:text-ink-muted/80 focus:outline-none flex-1"
+              className="w-full min-w-0 bg-transparent text-sm text-ink placeholder:text-ink-muted/80 focus:outline-none"
             />
             {navSearch && (
               <button
