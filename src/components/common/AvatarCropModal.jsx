@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { X, ZoomIn, ZoomOut, Move, RotateCw, Check } from 'lucide-react';
 import Button from './Button';
+import { toast } from 'sonner';
 
 /**
  * AvatarCropModal: Cho phép căn chỉnh ảnh trong khung tròn (kéo chuột/chạm hoặc phím mũi tên)
@@ -20,6 +21,7 @@ export default function AvatarCropModal({
   const [description, setDescription] = useState('');
   const [imgNaturalSize, setImgNaturalSize] = useState({ width: 0, height: 0 });
   const [isLoaded, setIsLoaded] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const containerRef = useRef(null);
   const imgRef = useRef(null);
@@ -137,8 +139,9 @@ export default function AvatarCropModal({
   }, [isOpen, handleKeyDown]);
 
   // Xuất ảnh ra Canvas và lưu
-  const handleConfirmCrop = () => {
-    if (!imgRef.current || !isLoaded) return;
+  const handleConfirmCrop = async () => {
+    if (!imgRef.current || !isLoaded || saving) return;
+    setSaving(true);
 
     try {
       const canvas = document.createElement('canvas');
@@ -146,7 +149,7 @@ export default function AvatarCropModal({
       canvas.height = OUTPUT_SIZE;
       const ctx = canvas.getContext('2d');
 
-      if (!ctx) return;
+      if (!ctx) throw new Error('Không thể xử lý ảnh.');
 
       const baseScale = getBaseScale();
       const scaleMultiplier = baseScale * zoom;
@@ -175,12 +178,17 @@ export default function AvatarCropModal({
       );
       ctx.restore();
 
-      const croppedDataUrl = canvas.toDataURL('image/jpeg', 0.94);
-      onSave(croppedDataUrl, description);
+      let croppedDataUrl = '';
+      for (const quality of [0.9, 0.8, 0.7, 0.6, 0.45, 0.3]) {
+        croppedDataUrl = canvas.toDataURL('image/jpeg', quality);
+        if (croppedDataUrl.length <= 160 * 1024) break;
+      }
+      if (!croppedDataUrl.startsWith('data:image/jpeg;base64,') || croppedDataUrl.length > 160 * 1024) throw new Error('Không thể nén ảnh. Vui lòng chọn ảnh khác.');
+      await onSave(croppedDataUrl, description);
       onClose();
     } catch (err) {
-      console.error('Lỗi cắt ảnh:', err);
-    }
+      toast.error(err.message || 'Không thể xử lý ảnh.');
+    } finally { setSaving(false); }
   };
 
   if (!isOpen) return null;
@@ -233,6 +241,7 @@ export default function AvatarCropModal({
                 src={imageSrc}
                 alt="Crop preview"
                 onLoad={handleImageLoad}
+                onError={() => { setIsLoaded(false); toast.error('Không thể mở ảnh. Vui lòng chọn ảnh JPG, PNG hoặc WebP hợp lệ.'); }}
                 draggable={false}
                 className="absolute max-w-none pointer-events-none transition-transform duration-75 will-change-transform"
                 style={{
@@ -343,6 +352,8 @@ export default function AvatarCropModal({
             type="button"
             variant="primary"
             onClick={handleConfirmCrop}
+            disabled={!isLoaded || saving}
+            loading={saving}
             icon={Check}
             className="bg-[#981B1E] hover:bg-[#741216] text-white shadow-sm"
           >

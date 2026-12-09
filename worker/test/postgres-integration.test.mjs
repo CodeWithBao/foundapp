@@ -7,6 +7,8 @@ import { handlePostgresItems } from '../src/controllers/postgres-items.ts';
 import { handlePostgresChats } from '../src/controllers/postgres-chats.ts';
 import { handlePostgresNotifications } from '../src/controllers/postgres-notifications.ts';
 import { handlePostgresClaims } from '../src/controllers/postgres-claims.ts';
+import { handlePostgresUsers } from '../src/controllers/postgres-users.ts';
+import { handlePostgresUploads } from '../src/controllers/postgres-uploads.ts';
 import { issuePostgresToken } from '../src/services/postgres-auth.ts';
 
 const connectionString = process.env.POSTGRES_TEST_URL;
@@ -255,5 +257,36 @@ test('legacy claims schema supports authenticated list and detail without client
     assert.equal((await detail.json()).data.item.title,'Mouse');
     assert.equal((await call('/api/v1/claims/9',1)).status,403);
     assert.deepEqual((await (await call('/api/v1/claims',1)).json()).data,[]);
+  });
+});
+
+test('authenticated profile avatar stores bounded JPEG and returns durable URL', {skip}, async () => {
+  const env={JWT_SECRET:'synthetic-avatar-integration-test'};
+  await withPostgres({connectionString}, async db => {
+    await db.query("CREATE TEMP TABLE users (id BIGINT PRIMARY KEY,name TEXT,email TEXT,password_hash TEXT,role TEXT,phone TEXT,student_id TEXT,avatar TEXT,avatar_url TEXT,google_sub TEXT,auth_provider TEXT,status TEXT,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),deleted_at TIMESTAMPTZ,auth_revoked_at BIGINT DEFAULT 0)");
+    await db.query("CREATE TEMP TABLE uploaded_images (id TEXT PRIMARY KEY,user_id BIGINT,content_type TEXT,file_name TEXT,size INTEGER,data BYTEA,created_at TIMESTAMPTZ)");
+    await db.query("INSERT INTO users (id,name,email,role,status,auth_provider,avatar,avatar_url) VALUES (1,'QA A','a@example.test','USER','ACTIVE','LOCAL','/old.jpg','/old.jpg'),(2,'QA B','b@example.test','USER','ACTIVE','LOCAL','/b.jpg','/b.jpg')");
+    const account=(await db.query('SELECT * FROM users WHERE id=1')).rows[0];
+    const token=await issuePostgresToken(account,env);
+    const path='/api/v1/users/profile';
+    const call=body=>handlePostgresUsers(new Request('https://example.test'+path,{method:'PUT',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body)}),path,db,env);
+    const bytes=Buffer.alloc(22000,1); bytes.set([255,216,255]); bytes.set([255,217],bytes.length-2);
+    const avatar_data='data:image/jpeg;base64,'+bytes.toString('base64');
+    const result=await call({avatar_data,id:2,role:'ADMIN'});
+    assert.equal(result.status,200);
+    const user=(await result.json()).data;
+    assert.match(user.avatar,/^\/api\/v1\/uploads\/[a-f0-9]{32}$/);
+    assert.equal(user.avatar,user.avatar_url);
+    assert.equal(user.id,1);
+    assert.equal(user.role,'USER');
+    const get=await handlePostgresUploads(new Request('https://example.test'+user.avatar),user.avatar,db,env);
+    assert.equal(get.status,200);
+    assert.deepEqual(Buffer.from(await get.arrayBuffer()),bytes);
+    const unchanged=await call({name:'New Name'});
+    assert.equal((await unchanged.json()).data.avatar,user.avatar);
+    assert.equal((await call({avatar_data:'data:image/jpeg;base64,'+Buffer.alloc(130000).toString('base64')})).status,413);
+    assert.equal((await call({avatar_data:'data:image/jpeg;base64,AAAA'})).status,415);
+    assert.equal((await db.query('SELECT COUNT(*)::int AS n FROM uploaded_images')).rows[0].n,1);
+    assert.equal((await db.query('SELECT avatar FROM users WHERE id=2')).rows[0].avatar,'/b.jpg');
   });
 });

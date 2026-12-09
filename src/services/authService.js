@@ -140,7 +140,11 @@ const authService = {
     const remember = isRememberedSession();
     return withFallback(
       async () => {
-        const user = normalizeUser(await apiClient.put('/users/profile', normalizePayload(data)));
+        const payload = normalizePayload(data);
+        // Send only editable fields, not the cached user or an existing avatar URL.
+        const changes = Object.fromEntries(['name', 'phone', 'student_id', 'faculty', 'quote'].filter(key => payload[key] !== undefined).map(key => [key, payload[key]]));
+        if (typeof payload.avatar === 'string' && payload.avatar.startsWith('data:image/jpeg;base64,')) changes.avatar_data = payload.avatar;
+        const user = normalizeUser(await apiClient.put('/users/profile', changes));
         if (!isLatestAuthAttempt(attempt) || getSessionToken() !== token) return null;
         return persistSession({ token, user }, remember, attempt) ? user : null;
       },
