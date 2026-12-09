@@ -9,7 +9,8 @@ const item={key:'item1',pathname:'/items/19',search:''};
 test('new navigation resets even on the same path; only internal replace preserves',()=>{
   assert.equal(scrollAction(item,home,'PUSH'),'top');
   assert.equal(scrollAction(search,{...search,key:'search2',search:'?q=wallet'},'PUSH'),'top');
-  assert.equal(scrollAction(search,{...search,key:'search2',search:'?q=wallet'},'REPLACE'),'preserve');
+  assert.equal(scrollAction(search,{...search,key:'search2',search:'?q=wallet'},'REPLACE'),'top');
+  assert.equal(scrollAction(search,{...search,key:'search2'},'REPLACE'),'preserve');
   assert.equal(scrollAction(item,search,'POP'),'restore');
   assert.equal(scrollAction(item,{...home,hash:'#guide'},'PUSH'),'hash');
 });
