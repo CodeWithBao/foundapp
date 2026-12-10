@@ -19,7 +19,7 @@ export default function DNTULogo({ size = 'md', showText = true, light = false, 
       {showText && (
         <div className={`${compactOnMobile ? 'hidden min-[390px]:flex' : 'flex'} min-w-0 flex-col`}>
           <span className={`font-serif font-bold ${s.text} leading-none tracking-tight ${light ? 'text-white' : 'text-burgundy-600'}`}>
-            UNIFIND <span className="text-champagne-500 font-sans font-black tracking-normal">DNTU</span>
+            UNIFIND <span className={`${light ? 'text-champagne-300' : 'text-burgundy-600'} font-sans font-black tracking-normal`}>DNTU</span>
           </span>
           <span className={`${s.subtitle} font-medium tracking-wider uppercase ${light ? 'text-cream-100/90' : 'text-burgundy-700'} leading-tight mt-0.5`}>
             Trường ĐH Công nghệ Đồng Nai

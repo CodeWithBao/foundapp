@@ -1,14 +1,44 @@
-import { useLayoutEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import Navbar from './Navbar';
 import Footer from './Footer';
 import MobileNavigation from './MobileNavigation';
-import DNTUOwlAssistant from '../chatbot/DNTUOwlAssistant';
+import DNTUOwlLauncher from '../chatbot/DNTUOwlLauncher';
+
+let assistantModulePromise;
+const loadAssistant = () => {
+  assistantModulePromise ||= import('../chatbot/DNTUOwlAssistant');
+  return assistantModulePromise;
+};
+const DNTUOwlAssistant = lazy(loadAssistant);
 
 export default function UserLayout() {
   const location = useLocation();
   const isMessagesPage = location.pathname === '/messages';
+  const [assistantReady, setAssistantReady] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const needsScriptFont = location.pathname === '/profile'
+    || location.pathname === '/student-card'
+    || location.pathname.startsWith('/items/');
   const shellRef = useRef(null);
+
+  useEffect(() => {
+    if (!needsScriptFont || document.querySelector('link[data-unifind-script-font]')) return;
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = 'https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&display=swap';
+    link.dataset.unifindScriptFont = 'true';
+    document.head.appendChild(link);
+  }, [needsScriptFont]);
+
+  const openAssistant = () => {
+    setAssistantReady(true);
+    setAssistantOpen(true);
+  };
+
+  const closeAssistant = () => {
+    setAssistantOpen(false);
+  };
 
   useLayoutEffect(() => {
     if (!isMessagesPage || !shellRef.current) return undefined;
@@ -43,7 +73,12 @@ export default function UserLayout() {
       </main>
       {!isMessagesPage && <Footer />}
       <MobileNavigation />
-      <DNTUOwlAssistant />
+      {!assistantOpen && <DNTUOwlLauncher onOpen={openAssistant} />}
+      {assistantReady && (
+        <Suspense fallback={<DNTUOwlLauncher onOpen={openAssistant} />}>
+          <DNTUOwlAssistant openSignal={assistantOpen} onClose={closeAssistant} hideLauncher />
+        </Suspense>
+      )}
     </div>
   );
 }

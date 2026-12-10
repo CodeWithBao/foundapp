@@ -1,16 +1,48 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { Link, useNavigate, useNavigationType, useLocation } from 'react-router-dom';
 import {
   Search, Send, Package, Users, FileText, ShieldCheck, Heart,
   MapPin, ArrowRight, ChevronRight, CheckCircle2, AlertTriangle, HelpCircle, X, ChevronDown
 } from 'lucide-react';
-import ItemCard from '../../components/common/ItemCard';
-import ItemSearchInput from '../../components/common/ItemSearchInput';
 import CategoryIcon from '../../components/common/CategoryIcon';
-import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import itemService from '../../services/itemService';
 import scrollRestorationService from '../../services/scrollRestorationService';
 import LivePublicStatistics from '../../components/common/LivePublicStatistics';
+import DeferredRecentItems from '../../components/common/DeferredRecentItems';
+
+const ItemSearchInput = lazy(() => import('../../components/common/ItemSearchInput'));
+
+function DeferredImage({ src, srcSet, sizes, ...props }) {
+  const imageRef = useRef(null);
+  const [isNearViewport, setIsNearViewport] = useState(false);
+
+  useEffect(() => {
+    const image = imageRef.current;
+    if (!image) return undefined;
+    if (!('IntersectionObserver' in window)) {
+      setIsNearViewport(true);
+      return undefined;
+    }
+
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      setIsNearViewport(true);
+      observer.disconnect();
+    }, { rootMargin: '300px 0px' });
+    observer.observe(image);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <img
+      ref={imageRef}
+      src={isNearViewport ? src : undefined}
+      srcSet={isNearViewport ? srcSet : undefined}
+      sizes={isNearViewport ? sizes : undefined}
+      {...props}
+    />
+  );
+}
 
 export default function HomePage() {
   const [items, setItems] = useState([]);
@@ -115,12 +147,7 @@ export default function HomePage() {
     <div data-route-scroll-pending={loading ? "true" : undefined} className="bg-[#F8F6F3] min-h-screen">
       {/* Hero Section matching 01_home.png */}
       <section
-        className="relative min-h-[520px] md:min-h-[580px] lg:min-h-[620px] flex items-center overflow-hidden"
-        style={{
-          backgroundImage: `url(/DNTU_Web_Asset_Kit/asset/campus_colorful_building.jpg)`,
-          backgroundSize: 'cover',
-          backgroundPosition: 'right center',
-        }}
+        className="unifind-home-hero relative min-h-[520px] md:min-h-[580px] lg:min-h-[620px] flex items-center overflow-hidden"
       >
         {/* Responsive Gradient overlay for legibility */}
         <div 
@@ -167,20 +194,29 @@ export default function HomePage() {
                 <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-ink-slate" />
               </div>
               <div className="flex min-w-0 flex-1 items-center pl-2 sm:pl-3">
-                <ItemSearchInput
+                <Suspense fallback={<input
+                  type="text"
                   value={searchQuery}
-                  onChange={setSearchQuery}
-                  onSelect={handleSearchSuggestion}
-                  category={searchCategory}
-                  type={searchType}
+                  onChange={event => setSearchQuery(event.target.value)}
                   placeholder="Tìm đồ thất lạc..."
                   className="w-full min-w-0 bg-transparent py-2 pr-1 text-sm leading-6 text-ink placeholder:text-ink-muted focus:outline-none sm:text-base"
-                />
+                  aria-label="Tìm đồ thất lạc..."
+                />}>
+                  <ItemSearchInput
+                    value={searchQuery}
+                    onChange={setSearchQuery}
+                    onSelect={handleSearchSuggestion}
+                    category={searchCategory}
+                    type={searchType}
+                    placeholder="Tìm đồ thất lạc..."
+                    className="w-full min-w-0 bg-transparent py-2 pr-1 text-sm leading-6 text-ink placeholder:text-ink-muted focus:outline-none sm:text-base"
+                  />
+                </Suspense>
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-muted hover:bg-paper-panel hover:text-ink"
+                    className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-ink-muted hover:bg-paper-panel hover:text-ink"
                     aria-label="Xóa từ khóa"
                   >
                     <X className="h-4 w-4" />
@@ -191,7 +227,7 @@ export default function HomePage() {
                 type="submit"
                 aria-label="Tìm kiếm"
                 title="Tìm kiếm"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-white shadow-sm transition-colors hover:bg-[#741216] active:scale-95"
+                className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full bg-accent text-white shadow-sm transition-colors hover:bg-[#741216] active:scale-95"
               >
                 <Search className="h-5 w-5" aria-hidden="true" />
               </button>
@@ -276,7 +312,8 @@ export default function HomePage() {
                       <button
                         key={tab.key}
                         onClick={() => setActiveTab(tab.key)}
-                        className={`px-3.5 py-1 text-xs rounded-full font-semibold transition-all ${
+                        aria-pressed={activeTab === tab.key}
+                        className={`min-h-11 px-3.5 text-xs rounded-full font-semibold transition-all ${
                           activeTab === tab.key
                             ? 'bg-[#981B1E] text-white shadow-xs'
                             : 'bg-paper-panel text-ink-slate hover:text-ink'
@@ -298,25 +335,7 @@ export default function HomePage() {
               </div>
 
               {/* Grid of items */}
-              {loading ? (
-                <LoadingSkeleton type="card" count={4} className="lg:grid-cols-2" compactOnMobile />
-              ) : filteredItems.length > 0 ? (
-                <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
-                  {filteredItems.slice(0, 4).map(item => (
-                    <ItemCard
-                      key={item.id}
-                      item={item}
-                      compactOnMobile
-                      onClick={handleItemClick}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="bg-white rounded-2xl p-10 text-center border border-hairline">
-                  <Package className="w-10 h-10 text-ink-muted mx-auto mb-2" />
-                  <p className="text-ink-slate font-medium text-sm">Chưa có bài đăng nào trong mục này.</p>
-                </div>
-              )}
+              <DeferredRecentItems loading={loading} items={filteredItems.slice(0, 4)} onItemClick={handleItemClick} />
             </div>
           </div>
 
@@ -325,9 +344,13 @@ export default function HomePage() {
             {/* Banner 1: Thẻ sinh viên DNTU */}
             <div className="relative rounded-2xl overflow-hidden bg-white border border-hairline shadow-card group">
               <div className="relative h-44 overflow-hidden bg-paper-panel">
-                <img
-                  src="/DNTU_Web_Asset_Kit/asset/students_group_study.png"
+                <DeferredImage
+                  src="/DNTU_Web_Asset_Kit/asset/students_group_study-480.webp"
+                  srcSet="/DNTU_Web_Asset_Kit/asset/students_group_study-480.webp 480w, /DNTU_Web_Asset_Kit/asset/students_group_study-960.webp 960w"
+                  sizes="(max-width: 640px) 90vw, 480px"
                   alt="Sinh viên DNTU"
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
@@ -361,9 +384,13 @@ export default function HomePage() {
                 </div>
               </div>
               <div className="relative h-36 overflow-hidden">
-                <img
-                  src="/DNTU_Web_Asset_Kit/asset/26_classroom_building_a.jpg"
+                <DeferredImage
+                  src="/DNTU_Web_Asset_Kit/asset/classroom-a-480.webp"
+                  srcSet="/DNTU_Web_Asset_Kit/asset/classroom-a-480.webp 480w, /DNTU_Web_Asset_Kit/asset/classroom-a-960.webp 960w"
+                  sizes="(max-width: 640px) 90vw, 480px"
                   alt="Khuôn viên DNTU Giảng đường A"
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 />
                 <div className="absolute inset-0 bg-black/20" />

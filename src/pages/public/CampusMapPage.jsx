@@ -538,9 +538,9 @@ export default function CampusMapPage() {
 
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-1">
-                        <h4 className={`text-xs sm:text-sm font-semibold truncate ${isSelected ? 'text-[#8F1822]' : 'text-text-dark'}`}>
+                        <div className={`text-xs sm:text-sm font-semibold truncate ${isSelected ? 'text-[#8F1822]' : 'text-text-dark'}`}>
                           {place.name}
-                        </h4>
+                        </div>
                         <ChevronRight className={`w-3.5 h-3.5 text-warm-gray-400 transition-transform ${isSelected ? 'translate-x-0.5 text-[#8F1822]' : ''}`} />
                       </div>
 
