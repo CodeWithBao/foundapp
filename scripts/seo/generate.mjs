@@ -3,6 +3,7 @@ import path from 'node:path';
 import { getSeoForPath, getStaticSeoContent, INDEXABLE_ROUTES, OG_IMAGE, SITE_ORIGIN, SITE_NAME } from '../../src/seo/siteSeo.js';
 
 const root = path.resolve(process.argv[2] || 'dist');
+const STATIC_CONTENT_ROUTES = new Set(INDEXABLE_ROUTES);
 const STATIC_ROUTES = [
   ...INDEXABLE_ROUTES,
   '/items',
@@ -116,11 +117,13 @@ function stripRoutePreloads(template, route) {
 function renderRoute(template, route) {
   const seo = getSeoForPath(route);
   const url = routeUrl(route);
-  const content = getStaticSeoContent(route);
+  const content = STATIC_CONTENT_ROUTES.has(route)
+    ? `<div id="seo-static-content">${getStaticSeoContent(route)}</div>`
+    : '';
   return stripSeoTags(stripRoutePreloads(template, route))
     .replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(seo.title)}</title>`)
     .replace('</head>', `${seoHead(seo, url)}\n  </head>`)
-    .replace('<div id="root"><div id="app-root"></div></div>', `<div id="root"><div id="seo-static-content">${content}</div><div id="app-root"></div></div>`);
+    .replace('<div id="root"><div id="app-root"></div></div>', `<div id="root">${content}<div id="app-root"></div></div>`);
 }
 
 async function writeStaticRoute(template, route) {

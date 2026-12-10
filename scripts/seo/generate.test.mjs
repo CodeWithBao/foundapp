@@ -52,10 +52,11 @@ test('static public route documents expose unique SEO head and crawlable initial
   }
 });
 
-test('private static route documents carry noindex and contain no private data', async () => {
-  for (const file of ['login/index.html', 'profile/index.html', 'messages/index.html', 'admin/users/index.html', 'staff/items/index.html']) {
+test('non-indexable route documents remain visible to the React app', async () => {
+  for (const file of ['items/index.html', 'login/index.html', 'admin/login/index.html', 'register/index.html', 'profile/index.html', 'messages/index.html', 'admin/users/index.html', 'staff/items/index.html', '403/index.html']) {
     const html = await read(file);
     assert.match(html, /name="robots" content="noindex,nofollow"/);
+    assert.doesNotMatch(html, /id="seo-static-content"/);
     assert.doesNotMatch(html, /password|student_id|phone|email/i);
   }
 });

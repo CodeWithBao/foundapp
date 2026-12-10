@@ -1,16 +1,16 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { Link, useNavigate, useNavigationType, useLocation } from 'react-router-dom';
 import {
   Search, Send, Package, Users, FileText, ShieldCheck, Heart,
-  MapPin, ArrowRight, ChevronRight, CheckCircle2, AlertTriangle, HelpCircle, X
+  MapPin, ArrowRight, X
 } from 'lucide-react';
-import ItemCard from '../../components/common/ItemCard';
-import ItemSearchInput from '../../components/common/ItemSearchInput';
 import CategoryIcon from '../../components/common/CategoryIcon';
-import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import itemService from '../../services/itemService';
 import scrollRestorationService from '../../services/scrollRestorationService';
 import LivePublicStatistics from '../../components/common/LivePublicStatistics';
+import DeferredRecentItems from '../../components/common/DeferredRecentItems';
+
+const ItemSearchInput = lazy(() => import('../../components/common/ItemSearchInput'));
 
 function DeferredImage({ src, srcSet, sizes, ...props }) {
   const imageRef = useRef(null);
@@ -156,13 +156,22 @@ export default function HomePage() {
             >
               <div className="flex min-w-0 flex-1 items-center">
                 <Search className="w-5 h-5 text-ink-muted mr-2.5 sm:mr-3 shrink-0 pointer-events-none" />
-                <ItemSearchInput
+                <Suspense fallback={<input
+                  type="text"
                   value={searchQuery}
-                  onChange={setSearchQuery}
-                  onSelect={item => handleItemClick(item)}
+                  onChange={event => setSearchQuery(event.target.value)}
                   placeholder="Tìm điện thoại, ví, thẻ sinh viên..."
                   className="w-full min-w-0 bg-transparent py-2 sm:py-2.5 pr-2 text-sm sm:text-base leading-6 text-ink placeholder:text-ink-muted focus:outline-none"
-                />
+                  aria-label="Tìm điện thoại, ví, thẻ sinh viên..."
+                />}>
+                  <ItemSearchInput
+                    value={searchQuery}
+                    onChange={setSearchQuery}
+                    onSelect={item => handleItemClick(item)}
+                    placeholder="Tìm điện thoại, ví, thẻ sinh viên..."
+                    className="w-full min-w-0 bg-transparent py-2 sm:py-2.5 pr-2 text-sm sm:text-base leading-6 text-ink placeholder:text-ink-muted focus:outline-none"
+                  />
+                </Suspense>
                 {searchQuery && (
                   <button
                     type="button"
@@ -283,25 +292,7 @@ export default function HomePage() {
               </div>
 
               {/* Grid of items */}
-              {loading ? (
-                <LoadingSkeleton type="card" count={4} className="lg:grid-cols-2" compactOnMobile />
-              ) : filteredItems.length > 0 ? (
-                <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
-                  {filteredItems.slice(0, 4).map(item => (
-                    <ItemCard
-                      key={item.id}
-                      item={item}
-                      compactOnMobile
-                      onClick={handleItemClick}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="bg-white rounded-2xl p-10 text-center border border-hairline">
-                  <Package className="w-10 h-10 text-ink-muted mx-auto mb-2" />
-                  <p className="text-ink-slate font-medium text-sm">Chưa có bài đăng nào trong mục này.</p>
-                </div>
-              )}
+              <DeferredRecentItems loading={loading} items={filteredItems.slice(0, 4)} onItemClick={handleItemClick} />
             </div>
           </div>
 

@@ -1,13 +1,29 @@
-import { useState, useRef, useEffect } from 'react';
+import { lazy, Suspense, useState, useRef, useEffect } from 'react';
 import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { Bell, Menu, X, Search, User, Shield, FileText, CheckSquare, LogOut, CreditCard, Phone, Mail, Building2, ChevronDown, MessageCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import DNTULogo from '../common/DNTULogo';
 import Avatar from '../common/Avatar';
 import Button from '../common/Button';
-import ItemSearchInput from '../common/ItemSearchInput';
 import { ROLES } from '../../constants';
 import { useRealtime } from '../../context/RealtimeContext';
+
+const ItemSearchInput = lazy(() => import('../common/ItemSearchInput'));
+
+function DeferredSearchInput(props) {
+  return (
+    <Suspense fallback={<input
+      type="text"
+      value={props.value}
+      onChange={event => props.onChange(event.target.value)}
+      placeholder={props.placeholder}
+      className={props.className}
+      aria-label={props.placeholder}
+    />}>
+      <ItemSearchInput {...props} />
+    </Suspense>
+  );
+}
 
 export default function Navbar() {
   const { user, logout } = useAuth();
@@ -184,7 +200,7 @@ export default function Navbar() {
                 </div>
 
                 <div className="relative flex min-w-0 flex-1 items-center rounded-xl bg-[#F5F2EB] px-2 focus-within:bg-white focus-within:ring-2 focus-within:ring-accent/15">
-                  <ItemSearchInput
+                  <DeferredSearchInput
                     value={navSearch}
                     onChange={setNavSearch}
                     onSelect={item => navigate('/items/' + item.id)}
@@ -403,7 +419,7 @@ export default function Navbar() {
             className="flex items-center bg-[#F5F2EB] rounded-xl px-3 py-2 border border-[#E4DDD5] focus-within:border-accent focus-within:bg-white transition-all shadow-2xs mb-2"
           >
             <Search className="w-4 h-4 text-ink-muted mr-2 shrink-0" />
-            <ItemSearchInput
+            <DeferredSearchInput
               value={navSearch}
               onChange={setNavSearch}
               onSelect={item => { setMobileMenuOpen(false); navigate('/items/' + item.id); }}
