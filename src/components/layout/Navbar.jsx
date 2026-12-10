@@ -314,7 +314,7 @@ export default function Navbar() {
           onClick={() => { setSearchOpen(false); setMobileMenuOpen(open => !open); }}
           aria-expanded={mobileMenuOpen}
           aria-controls="header-mobile-menu"
-          className="xl:hidden shrink-0 p-2 rounded-xl text-ink-slate hover:bg-paper-panel transition-colors"
+          className="xl:hidden h-11 w-11 shrink-0 rounded-xl p-2 text-ink-slate hover:bg-paper-panel transition-colors"
           aria-label={mobileMenuOpen ? 'Đóng menu' : 'Mở menu'}
         >
           {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
@@ -396,7 +396,8 @@ export default function Navbar() {
               <button
                 type="button"
                 onClick={() => setNavSearch('')}
-                className="p-1 text-ink-muted hover:text-ink mr-1"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-muted hover:text-ink"
+                aria-label="Xóa từ khóa"
               >
                 <X className="w-3.5 h-3.5" />
               </button>

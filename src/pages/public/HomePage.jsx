@@ -216,7 +216,7 @@ export default function HomePage() {
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-muted hover:bg-paper-panel hover:text-ink"
+                    className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-ink-muted hover:bg-paper-panel hover:text-ink"
                     aria-label="Xóa từ khóa"
                   >
                     <X className="h-4 w-4" />
@@ -227,7 +227,7 @@ export default function HomePage() {
                 type="submit"
                 aria-label="Tìm kiếm"
                 title="Tìm kiếm"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-white shadow-sm transition-colors hover:bg-[#741216] active:scale-95"
+                className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full bg-accent text-white shadow-sm transition-colors hover:bg-[#741216] active:scale-95"
               >
                 <Search className="h-5 w-5" aria-hidden="true" />
               </button>
@@ -312,7 +312,8 @@ export default function HomePage() {
                       <button
                         key={tab.key}
                         onClick={() => setActiveTab(tab.key)}
-                        className={`px-3.5 py-1 text-xs rounded-full font-semibold transition-all ${
+                        aria-pressed={activeTab === tab.key}
+                        className={`min-h-11 px-3.5 text-xs rounded-full font-semibold transition-all ${
                           activeTab === tab.key
                             ? 'bg-[#981B1E] text-white shadow-xs'
                             : 'bg-paper-panel text-ink-slate hover:text-ink'
