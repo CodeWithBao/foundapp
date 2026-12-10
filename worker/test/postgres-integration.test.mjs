@@ -9,7 +9,7 @@ import { handlePostgresNotifications } from '../src/controllers/postgres-notific
 import { handlePostgresClaims } from '../src/controllers/postgres-claims.ts';
 import { handlePostgresUsers } from '../src/controllers/postgres-users.ts';
 import { handlePostgresUploads } from '../src/controllers/postgres-uploads.ts';
-import { issuePostgresToken } from '../src/services/postgres-auth.ts';
+import { issuePostgresToken, requestGooglePasswordReset, verifyGooglePasswordReset, loginPostgres } from '../src/services/postgres-auth.ts';
 
 const connectionString = process.env.POSTGRES_TEST_URL;
 const skip = !connectionString;
@@ -314,5 +314,27 @@ test('public item search matches Vietnamese category and unaccented text, exclud
     assert.equal((await search('iPhone')).total,1);
     assert.equal((await search('dien thoai','&type=FOUND')).total,1);
     assert.equal((await search('%')).total,0);
+  });
+});
+
+test('real PostgreSQL password reset persists OTP and enables password login while retaining Google identity', {skip}, async t => {
+  const env={JWT_SECRET:'synthetic-integration-secret',RESEND_API_KEY:'synthetic-resend-key',PASSWORD_RESET_FROM_EMAIL:'no-reply@example.test'};
+  await withPostgres({connectionString}, async db => {
+    await db.query("CREATE TEMP TABLE users (id BIGINT PRIMARY KEY,name TEXT,email TEXT,password_hash TEXT,role TEXT,phone TEXT,student_id TEXT,avatar TEXT,avatar_url TEXT,google_sub TEXT,auth_provider TEXT,status TEXT,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),deleted_at TIMESTAMPTZ,auth_revoked_at BIGINT DEFAULT 0)");
+    await db.query("CREATE TEMP TABLE password_reset_otps (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,user_id BIGINT NOT NULL REFERENCES users(id),otp_hash TEXT NOT NULL,expires_at TIMESTAMPTZ NOT NULL,attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),consumed_at TIMESTAMPTZ)");
+    await db.query("INSERT INTO users (id,name,email,role,status,auth_provider,google_sub) VALUES (1,'QA','google@example.test','USER','ACTIVE','GOOGLE','synthetic-sub')");
+    const send=t.mock.method(globalThis,'fetch',async()=>Response.json({id:'synthetic-email-id'}));
+    assert.deepEqual(await requestGooglePasswordReset(db,env,'google@example.test'),{accepted:true});
+    const otp=JSON.parse(send.mock.calls[0].arguments[1].body).text.match(/\b\d{6}\b/)[0];
+    const row=(await db.query('SELECT * FROM password_reset_otps')).rows[0];
+    assert.notEqual(row.otp_hash,otp);
+    await assert.rejects(verifyGooglePasswordReset(db,'google@example.test',otp==='000000'?'111111':'000000','StrongPassword123!'),e=>e.code==='INVALID_OTP');
+    assert.deepEqual(await verifyGooglePasswordReset(db,'google@example.test',otp,'StrongPassword123!'),{reset:true});
+    const result=await loginPostgres(db,env,'google@example.test','StrongPassword123!');
+    assert.equal(result.user.auth_provider,'GOOGLE');
+    await assert.rejects(verifyGooglePasswordReset(db,'google@example.test',otp,'OtherPassword123!'),e=>e.code==='INVALID_OTP');
+    await requestGooglePasswordReset(db,env,'google@example.test');
+    assert.equal(send.mock.callCount(),1);
+    assert.equal((await db.query('SELECT COUNT(*)::int AS n FROM password_reset_otps')).rows[0].n,1);
   });
 });

@@ -1,9 +1,9 @@
 import { compare, hash } from 'bcryptjs';
 import { createRemoteJWKSet, jwtVerify, SignJWT, type JWTPayload } from 'jose';
 import { HttpError, field, jsonObject } from '../http.ts';
-import { findAccountByEmail, findAccountByGoogleSub, findAccountById, findAccountByIdentifier, createGoogleAccount, createLocalAccount, publicAccount, updateGoogleProfile, updatePassword, createPasswordResetOtp, findLatestPasswordResetOtp, incrementPasswordResetOtpAttempt, consumePasswordResetOtp, type PostgresAccount } from '../repositories/postgres-auth.ts';
+import { findAccountByEmail, findAccountByGoogleSub, findAccountById, findAccountByIdentifier, createGoogleAccount, createLocalAccount, publicAccount, updateGoogleProfile, updatePassword, createPasswordResetOtp, findLatestPasswordResetOtp, countRecentPasswordResetRequests, incrementPasswordResetOtpAttempt, consumePasswordResetOtp, type PostgresAccount } from '../repositories/postgres-auth.ts';
 import { PostgresDatabase } from '../repositories/postgres.ts';
-import { sendPasswordResetOtp } from './password-reset-email.ts';
+import { sendPasswordResetOtp, PasswordResetDeliveryError } from './password-reset-email.ts';
 
 const dummyHash = '$2a$10$7EqJtq98hPqEX7fNZaFWoO5uR7W2Z6ZKzS5gYVYQ4n8KjV8jQbM1e';
 const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
@@ -126,7 +126,7 @@ function resetPassword(password: unknown) {
 
 function otpCode() {
   const bytes = new Uint32Array(1);
-  crypto.getRandomValues(bytes);
+  do { crypto.getRandomValues(bytes); } while (bytes[0] >= 4294000000);
   return String(bytes[0] % 1000000).padStart(6, '0');
 }
 
@@ -134,15 +134,17 @@ export async function requestGooglePasswordReset(db: PostgresDatabase, env: Post
   if (!env.RESEND_API_KEY || !env.PASSWORD_RESET_FROM_EMAIL) throw new HttpError(503, 'PASSWORD_RESET_NOT_CONFIGURED', 'Chức năng đặt lại mật khẩu chưa được cấu hình.');
   const email = resetEmail(emailInput);
   const account = await findAccountByEmail(db, email);
-  if (!account || account.deleted_at !== null || account.status !== 'ACTIVE' || account.auth_provider !== 'GOOGLE' || !account.google_sub) {
+  if (!account || account.deleted_at !== null || account.status !== 'ACTIVE' || account.auth_provider !== 'GOOGLE' || !account.google_sub || account.role === 'ADMIN') {
     return { accepted: true };
   }
   const otp = otpCode();
   const ttlMinutes = Math.min(30, Math.max(5, Number(env.PASSWORD_RESET_OTP_TTL_MINUTES ?? 10) || 10));
   const resetId = await db.transaction(async tx => {
-    await tx.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [account.id]);
-    const latest = await findLatestPasswordResetOtp(tx, account.id);
+    const locked = await tx.query("SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL AND status = 'ACTIVE' AND auth_provider = 'GOOGLE' AND google_sub IS NOT NULL AND role <> 'ADMIN' FOR UPDATE", [account.id]);
+    if (!locked.rowCount) return null;
+    const latest = await findLatestPasswordResetOtp(tx, account.id, false, true);
     if (latest && Date.now() - new Date(latest.created_at).getTime() < 60_000) return null;
+    if (await countRecentPasswordResetRequests(tx, account.id) >= 5) return null;
     return createPasswordResetOtp(tx, account.id, await hash(otp, 10), new Date(Date.now() + ttlMinutes * 60_000));
   });
   if (resetId === null) return { accepted: true };
@@ -150,7 +152,9 @@ export async function requestGooglePasswordReset(db: PostgresDatabase, env: Post
     await sendPasswordResetOtp(env, account.email, otp, ttlMinutes);
   } catch (error) {
     await consumePasswordResetOtp(db, resetId);
-    throw error;
+    // Keep the public response identical for eligible and unknown accounts.
+    // Never log the recipient, provider body, credentials, or OTP.
+    console.error(JSON.stringify({ event: 'password_reset_delivery_failure', request_id: crypto.randomUUID(), reason: error instanceof PasswordResetDeliveryError ? error.reason : 'unknown', provider_status: error instanceof PasswordResetDeliveryError ? error.providerStatus : null }));
   }
   return { accepted: true };
 }
@@ -161,9 +165,12 @@ export async function verifyGooglePasswordReset(db: PostgresDatabase, emailInput
   const newPassword = resetPassword(newPasswordInput);
   if (!/^\d{6}$/.test(otp)) throw new HttpError(400, 'INVALID_OTP', 'Mã OTP không hợp lệ hoặc đã hết hạn.');
   const account = await findAccountByEmail(db, email);
-  if (!account || account.deleted_at !== null || account.status !== 'ACTIVE' || account.auth_provider !== 'GOOGLE' || !account.google_sub) throw new HttpError(400, 'INVALID_OTP', 'Mã OTP không hợp lệ hoặc đã hết hạn.');
+  if (!account || account.deleted_at !== null || account.status !== 'ACTIVE' || account.auth_provider !== 'GOOGLE' || !account.google_sub || account.role === 'ADMIN') throw new HttpError(400, 'INVALID_OTP', 'Mã OTP không hợp lệ hoặc đã hết hạn.');
   let resetSucceeded = false;
   await db.transaction(async tx => {
+    // Lock in the same order as requests; recheck eligibility after the lock.
+    const locked = await tx.query("SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL AND status = 'ACTIVE' AND auth_provider = 'GOOGLE' AND google_sub IS NOT NULL AND role <> 'ADMIN' FOR UPDATE", [account.id]);
+    if (!locked.rowCount) return;
     const reset = await findLatestPasswordResetOtp(tx, account.id, true);
     const expired = !reset || new Date(reset.expires_at).getTime() <= Date.now() || reset.attempts >= 5;
     const valid = !expired && await compare(otp, reset.otp_hash);
@@ -171,7 +178,8 @@ export async function verifyGooglePasswordReset(db: PostgresDatabase, emailInput
       if (reset && reset.attempts < 5) await incrementPasswordResetOtpAttempt(tx, reset.id);
       return;
     }
-    await tx.query('UPDATE users SET password_hash = $1, updated_at = NOW(), auth_revoked_at = GREATEST(auth_revoked_at, EXTRACT(EPOCH FROM NOW())::bigint) WHERE id = $2 AND deleted_at IS NULL AND auth_provider = \'GOOGLE\'', [await hash(newPassword, 10), account.id]);
+    const updated = await tx.query("UPDATE users SET password_hash = $1, updated_at = NOW(), auth_revoked_at = GREATEST(auth_revoked_at, FLOOR(EXTRACT(EPOCH FROM NOW()))::bigint) WHERE id = $2 AND deleted_at IS NULL AND status = 'ACTIVE' AND auth_provider = 'GOOGLE' AND role <> 'ADMIN'", [await hash(newPassword, 10), account.id]);
+    if (updated.rowCount !== 1) return;
     await consumePasswordResetOtp(tx, reset.id);
     resetSucceeded = true;
   });

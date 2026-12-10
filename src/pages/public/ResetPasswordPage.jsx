@@ -22,7 +22,7 @@ export default function ResetPasswordPage() {
     try {
       await authService.requestPasswordReset(email.trim());
       setStep('verify');
-      toast.success('Nếu email thuộc tài khoản Google, mã OTP đã được gửi đến hộp thư của bạn.');
+      toast.success('Đã tiếp nhận yêu cầu. Nếu tài khoản đủ điều kiện và dịch vụ gửi mail hoạt động, hãy kiểm tra hộp thư.');
     } catch (error) {
       toast.error(error.message || 'Không thể gửi mã OTP. Vui lòng thử lại sau.');
     } finally {
@@ -55,7 +55,7 @@ export default function ResetPasswordPage() {
         <div className="text-center mb-8">
           <DNTULogo className="mx-auto mb-5" />
           <h1 className="font-serif text-2xl font-bold text-[#1C2530]">Đặt lại mật khẩu</h1>
-          <p className="mt-2 text-sm text-[#5B6574]">Khôi phục quyền truy cập UniFind DNTU bằng mã OTP email.</p>
+          <p className="mt-2 text-sm text-[#5B6574]">Khôi phục mật khẩu UniFind DNTU bằng OTP email. Không thay đổi mật khẩu Google.</p>
         </div>
 
         <div className="surface p-6 sm:p-8">
@@ -69,7 +69,7 @@ export default function ResetPasswordPage() {
 
           {step === 'verify' && (
             <form onSubmit={verifyOtp} className="space-y-5">
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800 flex gap-2"><ShieldCheck className="w-4 h-4 mt-0.5 shrink-0" />Nhập mã 6 chữ số đã gửi đến email của bạn.</div>
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800 flex gap-2"><ShieldCheck className="w-4 h-4 mt-0.5 shrink-0" />Kiểm tra hộp thư và thư rác. Nếu nhận được mã, nhập 6 chữ số bên dưới. Đợi ít nhất 60 giây trước khi yêu cầu mã khác.</div>
               <Input label="Mã OTP" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={otp} onChange={event => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))} autoComplete="one-time-code" icon={ShieldCheck} disabled={loading} />
               <Input label="Mật khẩu mới" type="password" value={newPassword} onChange={event => setNewPassword(event.target.value)} autoComplete="new-password" icon={Lock} disabled={loading} />
               <p className="text-xs leading-relaxed text-[#5B6574]">Dùng ít nhất 12 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt.</p>
