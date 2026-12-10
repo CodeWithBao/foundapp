@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { Link, useNavigate, useNavigationType, useLocation } from 'react-router-dom';
 import {
   Search, Send, Package, Users, FileText, ShieldCheck, Heart,
-  MapPin, ArrowRight, X
+  MapPin, ArrowRight, ChevronRight, CheckCircle2, AlertTriangle, HelpCircle, X, ChevronDown
 } from 'lucide-react';
 import CategoryIcon from '../../components/common/CategoryIcon';
 import itemService from '../../services/itemService';
@@ -50,7 +50,10 @@ export default function HomePage() {
   const navType = useNavigationType();
   const [activeTab, setActiveTab] = useState(() => navType === 'POP' ? scrollRestorationService.getSnapshot(location)?.extra?.activeTab || 'ALL' : 'ALL');
   const [loading, setLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(() => navType === 'POP' ? scrollRestorationService.getSnapshot(location)?.extra?.searchQuery || '' : '');
+  const [searchScope, setSearchScope] = useState(() => navType === 'POP' ? scrollRestorationService.getSnapshot(location)?.extra?.searchScope || 'all' : 'all');
+  const searchType = ['LOST', 'FOUND'].includes(searchScope) ? searchScope : 'all';
+  const searchCategory = searchType === 'all' ? searchScope : 'all';
   const navigate = useNavigate();
   useEffect(() => {
     let active = true;
@@ -66,7 +69,25 @@ export default function HomePage() {
 
   const handleSearch = (e) => {
     e.preventDefault();
-    if (searchQuery.trim()) navigate(`/search?q=${encodeURIComponent(searchQuery)}`);
+    const params = new URLSearchParams();
+    if (searchQuery.trim()) params.set('q', searchQuery.trim());
+    if (searchType !== 'all') params.set('type', searchType);
+    if (searchCategory !== 'all') params.set('category', searchCategory);
+    const query = params.toString();
+    navigate(query ? '/search?' + query : '/search');
+  };
+
+  const handleSearchSuggestion = item => {
+    scrollRestorationService.saveSnapshot({
+      key: location.key,
+      path: '/',
+      fullPath: location.pathname + location.search,
+      scrollY: window.scrollY || 0,
+      extra: { activeTab, searchQuery, searchScope },
+    });
+    navigate('/items/' + item.id, {
+      state: { from: 'home', returnPath: location.pathname + location.search, returnIndex: window.history.state?.idx ?? 0 },
+    });
   };
 
   const handleItemClick = (item, e, navigationState = {}) => {
@@ -149,45 +170,66 @@ export default function HomePage() {
               UniFind DNTU là nền tảng hỗ trợ sinh viên, giảng viên và cán bộ trong việc tìm kiếm và trao trả đồ thất lạc tại Trường Đại học Công nghệ Đồng Nai.
             </p>
             
-            {/* Hero Search Bar */}
+            {/* Single primary item search, with the compact filter style from the header. */}
             <form
               onSubmit={handleSearch}
-              className="flex w-full max-w-xl min-w-0 items-center rounded-full border border-hairline/80 bg-white p-1.5 pl-4 shadow-landing-md transition-all focus-within:border-[#981B1E] focus-within:ring-2 focus-within:ring-[#981B1E]/20 sm:pl-5 mb-6"
+              role="search"
+              aria-label="Tìm kiếm vật phẩm"
+              className="mb-6 flex min-h-[3rem] w-full max-w-xl min-w-0 items-center gap-1 rounded-full border border-hairline bg-white p-1.5 shadow-landing-md transition-colors focus-within:border-accent sm:min-h-[3.25rem]"
             >
-              <div className="flex min-w-0 flex-1 items-center">
-                <Search className="w-5 h-5 text-ink-muted mr-2.5 sm:mr-3 shrink-0 pointer-events-none" />
+              <div className="relative flex w-[6rem] shrink-0 items-center border-r border-hairline sm:w-[8.5rem]">
+                <select
+                  value={searchScope}
+                  onChange={event => setSearchScope(event.target.value)}
+                  aria-label="Lọc danh mục vật phẩm"
+                  className="w-full cursor-pointer appearance-none truncate rounded-l-full bg-transparent py-2 pl-3 pr-6 text-sm font-semibold text-ink focus-visible:outline-accent sm:pl-4"
+                >
+                  <option value="all">Tất cả</option>
+                  <option value="LOST">Đồ mất</option>
+                  <option value="FOUND">Nhặt được</option>
+                  {featuredCategories.map(category => (
+                    <option key={category.query} value={category.query}>{category.name}</option>
+                  ))}
+                </select>
+                <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-ink-slate" />
+              </div>
+              <div className="flex min-w-0 flex-1 items-center pl-2 sm:pl-3">
                 <Suspense fallback={<input
                   type="text"
                   value={searchQuery}
                   onChange={event => setSearchQuery(event.target.value)}
-                  placeholder="Tìm điện thoại, ví, thẻ sinh viên..."
-                  className="w-full min-w-0 bg-transparent py-2 sm:py-2.5 pr-2 text-sm sm:text-base leading-6 text-ink placeholder:text-ink-muted focus:outline-none"
-                  aria-label="Tìm điện thoại, ví, thẻ sinh viên..."
+                  placeholder="Tìm đồ thất lạc..."
+                  className="w-full min-w-0 bg-transparent py-2 pr-1 text-sm leading-6 text-ink placeholder:text-ink-muted focus:outline-none sm:text-base"
+                  aria-label="Tìm đồ thất lạc..."
                 />}>
                   <ItemSearchInput
                     value={searchQuery}
                     onChange={setSearchQuery}
-                    onSelect={item => handleItemClick(item)}
-                    placeholder="Tìm điện thoại, ví, thẻ sinh viên..."
-                    className="w-full min-w-0 bg-transparent py-2 sm:py-2.5 pr-2 text-sm sm:text-base leading-6 text-ink placeholder:text-ink-muted focus:outline-none"
+                    onSelect={handleSearchSuggestion}
+                    category={searchCategory}
+                    type={searchType}
+                    placeholder="Tìm đồ thất lạc..."
+                    className="w-full min-w-0 bg-transparent py-2 pr-1 text-sm leading-6 text-ink placeholder:text-ink-muted focus:outline-none sm:text-base"
                   />
                 </Suspense>
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-paper-panel hover:text-ink"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-muted hover:bg-paper-panel hover:text-ink"
                     aria-label="Xóa từ khóa"
                   >
-                    <X className="w-4 h-4" />
+                    <X className="h-4 w-4" />
                   </button>
                 )}
               </div>
               <button
                 type="submit"
-                className="min-h-10 shrink-0 whitespace-nowrap rounded-full bg-[#981B1E] px-3 min-[390px]:px-4 sm:px-6 py-2 text-xs sm:text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#741216] active:scale-95"
+                aria-label="Tìm kiếm"
+                title="Tìm kiếm"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-white shadow-sm transition-colors hover:bg-[#741216] active:scale-95"
               >
-                Tìm kiếm
+                <Search className="h-5 w-5" aria-hidden="true" />
               </button>
             </form>
 
@@ -202,7 +244,7 @@ export default function HomePage() {
                   <Send className="w-5 h-5 text-white" />
                 </div>
                 <div className="min-w-0">
-                  <div className="font-bold text-base leading-tight">Báo mất đồ</div>
+                  <h3 className="font-bold text-base leading-tight">Báo mất đồ</h3>
                   <p className="text-xs text-white/80 mt-0.5 truncate">Đăng thông tin đồ bị mất</p>
                 </div>
               </Link>
@@ -216,7 +258,7 @@ export default function HomePage() {
                   <Package className="w-5 h-5 text-[#981B1E]" />
                 </div>
                 <div className="min-w-0">
-                  <div className="font-bold text-base leading-tight">Báo nhặt được</div>
+                  <h3 className="font-bold text-base leading-tight">Báo nhặt được</h3>
                   <p className="text-xs text-ink-muted mt-0.5 truncate">Giúp trả lại người đánh mất</p>
                 </div>
               </Link>

@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import DNTULogo from '../common/DNTULogo';
 import Avatar from '../common/Avatar';
 import Button from '../common/Button';
+import { hasPageSearch } from './headerSearchPolicy';
 import { ROLES } from '../../constants';
 import { useRealtime } from '../../context/RealtimeContext';
 
@@ -36,26 +37,28 @@ export default function Navbar() {
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
-  const [mobileAccountOpen, setMobileAccountOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [navSearch, setNavSearch] = useState('');
   const [navCategory, setNavCategory] = useState('all');
   const dropdownRef = useRef(null);
-  const mobileDropdownRef = useRef(null);
   const searchPanelRef = useRef(null);
-  const location = useLocation();
+  const searchTriggerRef = useRef(null);
   const accountName = user?.fullName || user?.name || 'Tài khoản';
-  const accountRole = user?.role?.toUpperCase() === ROLES.ADMIN
-    ? 'Quản trị viên'
-    : user?.role?.toUpperCase() === ROLES.STAFF
-      ? 'Nhân viên DNTU'
-      : 'Sinh viên / Người dùng';
+  const accountRole = user?.role?.toUpperCase() === ROLES.ADMIN ? 'Quản trị viên' : user?.role?.toUpperCase() === ROLES.STAFF ? 'Nhân viên DNTU' : 'Sinh viên / Người dùng';
+  const location = useLocation();
+  const showHeaderSearch = !hasPageSearch(location.pathname);
+  useEffect(() => { setMobileMenuOpen(false); setUserDropdownOpen(false); setSearchOpen(false); }, [location.key]);
+
   useEffect(() => {
-    setMobileMenuOpen(false);
-    setUserDropdownOpen(false);
-    setMobileAccountOpen(false);
-    setSearchOpen(false);
-  }, [location.key]);
+    const desktop = window.matchMedia('(min-width: 1280px)');
+    const resetMenus = () => { setSearchOpen(false); setUserDropdownOpen(false); setMobileMenuOpen(false); };
+    desktop.addEventListener('change', resetMenus);
+    return () => desktop.removeEventListener('change', resetMenus);
+  }, []);
+
+  useEffect(() => {
+    if (showHeaderSearch && searchOpen) searchPanelRef.current?.querySelector('input')?.focus({ preventScroll: true });
+  }, [showHeaderSearch, searchOpen]);
 
   const handleNavSearch = (e) => {
     e.preventDefault();
@@ -69,36 +72,39 @@ export default function Navbar() {
         params.append('category', navCategory);
       }
     }
+    setSearchOpen(false);
+    setMobileMenuOpen(false);
     navigate(`/search?${params.toString()}`);
   };
 
   useEffect(() => {
-    if (!userDropdownOpen && !mobileAccountOpen && !searchOpen) return;
+    if (!userDropdownOpen && !searchOpen && !mobileMenuOpen) return;
     const handleClickOutside = (e) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
-        setUserDropdownOpen(false);
-      }
-      if (mobileDropdownRef.current && !mobileDropdownRef.current.contains(e.target)) {
-        setMobileAccountOpen(false);
-      }
-      if (searchPanelRef.current && !searchPanelRef.current.contains(e.target)) {
-        setSearchOpen(false);
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) setUserDropdownOpen(false);
+      if (searchOpen) {
+        // Autocomplete is rendered in a portal under document.body. Its
+        // options must remain clickable, even though outside the header.
+        const listId = searchPanelRef.current?.querySelector('input')?.getAttribute('aria-controls');
+        const suggestions = listId ? document.getElementById(listId)?.parentElement : null;
+        if (!searchPanelRef.current?.contains(e.target) &&
+            !searchTriggerRef.current?.contains(e.target) &&
+            !suggestions?.contains(e.target)) setSearchOpen(false);
       }
     };
     const handleEscape = (e) => {
-      if (e.key === 'Escape') {
-        setUserDropdownOpen(false);
-        setMobileAccountOpen(false);
-        setSearchOpen(false);
-      }
+      if (e.key !== 'Escape' || e.isComposing) return;
+      setUserDropdownOpen(false);
+      setMobileMenuOpen(false);
+      setSearchOpen(false);
+      if (searchOpen) searchTriggerRef.current?.focus({ preventScroll: true });
     };
-    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handleClickOutside);
     document.addEventListener('keydown', handleEscape);
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('pointerdown', handleClickOutside);
       document.removeEventListener('keydown', handleEscape);
     };
-  }, [mobileAccountOpen, searchOpen, userDropdownOpen]);
+  }, [userDropdownOpen, searchOpen, mobileMenuOpen]);
 
   const navLinks = [
     { to: '/', label: 'Trang chủ' },
@@ -124,31 +130,31 @@ export default function Navbar() {
               <Building2 className="h-3.5 w-3.5 shrink-0 text-champagne-300" />
               <span className="truncate">Đại học Công nghệ Đồng Nai (DNTU)</span>
             </span>
-            <span className="hidden sm:inline text-white/40">|</span>
-            <span className="hidden sm:inline text-white/80">Cổng tiếp nhận & hỗ trợ tìm kiếm đồ thất lạc</span>
+            <span className="hidden xl:inline text-white/40">|</span>
+            <span className="hidden xl:inline text-white/80">Cổng tiếp nhận & hỗ trợ tìm kiếm đồ thất lạc</span>
           </div>
-          <div className="ml-auto flex items-center gap-4 text-white/85">
+          <div className="ml-auto flex shrink-0 items-center gap-3 text-white/85">
             <span className="hidden md:inline-flex items-center gap-1"><Phone className="h-3 w-3 text-champagne-300" /> Hotline: 0251 3 999 888</span>
             <span className="hidden lg:inline-flex items-center gap-1"><Mail className="h-3 w-3 text-champagne-300" /> unifind@dntu.edu.vn</span>
-            <span className="text-champagne-300 font-serif italic hidden sm:inline">Tri thức - Kiến tạo tương lai</span>
+            <span className="text-champagne-300 font-serif italic hidden xl:inline">Tri thức - Kiến tạo tương lai</span>
           </div>
         </div>
       </div>
 
-      <div className="w-full max-w-[1760px] mx-auto px-[clamp(16px,3vw,40px)] h-[4.5rem] flex items-center justify-between gap-2 2xl:gap-4 min-w-0">
+      <div data-header-row className="w-full max-w-[1760px] mx-auto px-[clamp(16px,2vw,32px)] min-h-[4.5rem] py-2 flex items-center justify-between gap-3 min-w-0">
         {/* LEFT: Logo */}
-        <Link to="/" className="flex items-center gap-2 group shrink-0">
+        <Link to="/" className="flex items-center gap-2 group min-w-0 xl:shrink-0">
           <DNTULogo size="md" compactOnMobile />
         </Link>
 
         {/* CENTER: Desktop Nav Links */}
-        <nav className="hidden xl:flex items-center gap-0.5 2xl:gap-2 min-w-0">
+        <nav data-header-navigation className="hidden xl:flex flex-1 flex-wrap items-center justify-center gap-1 min-w-0" aria-label="Điều hướng chính">
           {navLinks.map((link) => (
             <NavLink
               key={link.to}
               to={link.to}
               className={({ isActive }) =>
-                `px-2 2xl:px-3.5 py-2 text-[12px] 2xl:text-[13.5px] font-semibold whitespace-nowrap transition-all duration-200 rounded-lg ${
+                `shrink-0 px-2 2xl:px-3 py-2 text-[12px] 2xl:text-[13.5px] font-semibold whitespace-nowrap transition-all duration-200 rounded-lg ${
                   isActive
                     ? 'text-accent bg-accent-tint ring-1 ring-accent-border/80 font-bold'
                     : 'text-ink-slate hover:text-accent hover:bg-paper-panel'
@@ -161,67 +167,21 @@ export default function Navbar() {
         </nav>
 
         {/* RIGHT: Search + User / Auth actions */}
-        <div className="hidden xl:flex items-center gap-2 2xl:ml-4 2xl:gap-3 shrink-0">
-          <div className="relative" ref={searchPanelRef}>
-            <button
-              type="button"
-              onClick={() => setSearchOpen(open => !open)}
-              className={`inline-flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${searchOpen ? 'border-accent bg-accent-tint text-accent' : 'border-[#E4DDD5] bg-[#F5F2EB] text-ink-slate hover:border-accent hover:text-accent'}`}
-              aria-expanded={searchOpen}
-              aria-controls="header-search-panel"
-              aria-label={searchOpen ? 'Đóng tìm kiếm' : 'Mở tìm kiếm vật phẩm'}
-              title="Tìm kiếm vật phẩm"
-            >
-              <Search className="w-4 h-4" />
-            </button>
-
-            {searchOpen && (
-              <form
-                id="header-search-panel"
-                onSubmit={handleNavSearch}
-                className="absolute right-0 top-full z-50 mt-2 flex w-[min(32rem,calc(100vw-2rem))] items-center gap-1 rounded-2xl border border-[#E4DDD5] bg-white p-2 shadow-landing-lg"
-              >
-                <div className="relative flex items-center shrink-0">
-                  <select
-                    value={navCategory}
-                    onChange={(e) => setNavCategory(e.target.value)}
-                    className="appearance-none bg-[#F5F2EB] rounded-xl text-[11.5px] leading-5 font-semibold text-ink-slate hover:text-ink focus:outline-none focus:ring-2 focus:ring-accent/15 pl-2 pr-6 py-2 cursor-pointer"
-                    aria-label="Lọc danh mục"
-                  >
-                    <option value="all">Tất cả</option>
-                    <option value="lost">Đồ mất</option>
-                    <option value="found">Nhặt được</option>
-                    <option value="Thẻ sinh viên">Thẻ SV</option>
-                    <option value="Thiết bị điện tử">Điện tử</option>
-                    <option value="Chìa khóa">Chìa khóa</option>
-                    <option value="Ví / Bóp">Ví tiền</option>
-                  </select>
-                  <ChevronDown className="w-3 h-3 text-ink-muted pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
-                </div>
-
-                <div className="relative flex min-w-0 flex-1 items-center rounded-xl bg-[#F5F2EB] px-2 focus-within:bg-white focus-within:ring-2 focus-within:ring-accent/15">
-                  <DeferredSearchInput
-                    value={navSearch}
-                    onChange={setNavSearch}
-                    onSelect={item => navigate('/items/' + item.id)}
-                    category={['all','lost','found'].includes(navCategory) ? 'all' : navCategory}
-                    type={['lost','found'].includes(navCategory) ? navCategory.toUpperCase() : 'all'}
-                    placeholder="Tìm đồ thất lạc..."
-                    className="w-full min-w-0 bg-transparent px-1 py-2 text-xs text-ink placeholder:text-ink-muted/80 focus:outline-none"
-                  />
-                  {navSearch && (
-                    <button type="button" onClick={() => setNavSearch('')} className="p-1 text-ink-muted hover:text-ink" aria-label="Xóa từ khóa">
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-
-                <button type="submit" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent text-white transition-colors hover:bg-burgundy-700 active:scale-95" aria-label="Tìm kiếm">
-                  <Search className="w-4 h-4" />
-                </button>
-              </form>
-            )}
-          </div>
+        <div data-header-actions className="hidden xl:flex items-center gap-2 shrink-0">
+          {showHeaderSearch && (
+          <button
+            ref={searchTriggerRef}
+            type="button"
+            onClick={() => { setUserDropdownOpen(false); setSearchOpen(open => !open); }}
+            className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-colors ${searchOpen ? 'border-accent bg-accent-tint text-accent' : 'border-[#E4DDD5] bg-[#F5F2EB] text-ink-slate hover:border-accent hover:text-accent'}`}
+            aria-expanded={searchOpen}
+            aria-controls="header-search-panel"
+            aria-label={searchOpen ? 'Đóng tìm kiếm' : 'Mở tìm kiếm vật phẩm'}
+            title="Tìm kiếm vật phẩm"
+          >
+            <Search className="w-5 h-5" />
+          </button>
+          )}
 
           {user ? (
             <>
@@ -252,25 +212,21 @@ export default function Navbar() {
               <div className="relative" ref={dropdownRef}>
                 <button
                   type="button"
-                  onClick={() => setUserDropdownOpen(!userDropdownOpen)}
-                  className="unifind-account-trigger"
+                  onClick={() => { setSearchOpen(false); setUserDropdownOpen(open => !open); }}
                   aria-expanded={userDropdownOpen}
-                  aria-haspopup="menu"
                   aria-label={`Mở menu tài khoản của ${accountName}`}
+                  className="flex shrink-0 items-center gap-1 p-1.5 rounded-full border border-hairline bg-white hover:bg-paper-panel transition-all shadow-sm"
                 >
-                  <Avatar name={accountName} src={user.avatar} size="md" />
-                  <ChevronDown className={`unifind-account-chevron ${userDropdownOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+                  <Avatar name={accountName} src={user.avatar} size="sm" />
+                  <ChevronDown className={`h-4 w-4 text-ink-muted transition-transform ${userDropdownOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
                 </button>
 
                 {userDropdownOpen && (
-                  <div className="unifind-account-dropdown absolute right-0 mt-2 w-[min(18rem,calc(100vw-1rem))] bg-white rounded-card shadow-landing-lg border border-hairline py-1.5 z-50 animate-scaleIn" role="menu">
-                    <div className="flex items-center gap-3 px-4 py-3 border-b border-hairline/60 bg-paper-soft">
-                      <Avatar name={accountName} src={user.avatar} size="md" />
-                      <div className="min-w-0">
-                        <p className="text-[11px] font-semibold uppercase text-ink-muted tracking-wider">Tài khoản</p>
-                        <p className="text-sm font-bold text-ink truncate">{accountName}</p>
-                        <p className="text-xs text-ink-muted truncate">{accountRole}</p>
-                      </div>
+                  <div className="absolute right-0 mt-2 w-[min(18rem,calc(100vw-1rem))] bg-white rounded-card shadow-landing-lg border border-hairline py-1.5 z-50 animate-scaleIn">
+                    <div className="px-4 py-2 border-b border-hairline/60 bg-paper-soft">
+                      <p className="text-[11px] font-semibold uppercase text-ink-muted tracking-wider">Tài khoản</p>
+                      <p className="text-sm font-bold text-ink break-words">{accountName}</p>
+                      <p className="text-xs text-ink-muted">{accountRole}</p>
                     </div>
 
                     <Link
@@ -352,65 +308,73 @@ export default function Navbar() {
           )}
         </div>
 
-        <div className="xl:hidden flex items-center gap-1 shrink-0">
-          {user && (
-            <div className="relative" ref={mobileDropdownRef}>
-              <button
-                type="button"
-                onClick={() => setMobileAccountOpen(open => !open)}
-                className="unifind-account-trigger"
-                aria-expanded={mobileAccountOpen}
-                aria-haspopup="menu"
-                aria-label={`Mở menu tài khoản của ${accountName}`}
-              >
-                <Avatar name={accountName} src={user.avatar} size="md" />
-                <ChevronDown className={`unifind-account-chevron ${mobileAccountOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
-              </button>
-              {mobileAccountOpen && (
-                <div className="unifind-account-dropdown absolute right-0 mt-2 w-[min(18rem,calc(100vw-1rem))] bg-white rounded-card shadow-landing-lg border border-hairline py-1.5 z-50 animate-scaleIn" role="menu">
-                  <div className="flex items-center gap-3 px-4 py-3 border-b border-hairline/60 bg-paper-soft">
-                    <Avatar name={accountName} src={user.avatar} size="md" />
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-semibold uppercase text-ink-muted tracking-wider">Tài khoản</p>
-                      <p className="text-sm font-bold text-ink truncate">{accountName}</p>
-                      <p className="text-xs text-ink-muted truncate">{accountRole}</p>
-                    </div>
-                  </div>
-                  <Link to="/messages" onClick={() => setMobileAccountOpen(false)} className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-ink-slate hover:text-accent hover:bg-paper-panel">
-                    <MessageCircle className="w-4 h-4 text-ink-muted" /> Tin nhắn
-                    {unreadMessages > 0 && <span className="ml-auto unifind-inline-badge">{unreadMessagesLabel}</span>}
-                  </Link>
-                  <Link to="/notifications" onClick={() => setMobileAccountOpen(false)} className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-ink-slate hover:text-accent hover:bg-paper-panel">
-                    <Bell className="w-4 h-4 text-ink-muted" /> Thông báo
-                    {unreadNotifications > 0 && <span className="ml-auto unifind-inline-badge">{unreadNotificationsLabel}</span>}
-                  </Link>
-                  <Link to="/profile" onClick={() => setMobileAccountOpen(false)} className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-ink-slate hover:text-accent hover:bg-paper-panel"><User className="w-4 h-4 text-ink-muted" /> Hồ sơ cá nhân</Link>
-                  <Link to="/student-card" onClick={() => setMobileAccountOpen(false)} className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-ink-slate hover:text-accent hover:bg-paper-panel"><CreditCard className="w-4 h-4 text-ink-muted" /> Thẻ sinh viên</Link>
-                  <Link to="/my-posts" onClick={() => setMobileAccountOpen(false)} className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-ink-slate hover:text-accent hover:bg-paper-panel"><FileText className="w-4 h-4 text-ink-muted" /> Bài đăng của tôi</Link>
-                  <Link to="/my-claims" onClick={() => setMobileAccountOpen(false)} className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-ink-slate hover:text-accent hover:bg-paper-panel"><CheckSquare className="w-4 h-4 text-ink-muted" /> Yêu cầu nhận lại</Link>
-                  {(user.role?.toUpperCase() === ROLES.STAFF || user.role?.toUpperCase() === ROLES.ADMIN) && (
-                    <Link to={user.role?.toUpperCase() === ROLES.ADMIN ? '/admin' : '/staff'} onClick={() => setMobileAccountOpen(false)} className="flex items-center gap-2.5 px-4 py-2.5 text-sm font-semibold text-accent hover:bg-accent-tint border-t border-hairline/60"><Shield className="w-4 h-4" /> {user.role?.toUpperCase() === ROLES.ADMIN ? 'Trang Quản trị' : 'Trang Quản lý Staff'}</Link>
-                  )}
-                  <button type="button" onClick={() => { setMobileAccountOpen(false); handleLogout(); }} className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm font-medium text-accent hover:bg-red-50 border-t border-hairline/60"><LogOut className="w-4 h-4" /> Đăng xuất</button>
-                </div>
-              )}
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="p-2 rounded-xl text-ink-slate hover:bg-paper-panel transition-colors"
-            aria-label={mobileMenuOpen ? 'Đóng menu' : 'Mở menu'}
-          >
-            {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
-          </button>
-        </div>
+        {/* Mobile menu hamburger toggle */}
+        <button
+          type="button"
+          onClick={() => { setSearchOpen(false); setMobileMenuOpen(open => !open); }}
+          aria-expanded={mobileMenuOpen}
+          aria-controls="header-mobile-menu"
+          className="xl:hidden shrink-0 p-2 rounded-xl text-ink-slate hover:bg-paper-panel transition-colors"
+          aria-label={mobileMenuOpen ? 'Đóng menu' : 'Mở menu'}
+        >
+          {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+        </button>
       </div>
+
+      {/* Search opens below the full header, never inside the navigation row. */}
+      {showHeaderSearch && searchOpen && (
+              <form
+                id="header-search-panel"
+                ref={searchPanelRef}
+                onSubmit={handleNavSearch}
+                className="absolute right-[clamp(16px,2vw,32px)] top-full z-50 mt-2 hidden xl:flex w-[min(32rem,calc(100vw-2rem))] items-center gap-1 rounded-2xl border border-[#E4DDD5] bg-white p-2 shadow-landing-lg"
+              >
+                <div className="relative flex items-center shrink-0">
+                  <select
+                    value={navCategory}
+                    onChange={(e) => setNavCategory(e.target.value)}
+                    className="appearance-none bg-[#F5F2EB] rounded-xl text-[11.5px] leading-5 font-semibold text-ink-slate hover:text-ink focus:outline-none focus:ring-2 focus:ring-accent/15 pl-2 pr-6 py-2 cursor-pointer"
+                    aria-label="Lọc danh mục"
+                  >
+                    <option value="all">Tất cả</option>
+                    <option value="lost">Đồ mất</option>
+                    <option value="found">Nhặt được</option>
+                    <option value="Thẻ sinh viên">Thẻ SV</option>
+                    <option value="Thiết bị điện tử">Điện tử</option>
+                    <option value="Chìa khóa">Chìa khóa</option>
+                    <option value="Ví / Bóp">Ví tiền</option>
+                  </select>
+                  <ChevronDown className="w-3 h-3 text-ink-muted pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
+                </div>
+
+                <div className="relative flex min-w-0 flex-1 items-center rounded-xl bg-[#F5F2EB] px-2 focus-within:bg-white focus-within:ring-2 focus-within:ring-accent/15">
+                  <DeferredSearchInput
+                    value={navSearch}
+                    onChange={setNavSearch}
+                    onSelect={item => { setSearchOpen(false); navigate('/items/' + item.id); }}
+                    category={['all','lost','found'].includes(navCategory) ? 'all' : navCategory}
+                    type={['lost','found'].includes(navCategory) ? navCategory.toUpperCase() : 'all'}
+                    placeholder="Tìm đồ thất lạc..."
+                    className="w-full min-w-0 bg-transparent px-1 py-2 text-xs text-ink placeholder:text-ink-muted/80 focus:outline-none"
+                  />
+                  {navSearch && (
+                    <button type="button" onClick={() => setNavSearch('')} className="p-1 text-ink-muted hover:text-ink" aria-label="Xóa từ khóa">
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+
+                <button type="submit" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent text-white transition-colors hover:bg-burgundy-700 active:scale-95" aria-label="Tìm kiếm">
+                  <Search className="w-4 h-4" />
+                </button>
+              </form>
+      )}
 
       {/* Mobile Menu Drawer */}
       {mobileMenuOpen && (
-        <div className="absolute left-0 right-0 top-full xl:hidden bg-white border-b border-hairline px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-2 animate-fadeIn shadow-lg max-h-[calc(100dvh-6.5rem)] overflow-y-auto overscroll-contain">
-          {/* Mobile Search Bar */}
+        <div id="header-mobile-menu" className="absolute left-0 right-0 top-full xl:hidden bg-white border-b border-hairline px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-2 animate-fadeIn shadow-lg max-h-[calc(100dvh-6.5rem)] overflow-y-auto overscroll-contain">
+          {/* Mobile search is unnecessary on routes with a primary search field. */}
+          {showHeaderSearch && (
           <form
             onSubmit={(e) => {
               handleNavSearch(e);
@@ -445,6 +409,7 @@ export default function Navbar() {
               <Search className="w-3.5 h-3.5" />
             </button>
           </form>
+          )}
 
           {navLinks.map((link) => (
             <NavLink
