@@ -6,6 +6,7 @@ import DNTULogo from '../common/DNTULogo';
 import Avatar from '../common/Avatar';
 import Button from '../common/Button';
 import ItemSearchInput from '../common/ItemSearchInput';
+import { hasPageSearch } from './headerSearchPolicy';
 import { ROLES } from '../../constants';
 import { useRealtime } from '../../context/RealtimeContext';
 
@@ -29,6 +30,7 @@ export default function Navbar() {
   const accountName = user?.fullName || user?.name || 'Tài khoản';
   const accountRole = user?.role?.toUpperCase() === ROLES.ADMIN ? 'Quản trị viên' : user?.role?.toUpperCase() === ROLES.STAFF ? 'Nhân viên DNTU' : 'Sinh viên / Người dùng';
   const location = useLocation();
+  const showHeaderSearch = !hasPageSearch(location.pathname);
   useEffect(() => { setMobileMenuOpen(false); setUserDropdownOpen(false); setSearchOpen(false); }, [location.key]);
 
   useEffect(() => {
@@ -39,8 +41,8 @@ export default function Navbar() {
   }, []);
 
   useEffect(() => {
-    if (searchOpen) searchPanelRef.current?.querySelector('input')?.focus({ preventScroll: true });
-  }, [searchOpen]);
+    if (showHeaderSearch && searchOpen) searchPanelRef.current?.querySelector('input')?.focus({ preventScroll: true });
+  }, [showHeaderSearch, searchOpen]);
 
   const handleNavSearch = (e) => {
     e.preventDefault();
@@ -150,6 +152,7 @@ export default function Navbar() {
 
         {/* RIGHT: Search + User / Auth actions */}
         <div data-header-actions className="hidden xl:flex items-center gap-2 shrink-0">
+          {showHeaderSearch && (
           <button
             ref={searchTriggerRef}
             type="button"
@@ -162,6 +165,7 @@ export default function Navbar() {
           >
             <Search className="w-5 h-5" />
           </button>
+          )}
 
           {user ? (
             <>
@@ -302,7 +306,7 @@ export default function Navbar() {
       </div>
 
       {/* Search opens below the full header, never inside the navigation row. */}
-      {searchOpen && (
+      {showHeaderSearch && searchOpen && (
               <form
                 id="header-search-panel"
                 ref={searchPanelRef}
@@ -353,7 +357,8 @@ export default function Navbar() {
       {/* Mobile Menu Drawer */}
       {mobileMenuOpen && (
         <div id="header-mobile-menu" className="absolute left-0 right-0 top-full xl:hidden bg-white border-b border-hairline px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-2 animate-fadeIn shadow-lg max-h-[calc(100dvh-6.5rem)] overflow-y-auto overscroll-contain">
-          {/* Mobile Search Bar */}
+          {/* Mobile search is unnecessary on routes with a primary search field. */}
+          {showHeaderSearch && (
           <form
             onSubmit={(e) => {
               handleNavSearch(e);
@@ -388,6 +393,7 @@ export default function Navbar() {
               <Search className="w-3.5 h-3.5" />
             </button>
           </form>
+          )}
 
           {navLinks.map((link) => (
             <NavLink
