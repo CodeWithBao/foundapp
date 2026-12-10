@@ -120,10 +120,6 @@ jobs:
           [[ "$GOOGLE_CLIENT_ID" != *-demo.apps.googleusercontent.com ]] || exit 1
           [[ "$GEMINI_MODEL" =~ ^gemini-[a-z0-9][a-z0-9._-]{0,72}$ ]] || { echo 'Gemini model missing or invalid'; exit 1; }
           grep -R -F -q -- "$GOOGLE_CLIENT_ID" "$RUNNER_TEMP/foundapp-release-artifact/assets" || { echo 'Google OAuth ID differs from the frontend artifact'; exit 1; }
-      - name: Configure production Gemini secret
-        run: |
-          set -euo pipefail
-          printf '%s' "$GEMINI_API_KEY" | npx --no-install wrangler secret put GEMINI_API_KEY --config worker/wrangler.production.jsonc
       - name: Deploy exact-SHA PostgreSQL Worker
         run: |
           set -euo pipefail
@@ -132,6 +128,13 @@ jobs:
             --var "GEMINI_MODEL:$GEMINI_MODEL" \
             --var "UNIFIND_BUSINESS_READY:true" \
             --var "UNIFIND_RELEASE_SHA:$SOURCE_SHA"
+      - name: Reverify existing Production Worker secret bindings after deployment
+        run: |
+          set -euo pipefail
+          metadata="$RUNNER_TEMP/production-worker-secret-metadata-after.json"
+          npx --no-install wrangler secret list --config worker/wrangler.production.jsonc > "$metadata"
+          node scripts/production/cloudflare-secrets.mjs "$metadata" "$PRODUCTION_WORKER_NAME"
+          rm -f "$metadata"
       - name: Deploy the validated artifact once
         id: pages
         run: |
