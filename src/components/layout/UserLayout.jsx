@@ -1,14 +1,31 @@
-import { useLayoutEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import Navbar from './Navbar';
 import Footer from './Footer';
 import MobileNavigation from './MobileNavigation';
-import DNTUOwlAssistant from '../chatbot/DNTUOwlAssistant';
+const DNTUOwlAssistant = lazy(() => import('../chatbot/DNTUOwlAssistant'));
 
 export default function UserLayout() {
   const location = useLocation();
   const isMessagesPage = location.pathname === '/messages';
+  const [showAssistant, setShowAssistant] = useState(false);
   const shellRef = useRef(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const activate = () => {
+      if (!cancelled) setShowAssistant(true);
+    };
+
+    window.addEventListener('pointerdown', activate, { once: true, passive: true });
+    window.addEventListener('keydown', activate, { once: true });
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('pointerdown', activate);
+      window.removeEventListener('keydown', activate);
+    };
+  }, []);
 
   useLayoutEffect(() => {
     if (!isMessagesPage || !shellRef.current) return undefined;
@@ -43,7 +60,11 @@ export default function UserLayout() {
       </main>
       {!isMessagesPage && <Footer />}
       <MobileNavigation />
-      <DNTUOwlAssistant />
+      {showAssistant && (
+        <Suspense fallback={null}>
+          <DNTUOwlAssistant />
+        </Suspense>
+      )}
     </div>
   );
 }

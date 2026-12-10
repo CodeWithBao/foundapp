@@ -94,12 +94,7 @@ export default function HomePage() {
     <div data-route-scroll-pending={loading ? "true" : undefined} className="bg-[#F8F6F3] min-h-screen">
       {/* Hero Section matching 01_home.png */}
       <section
-        className="relative min-h-[520px] md:min-h-[580px] lg:min-h-[620px] flex items-center overflow-hidden"
-        style={{
-          backgroundImage: `url(/DNTU_Web_Asset_Kit/asset/campus_colorful_building.webp)`,
-          backgroundSize: 'cover',
-          backgroundPosition: 'right center',
-        }}
+        className="unifind-home-hero relative min-h-[520px] md:min-h-[580px] lg:min-h-[620px] flex items-center overflow-hidden"
       >
         {/* Responsive Gradient overlay for legibility */}
         <div 
@@ -286,6 +281,8 @@ export default function HomePage() {
                 <img
                   src="/DNTU_Web_Asset_Kit/asset/students_group_study.png"
                   alt="Sinh viên DNTU"
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
@@ -322,6 +319,8 @@ export default function HomePage() {
                 <img
                   src="/DNTU_Web_Asset_Kit/asset/26_classroom_building_a.jpg"
                   alt="Khuôn viên DNTU Giảng đường A"
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 />
                 <div className="absolute inset-0 bg-black/20" />

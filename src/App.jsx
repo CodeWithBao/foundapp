@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useLayoutEffect } from 'react';
 import { Routes, Route } from 'react-router-dom';
 import { ProtectedRoute, RoleRoute } from './routes/guards';
 import { ROLES } from './constants';
@@ -10,14 +10,14 @@ import UserLayout from './components/layout/UserLayout';
 
 // Public Pages
 import HomePage from './pages/public/HomePage';
+import GuidePage from './pages/public/GuidePage';
+import CampusMapPage from './pages/public/CampusMapPage';
 const LoginPage = lazy(() => import('./pages/public/LoginPage'));
 const AdminLoginPage = lazy(() => import('./pages/public/AdminLoginPage'));
 const RegisterPage = lazy(() => import('./pages/public/RegisterPage'));
 const ResetPasswordPage = lazy(() => import('./pages/public/ResetPasswordPage'));
 const SearchPage = lazy(() => import('./pages/public/SearchPage'));
 const ItemDetailPage = lazy(() => import('./pages/public/ItemDetailPage'));
-const GuidePage = lazy(() => import('./pages/public/GuidePage'));
-const CampusMapPage = lazy(() => import('./pages/public/CampusMapPage'));
 
 // User Pages
 const ReportLostPage = lazy(() => import('./pages/user/ReportLostPage'));
@@ -58,6 +58,9 @@ const NotFoundPage = lazy(() => import('./pages/error/NotFoundPage'));
 
 export default function App() {
   useSitePresence();
+  useLayoutEffect(() => {
+    document.getElementById('seo-static-content')?.remove();
+  }, []);
   return (
     <>
       <SeoHead />

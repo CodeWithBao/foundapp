@@ -481,6 +481,12 @@
   background-repeat: no-repeat;
 }
 
+.unifind-home-hero {
+  background-image: url('/DNTU_Web_Asset_Kit/asset/campus_colorful_building.webp');
+  background-size: cover;
+  background-position: right center;
+}
+
 /* Draggable DNTU owl assistant */
 .dntu-owl-widget {
   position: fixed;
@@ -704,7 +710,8 @@
 }
 
 @media (max-width: 640px) {
-  .dntu-campus-backdrop { --dntu-campus-bg: url('/DNTU_Web_Asset_Kit/backgrounds/dntu-campus-clean-640.webp'); }
+  .unifind-home-hero { background-image: url('/DNTU_Web_Asset_Kit/asset/campus_colorful_building-640.webp'); }
+  .dntu-campus-backdrop { --dntu-campus-bg: none; }
   .dntu-owl-widget { right: 12px; bottom: 82px; width: 104px; height: 104px; }
   .dntu-owl-widget--messages:not([style]) { bottom: calc(10.5rem + env(safe-area-inset-bottom)); }
   .dntu-owl-widget--work-route { display: none; }

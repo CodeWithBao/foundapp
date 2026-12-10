@@ -17,7 +17,7 @@ if (typeof window !== 'undefined' && 'scrollRestoration' in window.history) {
   window.history.scrollRestoration = 'manual'
 }
 
-createRoot(document.getElementById('root')).render(
+createRoot(document.getElementById('app-root')).render(
   <StrictMode>
     {import.meta.env.DEV && (
       <div

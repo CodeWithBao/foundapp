@@ -93,14 +93,25 @@ function routeFile(route) {
   return route === '/' ? path.join(root, 'index.html') : path.join(root, route.slice(1), 'index.html');
 }
 
+function stripRoutePreloads(template, route) {
+  const heroPreload = /\s*<link rel="preload" as="image" href="\/DNTU_Web_Asset_Kit\/asset\/campus_colorful_building[^\"]*"[^>]*\/>/g;
+  const backdropPreload = /\s*<link rel="preload" as="image" href="\/DNTU_Web_Asset_Kit\/backgrounds\/dntu-campus-clean-[^\"]*"[^>]*\/>/g;
+  const mobileBackdropPreload = /\s*<link rel="preload" as="image" href="\/DNTU_Web_Asset_Kit\/backgrounds\/dntu-campus-clean-640\.webp"[^>]*\/>/g;
+  let result = template.replace(mobileBackdropPreload, '');
+  if (route === '/') result = result.replace(backdropPreload, '');
+  else result = result.replace(heroPreload, '');
+  if (!INDEXABLE_ROUTES.includes(route)) result = result.replace(backdropPreload, '');
+  return result;
+}
+
 function renderRoute(template, route) {
   const seo = getSeoForPath(route);
   const url = routeUrl(route);
   const content = getStaticSeoContent(route);
-  return stripSeoTags(template)
+  return stripSeoTags(stripRoutePreloads(template, route))
     .replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(seo.title)}</title>`)
     .replace('</head>', `${seoHead(seo, url)}\n  </head>`)
-    .replace('<div id="root"></div>', `<div id="root">${content}</div>`);
+    .replace('<div id="root"><div id="app-root"></div></div>', `<div id="root"><div id="seo-static-content">${content}</div><div id="app-root"></div></div>`);
 }
 
 async function writeStaticRoute(template, route) {
@@ -123,7 +134,7 @@ async function writeNotFound(template) {
   const html = stripSeoTags(template)
     .replace(/<title>[^<]*<\/title>/, '<title>404 - Trang không tồn tại | UniFind DNTU</title>')
     .replace('</head>', `${seoHead({ ...seo, title: '404 - Trang không tồn tại | UniFind DNTU', robots: 'noindex,follow', canonical: null, jsonLd: [] }, `${SITE_ORIGIN}/404`)}\n  </head>`)
-    .replace('<div id="root"></div>', '<div id="root"><main><h1>404 - Trang không tồn tại</h1><p>Trang bạn đang tìm kiếm không tồn tại hoặc đã được chuyển sang địa chỉ khác.</p><a href="/">Về trang chủ UniFind DNTU</a></main></div>');
+    .replace('<div id="root"><div id="app-root"></div></div>', '<div id="root"><div id="seo-static-content"><main><h1>404 - Trang không tồn tại</h1><p>Trang bạn đang tìm kiếm không tồn tại hoặc đã được chuyển sang địa chỉ khác.</p><a href="/">Về trang chủ UniFind DNTU</a></main></div><div id="app-root"></div></div>');
   await writeFile(path.join(root, '404.html'), html);
 }
 
