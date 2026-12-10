@@ -43,8 +43,13 @@ test('deployment workflow verifies metadata and preserves managed Production sec
   const workflow = await readFile(new URL('../../.github/workflows/deploy-production.yml', import.meta.url), 'utf8');
   assert.match(workflow, /wrangler secret list --config worker\/wrangler\.production\.jsonc/);
   assert.match(workflow, /wrangler deploy[\s\S]*--keep-vars/);
-  for (const name of ['JWT_SECRET', 'RESEND_API_KEY', 'PASSWORD_RESET_FROM_EMAIL']) {
+  for (const name of REQUIRED_PRODUCTION_SECRETS) {
     assert.doesNotMatch(workflow, new RegExp(`secret put ${name}`));
   }
   assert.doesNotMatch(workflow, /UNIFIND_PRODUCTION_JWT_SECRET/);
+  assert.doesNotMatch(workflow, /UNIFIND_PRODUCTION_GEMINI_API_KEY/);
+  assert.doesNotMatch(workflow, /^\s*GEMINI_API_KEY\s*:/m);
+  assert.doesNotMatch(workflow, /wrangler secret (?:put|delete|bulk)\b/);
+  assert.match(workflow, /Deploy exact-SHA PostgreSQL Worker[\s\S]*?Reverify existing Production Worker secret bindings after deployment[\s\S]*?Deploy the validated artifact once/);
+  assert.match(workflow, /Verify live Gemini response \(not fallback\)/);
 });
