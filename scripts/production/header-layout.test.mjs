@@ -9,8 +9,8 @@ test('header search is a compact trigger and its form is outside the navigation 
   assert.match(row, /ref=\{searchTriggerRef\}/);
   assert.doesNotMatch(row, /<form|<ItemSearchInput/);
   assert.match(source, /id="header-search-panel"[\s\S]*?absolute[^"]*top-full/);
-  assert.match(source, /data-header-navigation[^"]*flex-wrap[^"]*min-w-0/);
-  assert.match(source, /data-header-actions[^"]*shrink-0/);
+  assert.match(source, /data-header-navigation className="[^"]*flex-wrap[^"]*min-w-0/);
+  assert.match(source, /data-header-actions className="[^"]*shrink-0/);
 });
 
 test('header account keeps name in accessible trigger and dropdown rather than the top row', () => {
