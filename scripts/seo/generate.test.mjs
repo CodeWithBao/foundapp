@@ -21,6 +21,15 @@ test('build artifact contains crawl controls and an explicit 404 document', asyn
   assert.match(notFound, /noindex,follow/);
 });
 
+test('llms.txt lists only public, indexable resources', async () => {
+  const llms = await read('llms.txt');
+  assert.match(llms, /^# UniFind DNTU/m);
+  for (const route of ['/', '/search/', '/guide/', '/campus/']) {
+    assert.ok(llms.includes(`https://unifind-dntu.pages.dev${route}`), route);
+  }
+  assert.doesNotMatch(llms, /\/profile|\/messages|\/admin|\/staff|\/my-posts|\/my-claims/i);
+});
+
 test('static public route documents expose unique SEO head and crawlable initial content', async () => {
   const routes = [
     ['index.html', 'UniFind DNTU | Tìm đồ thất lạc tại DNTU', 'https://unifind-dntu.pages.dev/'],

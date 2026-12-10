@@ -1,0 +1,16 @@
+# UniFind DNTU
+
+> Nền tảng tìm kiếm và trao trả đồ thất lạc trong cộng đồng Trường Đại học Công nghệ Đồng Nai.
+
+UniFind DNTU kết nối sinh viên, giảng viên và cán bộ để tìm đồ thất lạc, đăng thông tin vật phẩm và tra cứu các khu vực trong khuôn viên trường.
+
+## Trang công khai
+
+- [Trang chủ](https://unifind-dntu.pages.dev/): Tổng quan dịch vụ và các lối tắt tìm kiếm.
+- [Tìm kiếm vật phẩm](https://unifind-dntu.pages.dev/search/): Tra cứu theo tên, danh mục, địa điểm và thời gian đăng.
+- [Hướng dẫn sử dụng](https://unifind-dntu.pages.dev/guide/): Quy trình đăng tin, xác minh quyền sở hữu và nhận lại tài sản.
+- [Bản đồ campus](https://unifind-dntu.pages.dev/campus/): Các khu vực trong khuôn viên DNTU hỗ trợ tìm kiếm.
+
+## Phạm vi và quyền riêng tư
+
+Chỉ các trang công khai ở trên được liệt kê. Không lập chỉ mục nội dung tài khoản, hồ sơ, tin nhắn, dữ liệu bài đăng cá nhân hoặc khu vực USER, STAFF và ADMIN. Nội dung vật phẩm và thông tin liên hệ có thể chứa dữ liệu cá nhân; hãy truy cập website và tuân thủ quyền truy cập hiện hành thay vì thu thập hoặc suy diễn dữ liệu đó.
