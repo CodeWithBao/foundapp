@@ -8,15 +8,24 @@ import SeoHead from './components/common/SeoHead';
 // Layouts
 import UserLayout from './components/layout/UserLayout';
 
+const lazyStaticPage = loadPage => lazy(() => loadPage().then(({ default: Page }) => ({
+  default: function StaticPage(props) {
+    useLayoutEffect(() => {
+      document.getElementById('seo-static-content')?.remove();
+    }, []);
+    return <Page {...props} />;
+  },
+})));
+
 // Public Pages
-import HomePage from './pages/public/HomePage';
-import GuidePage from './pages/public/GuidePage';
-import CampusMapPage from './pages/public/CampusMapPage';
+const HomePage = lazyStaticPage(() => import('./pages/public/HomePage'));
+const GuidePage = lazyStaticPage(() => import('./pages/public/GuidePage'));
+const CampusMapPage = lazyStaticPage(() => import('./pages/public/CampusMapPage'));
 const LoginPage = lazy(() => import('./pages/public/LoginPage'));
 const AdminLoginPage = lazy(() => import('./pages/public/AdminLoginPage'));
 const RegisterPage = lazy(() => import('./pages/public/RegisterPage'));
 const ResetPasswordPage = lazy(() => import('./pages/public/ResetPasswordPage'));
-const SearchPage = lazy(() => import('./pages/public/SearchPage'));
+const SearchPage = lazyStaticPage(() => import('./pages/public/SearchPage'));
 const ItemDetailPage = lazy(() => import('./pages/public/ItemDetailPage'));
 
 // User Pages
@@ -54,13 +63,10 @@ const AdminSettings = lazy(() => import('./pages/admin/AdminSettings'));
 
 // Error Pages
 const ForbiddenPage = lazy(() => import('./pages/error/ForbiddenPage'));
-const NotFoundPage = lazy(() => import('./pages/error/NotFoundPage'));
+const NotFoundPage = lazyStaticPage(() => import('./pages/error/NotFoundPage'));
 
 export default function App() {
   useSitePresence();
-  useLayoutEffect(() => {
-    document.getElementById('seo-static-content')?.remove();
-  }, []);
   return (
     <>
       <SeoHead />

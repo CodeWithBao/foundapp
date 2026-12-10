@@ -97,11 +97,20 @@ function stripRoutePreloads(template, route) {
   const heroPreload = /\s*<link rel="preload" as="image" href="\/DNTU_Web_Asset_Kit\/asset\/campus_colorful_building[^\"]*"[^>]*\/>/g;
   const backdropPreload = /\s*<link rel="preload" as="image" href="\/DNTU_Web_Asset_Kit\/backgrounds\/dntu-campus-clean-[^\"]*"[^>]*\/>/g;
   const mobileBackdropPreload = /\s*<link rel="preload" as="image" href="\/DNTU_Web_Asset_Kit\/backgrounds\/dntu-campus-clean-640\.webp"[^>]*\/>/g;
+  const googleAuthPreconnect = /\s*<link rel="preconnect" href="https:\/\/accounts\.google\.com"[^>]*>/g;
   let result = template.replace(mobileBackdropPreload, '');
-  if (route === '/') result = result.replace(backdropPreload, '');
-  else result = result.replace(heroPreload, '');
+  if (INDEXABLE_ROUTES.includes(route)) result = result.replace(googleAuthPreconnect, '');
+  result = route === '/' ? result.replace(backdropPreload, '') : result.replace(heroPreload, '');
   if (!INDEXABLE_ROUTES.includes(route)) result = result.replace(backdropPreload, '');
-  return result;
+
+  let preloads = '';
+  if (route === '/') {
+    preloads = `\n    <link rel="preload" as="image" href="/DNTU_Web_Asset_Kit/asset/campus_colorful_building-640.webp" media="(max-width: 640px)" fetchpriority="high" />\n    <link rel="preload" as="image" href="/DNTU_Web_Asset_Kit/asset/campus_colorful_building.webp" media="(min-width: 641px)" fetchpriority="high" />`;
+  } else if (['/search', '/guide', '/campus'].includes(route)) {
+    preloads = `\n    <link rel="preload" as="image" href="/DNTU_Web_Asset_Kit/backgrounds/dntu-campus-clean-1280.webp" media="(min-width: 641px) and (max-width: 1439px)" fetchpriority="high" />\n    <link rel="preload" as="image" href="/DNTU_Web_Asset_Kit/backgrounds/dntu-campus-clean-1920.webp" media="(min-width: 1440px)" fetchpriority="high" />`;
+  }
+
+  return result.replace('</head>', `${preloads}\n  </head>`);
 }
 
 function renderRoute(template, route) {

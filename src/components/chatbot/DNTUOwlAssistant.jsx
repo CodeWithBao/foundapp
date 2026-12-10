@@ -21,6 +21,7 @@ import {
   Package,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import './DNTUOwlAssistant.css';
 import { useAuth } from '../../context/AuthContext';
 import notificationService from '../../services/notificationService';
 import itemService from '../../services/itemService';
@@ -227,15 +228,17 @@ export default function DNTUOwlAssistant({ openSignal = false, onClose, hideLaun
 
   // Đồng bộ ticket đang mở của user
   useEffect(() => {
+    if (!open) return undefined;
     let mounted = true;
     ticketService.getUserActiveTicket(user?.id || 'guest').then(existing => {
       if (mounted && existing) setActiveTicket(existing);
     }).catch(() => {});
     return () => { mounted = false; };
-  }, [user?.id]);
+  }, [user?.id, open]);
 
   // Lắng nghe realtime phản hồi từ Staff qua ticketService
   useEffect(() => {
+    if (!open) return undefined;
     const unsubscribe = ticketService.subscribe((detail) => {
       if (!activeTicket) return;
       if (detail.ticketId === activeTicket.id) {
@@ -268,7 +271,7 @@ export default function DNTUOwlAssistant({ openSignal = false, onClose, hideLaun
     });
 
     return () => unsubscribe();
-  }, [activeTicket]);
+  }, [activeTicket, open]);
 
   const handleEndTicketSession = () => {
     if (!activeTicket) return;
@@ -307,12 +310,14 @@ export default function DNTUOwlAssistant({ openSignal = false, onClose, hideLaun
   }, [user?.id]);
 
   useEffect(() => {
+    if (!open) return undefined;
     loadMatches();
     const interval = setInterval(loadMatches, POLL_INTERVAL);
     return () => clearInterval(interval);
-  }, [loadMatches]);
+  }, [loadMatches, open]);
 
   useEffect(() => {
+    if (!open) return undefined;
     resetSleepTimer();
     window.addEventListener('pointerdown', resetSleepTimer, { passive: true });
     window.addEventListener('keydown', resetSleepTimer);
@@ -321,7 +326,7 @@ export default function DNTUOwlAssistant({ openSignal = false, onClose, hideLaun
       window.removeEventListener('pointerdown', resetSleepTimer);
       window.removeEventListener('keydown', resetSleepTimer);
     };
-  }, [resetSleepTimer]);
+  }, [open, resetSleepTimer]);
 
   const layout = getOwlLayout(viewport, position, { isCampusMap, isMessagesPage });
 

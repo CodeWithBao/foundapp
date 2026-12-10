@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useNavigationType, useLocation } from 'react-router-dom';
 import {
   Search, Send, Package, Users, FileText, ShieldCheck, Heart,
@@ -11,6 +11,38 @@ import LoadingSkeleton from '../../components/common/LoadingSkeleton';
 import itemService from '../../services/itemService';
 import scrollRestorationService from '../../services/scrollRestorationService';
 import LivePublicStatistics from '../../components/common/LivePublicStatistics';
+
+function DeferredImage({ src, srcSet, sizes, ...props }) {
+  const imageRef = useRef(null);
+  const [isNearViewport, setIsNearViewport] = useState(false);
+
+  useEffect(() => {
+    const image = imageRef.current;
+    if (!image) return undefined;
+    if (!('IntersectionObserver' in window)) {
+      setIsNearViewport(true);
+      return undefined;
+    }
+
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      setIsNearViewport(true);
+      observer.disconnect();
+    }, { rootMargin: '300px 0px' });
+    observer.observe(image);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <img
+      ref={imageRef}
+      src={isNearViewport ? src : undefined}
+      srcSet={isNearViewport ? srcSet : undefined}
+      sizes={isNearViewport ? sizes : undefined}
+      {...props}
+    />
+  );
+}
 
 export default function HomePage() {
   const [items, setItems] = useState([]);
@@ -278,8 +310,10 @@ export default function HomePage() {
             {/* Banner 1: Thẻ sinh viên DNTU */}
             <div className="relative rounded-2xl overflow-hidden bg-white border border-hairline shadow-card group">
               <div className="relative h-44 overflow-hidden bg-paper-panel">
-                <img
-                  src="/DNTU_Web_Asset_Kit/asset/students_group_study.png"
+                <DeferredImage
+                  src="/DNTU_Web_Asset_Kit/asset/students_group_study-480.webp"
+                  srcSet="/DNTU_Web_Asset_Kit/asset/students_group_study-480.webp 480w, /DNTU_Web_Asset_Kit/asset/students_group_study-960.webp 960w"
+                  sizes="(max-width: 640px) 90vw, 480px"
                   alt="Sinh viên DNTU"
                   loading="lazy"
                   decoding="async"
@@ -316,8 +350,10 @@ export default function HomePage() {
                 </div>
               </div>
               <div className="relative h-36 overflow-hidden">
-                <img
-                  src="/DNTU_Web_Asset_Kit/asset/26_classroom_building_a.jpg"
+                <DeferredImage
+                  src="/DNTU_Web_Asset_Kit/asset/classroom-a-480.webp"
+                  srcSet="/DNTU_Web_Asset_Kit/asset/classroom-a-480.webp 480w, /DNTU_Web_Asset_Kit/asset/classroom-a-960.webp 960w"
+                  sizes="(max-width: 640px) 90vw, 480px"
                   alt="Khuôn viên DNTU Giảng đường A"
                   loading="lazy"
                   decoding="async"

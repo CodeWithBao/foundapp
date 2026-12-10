@@ -70,10 +70,18 @@ export default function Footer() {
             'radial-gradient(circle at 8% 8%, rgba(143,24,34,.24), transparent 26%), radial-gradient(circle at 84% 22%, rgba(138,31,38,.2), transparent 30%)',
         }}
       />
-      <div
-        className="pointer-events-none absolute bottom-0 right-0 h-[300px] w-[min(48vw,760px)] bg-contain bg-right-bottom bg-no-repeat opacity-[0.09]"
+      <img
+        src="/DNTU_Web_Asset_Kit/watermarks/dntu-campus-lineart-footer.webp"
+        srcSet="/DNTU_Web_Asset_Kit/watermarks/dntu-campus-lineart-footer-380.webp 380w, /DNTU_Web_Asset_Kit/watermarks/dntu-campus-lineart-footer.webp 760w, /DNTU_Web_Asset_Kit/watermarks/dntu-campus-lineart-footer-1520.webp 1520w"
+        sizes="(max-width: 640px) 48vw, (max-width: 1583px) 48vw, 760px"
+        width="760"
+        height="254"
+        alt=""
         aria-hidden="true"
-        style={{ backgroundImage: 'url(/DNTU_Web_Asset_Kit/watermarks/dntu-campus-lineart-white.svg)' }}
+        loading="lazy"
+        decoding="async"
+        fetchPriority="low"
+        className="pointer-events-none absolute bottom-0 right-0 h-[300px] w-[min(48vw,760px)] object-contain object-right-bottom opacity-[0.09]"
       />
       <div
         className="pointer-events-none absolute -left-4 top-24 h-32 w-32 opacity-20"
@@ -250,6 +258,10 @@ export default function Footer() {
                 <img
                   src="/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit/mascot/static/found.png"
                   alt="Mascot Cú DNTU"
+                  width="96"
+                  height="96"
+                  loading="lazy"
+                  decoding="async"
                   className="h-[145%] w-[145%] object-contain object-center"
                 />
               </div>

@@ -17,26 +17,19 @@ export default function UserLayout() {
   const isMessagesPage = location.pathname === '/messages';
   const [assistantReady, setAssistantReady] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const needsScriptFont = location.pathname === '/profile'
+    || location.pathname === '/student-card'
+    || location.pathname.startsWith('/items/');
   const shellRef = useRef(null);
 
   useEffect(() => {
-    let idleId;
-    let timeoutId;
-    const preloadAssistant = () => {
-      loadAssistant();
-    };
-
-    if ('requestIdleCallback' in window) {
-      idleId = window.requestIdleCallback(preloadAssistant, { timeout: 2000 });
-    } else {
-      timeoutId = window.setTimeout(preloadAssistant, 1200);
-    }
-
-    return () => {
-      if (idleId !== undefined) window.cancelIdleCallback?.(idleId);
-      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
-    };
-  }, []);
+    if (!needsScriptFont || document.querySelector('link[data-unifind-script-font]')) return;
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = 'https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&display=swap';
+    link.dataset.unifindScriptFont = 'true';
+    document.head.appendChild(link);
+  }, [needsScriptFont]);
 
   const openAssistant = () => {
     setAssistantReady(true);
@@ -45,7 +38,6 @@ export default function UserLayout() {
 
   const closeAssistant = () => {
     setAssistantOpen(false);
-    setAssistantReady(false);
   };
 
   useLayoutEffect(() => {

@@ -35,6 +35,20 @@ test('static public route documents expose unique SEO head and crawlable initial
     assert.match(html, /property="og:image"/);
     assert.match(html, /name="twitter:card" content="summary_large_image"/);
     assert.match(html, /<h1>/);
+    const hasHomeHeroPreload = /preload[^>]+campus_colorful_building/.test(html);
+    const hasDesktopBackdropPreload = /preload[^>]+dntu-campus-clean-(?:1280|1920)\.webp/.test(html);
+    const hasMobileBackdropPreload = /preload[^>]+dntu-campus-clean-640\.webp/.test(html);
+    if (file === 'index.html') {
+      assert.equal(hasHomeHeroPreload, true);
+      assert.equal(hasDesktopBackdropPreload, false);
+    } else if (file === 'search/index.html' || file === 'guide/index.html' || file === 'campus/index.html') {
+      assert.equal(hasHomeHeroPreload, false);
+      assert.equal(hasDesktopBackdropPreload, true);
+    } else {
+      assert.equal(hasHomeHeroPreload, false);
+      assert.equal(hasDesktopBackdropPreload, false);
+    }
+    assert.equal(hasMobileBackdropPreload, false);
   }
 });
 
