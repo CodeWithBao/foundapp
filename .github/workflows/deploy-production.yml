@@ -61,7 +61,6 @@ jobs:
       GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
       VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
       GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
-      GEMINI_API_KEY: ${{ secrets.UNIFIND_PRODUCTION_GEMINI_API_KEY }}
       PRODUCTION_WORKER_NAME: unifind-api-production
     steps:
       - name: Check out exact candidate without credentials
@@ -75,7 +74,6 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test -n "$CLOUDFLARE_API_TOKEN" || { echo 'Production credential is unavailable.'; exit 1; }
           test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo 'UNIFIND_CLOUDFLARE_ACCOUNT_ID is unavailable.'; exit 1; }
-          test -n "$GEMINI_API_KEY" || { echo 'Production Gemini credential is unavailable.'; exit 1; }
           test -n "$GEMINI_MODEL" || { echo 'Production Gemini model is unavailable.'; exit 1; }
           test "$GOOGLE_CLIENT_ID" = "$VITE_GOOGLE_CLIENT_ID" || { echo 'Google OAuth IDs are not synchronized.'; exit 1; }
       - name: Set up Node.js
