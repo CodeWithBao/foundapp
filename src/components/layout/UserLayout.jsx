@@ -83,7 +83,7 @@ export default function UserLayout() {
       <MobileNavigation />
       {!assistantOpen && <DNTUOwlLauncher onOpen={openAssistant} />}
       {assistantReady && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<DNTUOwlLauncher onOpen={openAssistant} />}>
           <DNTUOwlAssistant openSignal={assistantOpen} onClose={closeAssistant} hideLauncher />
         </Suspense>
       )}

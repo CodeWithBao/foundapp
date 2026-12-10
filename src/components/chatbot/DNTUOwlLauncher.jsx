@@ -18,13 +18,13 @@ export default function DNTUOwlLauncher({ onOpen }) {
         aria-label="Mở Trợ lý Cú DNTU"
         title="Mở Trợ lý Cú DNTU"
       >
-        <img
-          src="/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit/icons/ui/avatar-owl.png"
-          alt="Cú DNTU"
-          width="132"
-          height="132"
-          decoding="async"
-        />
+        <svg viewBox="0 0 64 64" width="88" height="88" role="img" aria-label="Cú DNTU" className="dntu-owl-launcher-icon">
+          <circle cx="22" cy="29" r="13" fill="#FFF8F4" stroke="#981B1E" strokeWidth="4" />
+          <circle cx="42" cy="29" r="13" fill="#FFF8F4" stroke="#981B1E" strokeWidth="4" />
+          <circle cx="22" cy="29" r="4" fill="#981B1E" />
+          <circle cx="42" cy="29" r="4" fill="#981B1E" />
+          <path d="M28 37l4 5 4-5M15 16l-5-9 12 6M49 16l5-9-12 6M17 49q15 10 30 0" fill="none" stroke="#981B1E" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
       </button>
     </aside>
   );
