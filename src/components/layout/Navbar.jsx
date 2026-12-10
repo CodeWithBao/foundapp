@@ -20,11 +20,26 @@ export default function Navbar() {
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
+  const [mobileAccountOpen, setMobileAccountOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [navSearch, setNavSearch] = useState('');
   const [navCategory, setNavCategory] = useState('all');
   const dropdownRef = useRef(null);
+  const mobileDropdownRef = useRef(null);
+  const searchPanelRef = useRef(null);
   const location = useLocation();
-  useEffect(() => { setMobileMenuOpen(false); setUserDropdownOpen(false); }, [location.key]);
+  const accountName = user?.fullName || user?.name || 'Tài khoản';
+  const accountRole = user?.role?.toUpperCase() === ROLES.ADMIN
+    ? 'Quản trị viên'
+    : user?.role?.toUpperCase() === ROLES.STAFF
+      ? 'Nhân viên DNTU'
+      : 'Sinh viên / Người dùng';
+  useEffect(() => {
+    setMobileMenuOpen(false);
+    setUserDropdownOpen(false);
+    setMobileAccountOpen(false);
+    setSearchOpen(false);
+  }, [location.key]);
 
   const handleNavSearch = (e) => {
     e.preventDefault();
@@ -42,15 +57,23 @@ export default function Navbar() {
   };
 
   useEffect(() => {
-    if (!userDropdownOpen) return;
+    if (!userDropdownOpen && !mobileAccountOpen && !searchOpen) return;
     const handleClickOutside = (e) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
         setUserDropdownOpen(false);
+      }
+      if (mobileDropdownRef.current && !mobileDropdownRef.current.contains(e.target)) {
+        setMobileAccountOpen(false);
+      }
+      if (searchPanelRef.current && !searchPanelRef.current.contains(e.target)) {
+        setSearchOpen(false);
       }
     };
     const handleEscape = (e) => {
       if (e.key === 'Escape') {
         setUserDropdownOpen(false);
+        setMobileAccountOpen(false);
+        setSearchOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -59,7 +82,7 @@ export default function Navbar() {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleEscape);
     };
-  }, [userDropdownOpen]);
+  }, [mobileAccountOpen, searchOpen, userDropdownOpen]);
 
   const navLinks = [
     { to: '/', label: 'Trang chủ' },
@@ -123,70 +146,66 @@ export default function Navbar() {
 
         {/* RIGHT: Search + User / Auth actions */}
         <div className="hidden xl:flex items-center gap-2 2xl:ml-4 2xl:gap-3 shrink-0">
-          {/* Interactive Search Input with Filter Dropdown */}
-          <form
-            onSubmit={handleNavSearch}
-            className="hidden 2xl:flex min-w-0 items-center bg-[#F5F2EB] hover:bg-white focus-within:bg-white border border-[#E4DDD5] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15 rounded-full pl-3 pr-1 py-1 transition-all duration-200 shadow-2xs group"
-          >
-            <div className="relative flex items-center shrink-0">
-              <select
-                value={navCategory}
-                onChange={(e) => setNavCategory(e.target.value)}
-                className="appearance-none bg-transparent text-[11.5px] leading-5 font-semibold text-ink-slate hover:text-ink focus:outline-none pl-1 pr-5 py-0.5 cursor-pointer"
-                aria-label="Lọc danh mục"
-              >
-                <option value="all">Tất cả</option>
-                <option value="lost">Đồ mất</option>
-                <option value="found">Nhặt được</option>
-                <option value="Thẻ sinh viên">Thẻ SV</option>
-                <option value="Thiết bị điện tử">Điện tử</option>
-                <option value="Chìa khóa">Chìa khóa</option>
-                <option value="Ví / Bóp">Ví tiền</option>
-              </select>
-              <ChevronDown className="w-3 h-3 text-ink-muted pointer-events-none absolute right-0.5 top-1/2 -translate-y-1/2" />
-            </div>
-
-            <div className="h-3.5 w-px bg-[#E4DDD5] mx-1.5 shrink-0" />
-
-            <div className="relative flex w-36 min-w-0 items-center">
-              <ItemSearchInput
-                value={navSearch}
-                onChange={setNavSearch}
-                onSelect={item => navigate('/items/' + item.id)}
-                category={['all','lost','found'].includes(navCategory) ? 'all' : navCategory}
-                type={['lost','found'].includes(navCategory) ? navCategory.toUpperCase() : 'all'}
-                placeholder="Tìm đồ thất lạc..."
-                className="w-full min-w-0 bg-transparent px-1 text-xs text-ink placeholder:text-ink-muted/80 focus:outline-none"
-              />
-              {navSearch && (
-                <button
-                  type="button"
-                  onClick={() => setNavSearch('')}
-                  className="p-0.5 text-ink-muted hover:text-ink transition-colors mr-1"
-                  aria-label="Xóa từ khóa"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </div>
-
+          <div className="relative" ref={searchPanelRef}>
             <button
-              type="submit"
-              className="w-7 h-7 rounded-full bg-accent text-white hover:bg-burgundy-700 flex items-center justify-center transition-colors shrink-0 shadow-xs active:scale-95"
-              aria-label="Tìm kiếm"
+              type="button"
+              onClick={() => setSearchOpen(open => !open)}
+              className={`inline-flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${searchOpen ? 'border-accent bg-accent-tint text-accent' : 'border-[#E4DDD5] bg-[#F5F2EB] text-ink-slate hover:border-accent hover:text-accent'}`}
+              aria-expanded={searchOpen}
+              aria-controls="header-search-panel"
+              aria-label={searchOpen ? 'Đóng tìm kiếm' : 'Mở tìm kiếm vật phẩm'}
+              title="Tìm kiếm vật phẩm"
             >
-              <Search className="w-3.5 h-3.5" />
+              <Search className="w-4 h-4" />
             </button>
-          </form>
 
-          <Link
-            to="/search"
-            className="2xl:hidden inline-flex w-9 h-9 items-center justify-center rounded-full border border-[#E4DDD5] bg-[#F5F2EB] text-ink-slate hover:text-accent hover:border-accent transition-colors"
-            aria-label="Mở trang tìm kiếm"
-            title="Tìm kiếm vật phẩm"
-          >
-            <Search className="w-4 h-4" />
-          </Link>
+            {searchOpen && (
+              <form
+                id="header-search-panel"
+                onSubmit={handleNavSearch}
+                className="absolute right-0 top-full z-50 mt-2 flex w-[min(32rem,calc(100vw-2rem))] items-center gap-1 rounded-2xl border border-[#E4DDD5] bg-white p-2 shadow-landing-lg"
+              >
+                <div className="relative flex items-center shrink-0">
+                  <select
+                    value={navCategory}
+                    onChange={(e) => setNavCategory(e.target.value)}
+                    className="appearance-none bg-[#F5F2EB] rounded-xl text-[11.5px] leading-5 font-semibold text-ink-slate hover:text-ink focus:outline-none focus:ring-2 focus:ring-accent/15 pl-2 pr-6 py-2 cursor-pointer"
+                    aria-label="Lọc danh mục"
+                  >
+                    <option value="all">Tất cả</option>
+                    <option value="lost">Đồ mất</option>
+                    <option value="found">Nhặt được</option>
+                    <option value="Thẻ sinh viên">Thẻ SV</option>
+                    <option value="Thiết bị điện tử">Điện tử</option>
+                    <option value="Chìa khóa">Chìa khóa</option>
+                    <option value="Ví / Bóp">Ví tiền</option>
+                  </select>
+                  <ChevronDown className="w-3 h-3 text-ink-muted pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
+                </div>
+
+                <div className="relative flex min-w-0 flex-1 items-center rounded-xl bg-[#F5F2EB] px-2 focus-within:bg-white focus-within:ring-2 focus-within:ring-accent/15">
+                  <ItemSearchInput
+                    value={navSearch}
+                    onChange={setNavSearch}
+                    onSelect={item => navigate('/items/' + item.id)}
+                    category={['all','lost','found'].includes(navCategory) ? 'all' : navCategory}
+                    type={['lost','found'].includes(navCategory) ? navCategory.toUpperCase() : 'all'}
+                    placeholder="Tìm đồ thất lạc..."
+                    className="w-full min-w-0 bg-transparent px-1 py-2 text-xs text-ink placeholder:text-ink-muted/80 focus:outline-none"
+                  />
+                  {navSearch && (
+                    <button type="button" onClick={() => setNavSearch('')} className="p-1 text-ink-muted hover:text-ink" aria-label="Xóa từ khóa">
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+
+                <button type="submit" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent text-white transition-colors hover:bg-burgundy-700 active:scale-95" aria-label="Tìm kiếm">
+                  <Search className="w-4 h-4" />
+                </button>
+              </form>
+            )}
+          </div>
 
           {user ? (
             <>
@@ -216,20 +235,26 @@ export default function Navbar() {
               {/* User Dropdown */}
               <div className="relative" ref={dropdownRef}>
                 <button
+                  type="button"
                   onClick={() => setUserDropdownOpen(!userDropdownOpen)}
-                  className="flex items-center gap-2.5 p-1.5 pr-3 rounded-full border border-hairline bg-white hover:bg-paper-panel transition-all shadow-sm"
+                  className="unifind-account-trigger"
+                  aria-expanded={userDropdownOpen}
+                  aria-haspopup="menu"
+                  aria-label={`Mở menu tài khoản của ${accountName}`}
                 >
-                  <Avatar name={user.fullName || user.name} src={user.avatar} size="sm" />
-                   <span className="hidden 2xl:block text-[13.5px] font-semibold text-ink max-w-[120px] truncate">
-                    {user.fullName || user.name}
-                  </span>
+                  <Avatar name={accountName} src={user.avatar} size="md" />
+                  <ChevronDown className={`unifind-account-chevron ${userDropdownOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
                 </button>
 
                 {userDropdownOpen && (
-                  <div className="absolute right-0 mt-2 w-[min(13rem,calc(100vw-1rem))] bg-white rounded-card shadow-landing-lg border border-hairline py-1.5 z-50 animate-scaleIn">
-                    <div className="px-4 py-2 border-b border-hairline/60 bg-paper-soft">
-                      <p className="text-[11px] font-semibold uppercase text-ink-muted tracking-wider">Tài khoản</p>
-                      <p className="text-sm font-bold text-ink truncate">{user.fullName || user.name}</p>
+                  <div className="unifind-account-dropdown absolute right-0 mt-2 w-[min(18rem,calc(100vw-1rem))] bg-white rounded-card shadow-landing-lg border border-hairline py-1.5 z-50 animate-scaleIn" role="menu">
+                    <div className="flex items-center gap-3 px-4 py-3 border-b border-hairline/60 bg-paper-soft">
+                      <Avatar name={accountName} src={user.avatar} size="md" />
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold uppercase text-ink-muted tracking-wider">Tài khoản</p>
+                        <p className="text-sm font-bold text-ink truncate">{accountName}</p>
+                        <p className="text-xs text-ink-muted truncate">{accountRole}</p>
+                      </div>
                     </div>
 
                     <Link
@@ -311,14 +336,59 @@ export default function Navbar() {
           )}
         </div>
 
-        {/* Mobile menu hamburger toggle */}
-        <button
-          onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-          className="xl:hidden p-2 rounded-xl text-ink-slate hover:bg-paper-panel transition-colors"
-          aria-label={mobileMenuOpen ? 'Đóng menu' : 'Mở menu'}
-        >
-          {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
-        </button>
+        <div className="xl:hidden flex items-center gap-1 shrink-0">
+          {user && (
+            <div className="relative" ref={mobileDropdownRef}>
+              <button
+                type="button"
+                onClick={() => setMobileAccountOpen(open => !open)}
+                className="unifind-account-trigger"
+                aria-expanded={mobileAccountOpen}
+                aria-haspopup="menu"
+                aria-label={`Mở menu tài khoản của ${accountName}`}
+              >
+                <Avatar name={accountName} src={user.avatar} size="md" />
+                <ChevronDown className={`unifind-account-chevron ${mobileAccountOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+              </button>
+              {mobileAccountOpen && (
+                <div className="unifind-account-dropdown absolute right-0 mt-2 w-[min(18rem,calc(100vw-1rem))] bg-white rounded-card shadow-landing-lg border border-hairline py-1.5 z-50 animate-scaleIn" role="menu">
+                  <div className="flex items-center gap-3 px-4 py-3 border-b border-hairline/60 bg-paper-soft">
+                    <Avatar name={accountName} src={user.avatar} size="md" />
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold uppercase text-ink-muted tracking-wider">Tài khoản</p>
+                      <p className="text-sm font-bold text-ink truncate">{accountName}</p>
+                      <p className="text-xs text-ink-muted truncate">{accountRole}</p>
+                    </div>
+                  </div>
+                  <Link to="/messages" onClick={() => setMobileAccountOpen(false)} className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-ink-slate hover:text-accent hover:bg-paper-panel">
+                    <MessageCircle className="w-4 h-4 text-ink-muted" /> Tin nhắn
+                    {unreadMessages > 0 && <span className="ml-auto unifind-inline-badge">{unreadMessagesLabel}</span>}
+                  </Link>
+                  <Link to="/notifications" onClick={() => setMobileAccountOpen(false)} className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-ink-slate hover:text-accent hover:bg-paper-panel">
+                    <Bell className="w-4 h-4 text-ink-muted" /> Thông báo
+                    {unreadNotifications > 0 && <span className="ml-auto unifind-inline-badge">{unreadNotificationsLabel}</span>}
+                  </Link>
+                  <Link to="/profile" onClick={() => setMobileAccountOpen(false)} className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-ink-slate hover:text-accent hover:bg-paper-panel"><User className="w-4 h-4 text-ink-muted" /> Hồ sơ cá nhân</Link>
+                  <Link to="/student-card" onClick={() => setMobileAccountOpen(false)} className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-ink-slate hover:text-accent hover:bg-paper-panel"><CreditCard className="w-4 h-4 text-ink-muted" /> Thẻ sinh viên</Link>
+                  <Link to="/my-posts" onClick={() => setMobileAccountOpen(false)} className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-ink-slate hover:text-accent hover:bg-paper-panel"><FileText className="w-4 h-4 text-ink-muted" /> Bài đăng của tôi</Link>
+                  <Link to="/my-claims" onClick={() => setMobileAccountOpen(false)} className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-ink-slate hover:text-accent hover:bg-paper-panel"><CheckSquare className="w-4 h-4 text-ink-muted" /> Yêu cầu nhận lại</Link>
+                  {(user.role?.toUpperCase() === ROLES.STAFF || user.role?.toUpperCase() === ROLES.ADMIN) && (
+                    <Link to={user.role?.toUpperCase() === ROLES.ADMIN ? '/admin' : '/staff'} onClick={() => setMobileAccountOpen(false)} className="flex items-center gap-2.5 px-4 py-2.5 text-sm font-semibold text-accent hover:bg-accent-tint border-t border-hairline/60"><Shield className="w-4 h-4" /> {user.role?.toUpperCase() === ROLES.ADMIN ? 'Trang Quản trị' : 'Trang Quản lý Staff'}</Link>
+                  )}
+                  <button type="button" onClick={() => { setMobileAccountOpen(false); handleLogout(); }} className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm font-medium text-accent hover:bg-red-50 border-t border-hairline/60"><LogOut className="w-4 h-4" /> Đăng xuất</button>
+                </div>
+              )}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+            className="p-2 rounded-xl text-ink-slate hover:bg-paper-panel transition-colors"
+            aria-label={mobileMenuOpen ? 'Đóng menu' : 'Mở menu'}
+          >
+            {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+          </button>
+        </div>
       </div>
 
       {/* Mobile Menu Drawer */}

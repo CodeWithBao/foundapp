@@ -136,6 +136,43 @@
   text-wrap: balance;
 }
 
+.unifind-account-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 2px 8px 2px 3px;
+  border: 1px solid #E4DDD5;
+  border-radius: 9999px;
+  background: #FFFFFF;
+  color: #475467;
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.04);
+  transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease;
+}
+
+.unifind-account-trigger:hover,
+.unifind-account-trigger:focus-visible {
+  border-color: #981B1E;
+  background: #FFFBFA;
+  color: #981B1E;
+}
+
+.unifind-account-trigger:focus-visible {
+  outline: 2px solid rgba(152, 27, 30, 0.28);
+  outline-offset: 2px;
+}
+
+.unifind-account-chevron {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  transition: transform 0.2s ease;
+}
+
+.unifind-account-dropdown {
+  overflow: hidden;
+}
+
 .unifind-count-badge {
   position: absolute;
   top: -2px;
