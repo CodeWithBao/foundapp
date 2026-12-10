@@ -29,11 +29,18 @@ export async function checkPasswordResetEmailReadiness(env: PasswordResetEmailEn
   };
 }
 
+export class PasswordResetDeliveryError extends Error {
+  constructor(readonly reason: 'provider_rejected' | 'network' | 'invalid_response', readonly providerStatus: number | null = null) {
+    super('PASSWORD_RESET_EMAIL_DELIVERY_FAILED');
+  }
+}
+
 export async function sendPasswordResetOtp(env: PasswordResetEmailEnv, email: string, otp: string, ttlMinutes = 10) {
   if (!env.RESEND_API_KEY || !env.PASSWORD_RESET_FROM_EMAIL) {
     throw new Error('PASSWORD_RESET_EMAIL_NOT_CONFIGURED');
   }
   const response = await fetch('https://api.resend.com/emails', {
+    signal: AbortSignal.timeout(8000),
     method: 'POST',
     headers: {
       authorization: `Bearer ${env.RESEND_API_KEY}`,
@@ -45,8 +52,8 @@ export async function sendPasswordResetOtp(env: PasswordResetEmailEnv, email: st
       subject: 'Mã OTP đặt lại mật khẩu UniFind DNTU',
       text: `Mã OTP của bạn là ${otp}. Mã có hiệu lực trong ${ttlMinutes} phút và chỉ sử dụng được một lần. Nếu bạn không yêu cầu, hãy bỏ qua email này.`,
     }),
-  });
-  if (!response.ok) throw new Error('PASSWORD_RESET_EMAIL_DELIVERY_FAILED');
+  }).catch(() => { throw new PasswordResetDeliveryError('network'); });
+  if (!response.ok) throw new PasswordResetDeliveryError('provider_rejected', response.status);
   const result = await response.json().catch(() => null) as { id?: unknown } | null;
-  if (!result || typeof result.id !== 'string' || !result.id) throw new Error('PASSWORD_RESET_EMAIL_DELIVERY_FAILED');
+  if (!result || typeof result.id !== 'string' || !result.id) throw new PasswordResetDeliveryError('invalid_response', response.status);
 }

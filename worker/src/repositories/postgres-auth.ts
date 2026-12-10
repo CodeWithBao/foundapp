@@ -76,7 +76,7 @@ export async function createGoogleAccount(db: PostgresDatabase, input: {
 }
 
 export async function updatePassword(db: PostgresDatabase, id: number, passwordHash: string) {
-  await db.query('UPDATE users SET password_hash = $1, auth_provider = \'LOCAL\', updated_at = NOW(), auth_revoked_at = GREATEST(auth_revoked_at, EXTRACT(EPOCH FROM NOW())::bigint) WHERE id = $2', [passwordHash, id]);
+  await db.query('UPDATE users SET password_hash = $1, auth_provider = CASE WHEN google_sub IS NOT NULL AND auth_provider = \'GOOGLE\' THEN \'GOOGLE\' ELSE \'LOCAL\' END, updated_at = NOW(), auth_revoked_at = GREATEST(auth_revoked_at, EXTRACT(EPOCH FROM NOW())::bigint) WHERE id = $2', [passwordHash, id]);
 }
 
 export async function createPasswordResetOtp(db: PostgresDatabase, userId: number, otpHash: string, expiresAt: Date) {
@@ -85,12 +85,17 @@ export async function createPasswordResetOtp(db: PostgresDatabase, userId: numbe
   return result.rows[0].id;
 }
 
-export async function findLatestPasswordResetOtp(db: PostgresDatabase, userId: number, lock = false) {
+export async function findLatestPasswordResetOtp(db: PostgresDatabase, userId: number, lock = false, includeConsumed = false) {
   const result = await db.query<{ id: number; otp_hash: string; expires_at: string; attempts: number; created_at: string }>(
-    `SELECT id, otp_hash, expires_at, attempts, created_at FROM password_reset_otps WHERE user_id = $1 AND consumed_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1${lock ? ' FOR UPDATE' : ''}`,
+    `SELECT id, otp_hash, expires_at, attempts, created_at FROM password_reset_otps WHERE user_id = $1${includeConsumed ? '' : ' AND consumed_at IS NULL'} ORDER BY created_at DESC, id DESC LIMIT 1${lock ? ' FOR UPDATE' : ''}`,
     [userId],
   );
   return result.rows[0] ?? null;
+}
+
+export async function countRecentPasswordResetRequests(db: PostgresDatabase, userId: number) {
+  const result = await db.query<{ count: number }>("SELECT COUNT(*)::int AS count FROM password_reset_otps WHERE user_id = $1 AND created_at >= NOW() - INTERVAL '1 hour'", [userId]);
+  return result.rows[0]?.count ?? 0;
 }
 
 export async function incrementPasswordResetOtpAttempt(db: PostgresDatabase, id: number) {

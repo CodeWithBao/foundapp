@@ -87,7 +87,8 @@ test('Google password reset sends a one-time OTP and converts the account to pas
     async connect() {},
     async end() {},
     async query(sql, values = []) {
-      if (sql.includes('LOWER(email)')) return { rows: [structuredClone(state.account)], rowCount: 1 };
+      if (sql.includes('LOWER(email)') || sql.includes('SELECT id FROM users WHERE id = $1')) return { rows: [structuredClone(state.account)], rowCount: 1 };
+      if (sql.includes('COUNT(*)::int AS count FROM password_reset_otps')) return { rows: [{count: state.otp ? 1 : 0}], rowCount: 1 };
       if (sql.includes('FROM password_reset_otps')) return { rows: state.otp ? [structuredClone(state.otp)] : [], rowCount: state.otp ? 1 : 0 };
       if (sql.startsWith('UPDATE password_reset_otps SET consumed_at')) { if (state.otp) state.otp.consumed_at = new Date().toISOString(); return { rows: [], rowCount: 1 }; }
       if (sql.startsWith('INSERT INTO password_reset_otps')) { state.otp = { id: 1, otp_hash: values[1], expires_at: values[2].toISOString(), attempts: 0, created_at: new Date().toISOString() }; return { rows: [{ id: 1 }], rowCount: 1 }; }
@@ -129,8 +130,9 @@ function passwordResetFixture(overrides = {}) {
         state.otps.push(otp);
         return { rows: [{ id: otp.id }], rowCount: 1 };
       }
+      if (sql.includes('COUNT(*)::int AS count FROM password_reset_otps')) return { rows: [{count: state.otps.filter(row => row.user_id === values[0] && Date.now() - Date.parse(row.created_at) < 3600000).length}], rowCount: 1 };
       if (sql.includes('FROM password_reset_otps')) {
-        const otp = state.otps.filter(row => row.user_id === values[0] && !row.consumed_at).at(-1);
+        const otp = state.otps.filter(row => row.user_id === values[0] && (!sql.includes('consumed_at IS NULL') || !row.consumed_at)).at(-1);
         return { rows: otp ? [structuredClone(otp)] : [], rowCount: otp ? 1 : 0 };
       }
       if (sql.startsWith('UPDATE password_reset_otps SET attempts')) {
@@ -193,8 +195,17 @@ test('Google password reset is single-use, preserves Google identity, enables pa
 test('Google password reset consumes an OTP when email delivery fails', async t => {
   const f = passwordResetFixture();
   t.mock.method(globalThis, 'fetch', async () => new Response('rejected', { status: 403 }));
-  await assert.rejects(requestGooglePasswordReset(f.db, { RESEND_API_KEY: 'synthetic-resend-key', PASSWORD_RESET_FROM_EMAIL: 'no-reply@example.test' }, f.state.account.email), /PASSWORD_RESET_EMAIL_DELIVERY_FAILED/);
+  const log = t.mock.method(console, 'error', () => {});
+  const env = { RESEND_API_KEY: 'synthetic-resend-key', PASSWORD_RESET_FROM_EMAIL: 'no-reply@example.test' };
+  assert.deepEqual(await requestGooglePasswordReset(f.db, env, f.state.account.email), {accepted:true});
   assert.ok(f.state.otps[0].consumed_at);
+  await requestGooglePasswordReset(f.db, env, f.state.account.email);
+  assert.equal(f.state.otps.length,1);
+  assert.equal(log.mock.callCount(),1);
+  const diagnostic = JSON.parse(log.mock.calls[0].arguments[0]);
+  assert.equal(diagnostic.provider_status,403);
+  assert.equal(diagnostic.reason,'provider_rejected');
+  assert.doesNotMatch(JSON.stringify(diagnostic), /synthetic|example\.test/);
 });
 
 test('Google password reset enforces the strong password policy', async () => {
@@ -376,4 +387,17 @@ test('dedicated ADMIN login checks stored role before issuing JWT and preserves 
   }
   const {db}=fixture({...base,role:'ADMIN',password_hash});
   assert.equal((await route(db,path,'wrong')).status,401);
+});
+
+test('consumed reset requests count toward hourly cap and ADMIN never uses email recovery', async t => {
+  const f = passwordResetFixture();
+  const send = t.mock.method(globalThis, 'fetch', async () => Response.json({id:'email-id'}));
+  const env={RESEND_API_KEY:'synthetic-resend-key', PASSWORD_RESET_FROM_EMAIL:'no-reply@example.test'};
+  for(let i=0;i<5;i++) f.state.otps.push({id:i+1,user_id:base.id,created_at:new Date(Date.now()-120000).toISOString(),consumed_at:new Date().toISOString()});
+  assert.deepEqual(await requestGooglePasswordReset(f.db,env,f.state.account.email),{accepted:true});
+  assert.equal(send.mock.callCount(),0);
+  const admin=passwordResetFixture({role:'ADMIN'});
+  assert.deepEqual(await requestGooglePasswordReset(admin.db,env,admin.state.account.email),{accepted:true});
+  await assert.rejects(verifyGooglePasswordReset(admin.db,admin.state.account.email,'123456','StrongPassword123!'),e=>e.code==='INVALID_OTP');
+  assert.equal(send.mock.callCount(),0);
 });
