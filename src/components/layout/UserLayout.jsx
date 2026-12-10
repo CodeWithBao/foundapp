@@ -3,29 +3,50 @@ import { Outlet, useLocation } from 'react-router-dom';
 import Navbar from './Navbar';
 import Footer from './Footer';
 import MobileNavigation from './MobileNavigation';
-const DNTUOwlAssistant = lazy(() => import('../chatbot/DNTUOwlAssistant'));
+import DNTUOwlLauncher from '../chatbot/DNTUOwlLauncher';
+
+let assistantModulePromise;
+const loadAssistant = () => {
+  assistantModulePromise ||= import('../chatbot/DNTUOwlAssistant');
+  return assistantModulePromise;
+};
+const DNTUOwlAssistant = lazy(loadAssistant);
 
 export default function UserLayout() {
   const location = useLocation();
   const isMessagesPage = location.pathname === '/messages';
-  const [showAssistant, setShowAssistant] = useState(false);
+  const [assistantReady, setAssistantReady] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const shellRef = useRef(null);
 
   useEffect(() => {
-    let cancelled = false;
-    const activate = () => {
-      if (!cancelled) setShowAssistant(true);
+    let idleId;
+    let timeoutId;
+    const preloadAssistant = () => {
+      loadAssistant();
     };
 
-    window.addEventListener('pointerdown', activate, { once: true, passive: true });
-    window.addEventListener('keydown', activate, { once: true });
+    if ('requestIdleCallback' in window) {
+      idleId = window.requestIdleCallback(preloadAssistant, { timeout: 2000 });
+    } else {
+      timeoutId = window.setTimeout(preloadAssistant, 1200);
+    }
 
     return () => {
-      cancelled = true;
-      window.removeEventListener('pointerdown', activate);
-      window.removeEventListener('keydown', activate);
+      if (idleId !== undefined) window.cancelIdleCallback?.(idleId);
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
     };
   }, []);
+
+  const openAssistant = () => {
+    setAssistantReady(true);
+    setAssistantOpen(true);
+  };
+
+  const closeAssistant = () => {
+    setAssistantOpen(false);
+    setAssistantReady(false);
+  };
 
   useLayoutEffect(() => {
     if (!isMessagesPage || !shellRef.current) return undefined;
@@ -60,9 +81,10 @@ export default function UserLayout() {
       </main>
       {!isMessagesPage && <Footer />}
       <MobileNavigation />
-      {showAssistant && (
+      {!assistantOpen && <DNTUOwlLauncher onOpen={openAssistant} />}
+      {assistantReady && (
         <Suspense fallback={null}>
-          <DNTUOwlAssistant />
+          <DNTUOwlAssistant openSignal={assistantOpen} onClose={closeAssistant} hideLauncher />
         </Suspense>
       )}
     </div>

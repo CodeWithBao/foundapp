@@ -77,7 +77,7 @@ const INITIAL_MESSAGES = [
   },
 ];
 
-export default function DNTUOwlAssistant() {
+export default function DNTUOwlAssistant({ openSignal = false, onClose, hideLauncher = false }) {
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -85,8 +85,15 @@ export default function DNTUOwlAssistant() {
   const isCampusMap = location.pathname === '/campus' || location.pathname.startsWith('/campus/');
   const viewport = useOwlViewport(location.pathname);
 
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(openSignal);
   const [sleeping, setSleeping] = useState(false);
+
+  useEffect(() => {
+    if (openSignal) {
+      setOpen(true);
+      setMascotState('welcome');
+    }
+  }, [openSignal]);
   const [mascotState, setMascotState] = useState('welcome');
   const [messages, setMessages] = useState(INITIAL_MESSAGES);
   const [inputMessage, setInputMessage] = useState('');
@@ -356,9 +363,18 @@ export default function DNTUOwlAssistant() {
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
 
+  const closeChat = () => {
+    setOpen(false);
+    onClose?.();
+  };
+
   const toggleChat = () => {
     if (suppressClick.current) { suppressClick.current = false; return; }
-    setOpen(!open);
+    if (open) {
+      closeChat();
+      return;
+    }
+    setOpen(true);
     if (!open) {
       setMascotState('welcome');
       playSound('message-in');
@@ -593,7 +609,7 @@ export default function DNTUOwlAssistant() {
   const panelStyle = { left: layout.panel.left, top: layout.panel.top, width: layout.panel.width, height: layout.panel.height, right: 'auto', bottom: 'auto' };
 
   return (
-    <aside className={`dntu-owl-widget dntu-owl-${stateIcon} ${isCampusMap ? 'dntu-owl-widget--campus' : ''} ${isCompactWorkRoute ? 'dntu-owl-widget--work-route' : ''} ${isMessagesPage ? 'dntu-owl-widget--messages' : ''} ${viewport.mobile ? 'dntu-owl-widget--mobile' : ''} ${open ? 'dntu-owl-widget--open' : ''}`} style={style} aria-live="polite">
+      <aside className={`dntu-owl-widget dntu-owl-${stateIcon} ${isCampusMap ? 'dntu-owl-widget--campus' : ''} ${isCompactWorkRoute ? 'dntu-owl-widget--work-route' : ''} ${isMessagesPage ? 'dntu-owl-widget--messages' : ''} ${viewport.mobile ? 'dntu-owl-widget--mobile' : ''} ${open ? 'dntu-owl-widget--open' : ''} ${hideLauncher ? 'dntu-owl-engine' : ''}`} style={style} aria-live="polite">
       {open && (
         <section className={`dntu-owl-panel flex flex-col ${layout.panel.height < 320 ? "dntu-owl-panel--short" : ""}`} style={panelStyle} role="region" aria-label="Trợ lý Cú DNTU">
           {/* HEADER */}
@@ -655,7 +671,7 @@ export default function DNTUOwlAssistant() {
 
               <button
                 type="button"
-                onClick={() => setOpen(false)}
+                onClick={closeChat}
                 className="p-1.5 rounded-lg text-white/80 hover:bg-white/20 hover:text-white transition-colors ml-1"
                 aria-label="Thu nhỏ trợ lý"
               >
@@ -884,7 +900,7 @@ export default function DNTUOwlAssistant() {
                         <button
                           type="button"
                           onClick={() => {
-                            setOpen(false);
+                            closeChat();
                             navigate('/report-lost');
                           }}
                           className="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white hover:border-[#981B1E] hover:text-[#981B1E] transition-all shadow-2xs flex items-center gap-1"
@@ -895,7 +911,7 @@ export default function DNTUOwlAssistant() {
                         <button
                           type="button"
                           onClick={() => {
-                            setOpen(false);
+                            closeChat();
                             navigate('/report-found');
                           }}
                           className="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white hover:border-emerald-600 hover:text-emerald-700 transition-all shadow-2xs flex items-center gap-1"
@@ -930,7 +946,7 @@ export default function DNTUOwlAssistant() {
                             type="button"
                             onClick={() => {
                               if (btn.path) {
-                                setOpen(false);
+                                closeChat();
                                 navigate(btn.path);
                               } else if (btn.tab) {
                                 setActiveTab(btn.tab);
@@ -952,7 +968,7 @@ export default function DNTUOwlAssistant() {
                             key={item.id}
                             className="p-2.5 rounded-xl border border-stone-200 bg-stone-50 hover:bg-white hover:border-[#981B1E]/40 hover:shadow-sm transition-all flex items-center gap-2.5 group cursor-pointer"
                             onClick={() => {
-                              setOpen(false);
+                              closeChat();
                               navigate(`/items/${item.id}`);
                             }}
                           >
@@ -993,7 +1009,7 @@ export default function DNTUOwlAssistant() {
                           <button
                             type="button"
                             onClick={() => {
-                              setOpen(false);
+                              closeChat();
                               navigate(`/search?q=${encodeURIComponent(msg.categoryName)}`);
                             }}
                             className="w-full text-center py-1.5 rounded-lg border border-[#981B1E]/20 text-[#981B1E] hover:bg-[#981B1E]/5 text-[11px] font-bold transition-all"
@@ -1167,26 +1183,28 @@ export default function DNTUOwlAssistant() {
       )}
 
       {/* DRAGGABLE / CLICKABLE LAUNCHER MASCOT */}
-      <button
-        type="button"
-        className="dntu-owl-mascot"
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
-        onClick={toggleChat}
-        aria-expanded={open}
-        aria-label={open ? 'Thu nhỏ Trợ lý Cú DNTU' : 'Mở Trợ lý Cú DNTU'}
-        title={viewport.mobile ? "Bấm để mở chat" : "Bấm để mở chat · Kéo để di chuyển"}
-      >
-        <img
-          src={`/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit/mascot/animated/${
-            matches.length ? 'found' : sleeping ? 'sleeping' : 'welcome'
-          }.webp`}
-          alt="Cú DNTU"
-          draggable="false"
-        />
-      </button>
+      {!hideLauncher && (
+        <button
+          type="button"
+          className="dntu-owl-mascot"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerEnd}
+          onPointerCancel={onPointerEnd}
+          onClick={toggleChat}
+          aria-expanded={open}
+          aria-label={open ? 'Thu nhỏ Trợ lý Cú DNTU' : 'Mở Trợ lý Cú DNTU'}
+          title={viewport.mobile ? "Bấm để mở chat" : "Bấm để mở chat · Kéo để di chuyển"}
+        >
+          <img
+            src={`/DNTU_Chatbot_Asset_Kit/DNTU_Chatbot_Asset_Kit/mascot/animated/${
+              matches.length ? 'found' : sleeping ? 'sleeping' : 'welcome'
+            }.webp`}
+            alt="Cú DNTU"
+            draggable="false"
+          />
+        </button>
+      )}
     </aside>
   );
 }
